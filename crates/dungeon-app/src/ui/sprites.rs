@@ -11,13 +11,62 @@
 //! pixel-art 8×8) agar seluruh layar & dialog bebas dari emoji Unicode
 //! yang berisiko tampil sebagai kotak hilang (`□`).
 
-use egui::{Color32, Painter, Rect, Vec2};
+use egui::{Color32, Painter, Rect, Vec2, pos2, vec2};
 
+use crate::ui::motion;
 use crate::ui::theme::{self, color};
 
 /// Satu sprite 8x8.
 pub struct Sprite {
     pub rows: [&'static str; 8],
+}
+
+/// Profil gerak piksel 16-bit untuk sprite pahlawan, monster, dan bos.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SpriteMotion {
+    /// Pantulan napas lembut 16-bit (2–3 dp vertikal + pulsa bayangan bawah).
+    IdleBob { phase: f32 },
+    /// Levitasi arcane untuk Ilusionis Lantai 7 & Bos (melayang 3–4 dp + kilau aura cyan/ungu).
+    HoverFloat { phase: f32 },
+    /// Serangan cepat pahlawan (`0.0..=1.0`): maju `+10 dp` ke kanan lalu memantul + kilau tebasan putih.
+    HeroLunge { progress: f32 },
+    /// Serangan cepat monster (`0.0..=1.0`): maju `-10 dp` ke kiri menuju pahlawan lalu memantul kembali.
+    MonsterLunge { progress: f32 },
+    /// Terkena hantaman (`0.0..=1.0`): terpental + kedip kilat kerusakan putih/merah 16-bit (`< 0.45`).
+    HitRecoil { progress: f32 },
+    /// Lompatan kemenangan ceria bergaya Duolingo (`-5 dp`) dengan bintang piksel emas berkedip.
+    CelebrateHop { phase: f32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum SpriteFx {
+    None,
+    ArcaneAura { phase: f32 },
+    HeroSlash { progress: f32 },
+    MonsterSlash { progress: f32 },
+    CelebrateStars { phase: f32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpriteRepaintKind {
+    None,
+    Ambient,
+    Active,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SpriteMotionPose {
+    dx: f32,
+    dy: f32,
+    lift: f32,
+    flash_tint: Option<Color32>,
+    fx: SpriteFx,
+    repaint: SpriteRepaintKind,
+}
+
+#[inline]
+fn with_alpha(c: Color32, alpha: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
 }
 
 #[inline]
@@ -26,27 +75,381 @@ fn shade_color(c: Color32, factor: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(scale(c.r()), scale(c.g()), scale(c.b()), c.a())
 }
 
-fn draw_sprite(painter: &Painter, rect: Rect, sprite: &Sprite, main: Color32) {
+fn draw_sprite_tinted(
+    painter: &Painter,
+    rect: Rect,
+    sprite: &Sprite,
+    main: Color32,
+    flash_tint: Option<Color32>,
+) {
     let cell = rect.width() / 8.0;
+    if !cell.is_finite() || cell <= 0.0 {
+        return;
+    }
     let dark = shade_color(main, 0.55);
     let light = shade_color(main, 1.35);
     for (y, row) in sprite.rows.iter().enumerate() {
         for (x, ch) in row.chars().enumerate() {
-            let c = match ch {
-                '#' => Some(main),
-                'd' => Some(dark),
-                'l' => Some(light),
-                'e' => Some(color::BORDER_DARK),
-                'g' => Some(color::GOLD),
-                'r' => Some(color::RED),
-                'w' => Some(color::CREAM),
-                'c' => Some(color::CYAN),
-                'p' => Some(color::PURPLE_LIGHT),
-                _ => None,
+            let c = if let Some(tint) = flash_tint {
+                if ch == '.' {
+                    None
+                } else if tint == color::CREAM {
+                    Some(color::CREAM)
+                } else {
+                    match ch {
+                        'e' => Some(color::BORDER_DARK),
+                        'd' => Some(shade_color(tint, 0.7)),
+                        'w' | 'l' => Some(color::CREAM),
+                        _ => Some(tint),
+                    }
+                }
+            } else {
+                match ch {
+                    '#' => Some(main),
+                    'd' => Some(dark),
+                    'l' => Some(light),
+                    'e' => Some(color::BORDER_DARK),
+                    'g' => Some(color::GOLD),
+                    'r' => Some(color::RED),
+                    'w' => Some(color::CREAM),
+                    'c' => Some(color::CYAN),
+                    'p' => Some(color::PURPLE_LIGHT),
+                    _ => None,
+                }
             };
             if let Some(c) = c {
                 let min = rect.min + Vec2::new(x as f32 * cell, y as f32 * cell);
                 painter.rect_filled(Rect::from_min_size(min, Vec2::splat(cell)), 0.0, c);
+            }
+        }
+    }
+}
+
+fn draw_sprite(painter: &Painter, rect: Rect, sprite: &Sprite, main: Color32) {
+    draw_sprite_tinted(painter, rect, sprite, main, None);
+}
+
+fn compute_sprite_pose(
+    motion_kind: SpriteMotion,
+    f: motion::FrameMotionCtx,
+    size: f32,
+) -> SpriteMotionPose {
+    if f.quality.is_minimal() {
+        return SpriteMotionPose {
+            dx: 0.0,
+            dy: 0.0,
+            lift: 0.0,
+            flash_tint: None,
+            fx: SpriteFx::None,
+            repaint: SpriteRepaintKind::None,
+        };
+    }
+
+    let amp_scale = (size / 24.0).clamp(0.0, 1.0);
+    let t = if f.now.is_finite() { f.now as f32 } else { 0.0 };
+
+    match motion_kind {
+        SpriteMotion::IdleBob { phase } => {
+            let ph = if phase.is_finite() { phase } else { 0.0 };
+            let lift = (t * 2.6 + ph).sin() * 0.5 + 0.5;
+            let dy = motion::pixel_snap(-lift * 2.5 * amp_scale);
+            SpriteMotionPose {
+                dx: 0.0,
+                dy,
+                lift,
+                flash_tint: None,
+                fx: SpriteFx::None,
+                repaint: SpriteRepaintKind::Ambient,
+            }
+        }
+        SpriteMotion::HoverFloat { phase } => {
+            let ph = if phase.is_finite() { phase } else { 0.0 };
+            let lift = (t * 2.2 + ph).sin() * 0.5 + 0.5;
+            let dy = motion::pixel_snap(-(1.0 + lift * 3.0) * amp_scale);
+            let dx = motion::pixel_snap((t * 1.1 + ph).cos() * 1.0 * amp_scale);
+            SpriteMotionPose {
+                dx,
+                dy,
+                lift: 0.35 + lift * 0.65,
+                flash_tint: None,
+                fx: SpriteFx::ArcaneAura { phase: ph },
+                repaint: SpriteRepaintKind::Ambient,
+            }
+        }
+        SpriteMotion::HeroLunge { progress } => {
+            let active = progress.is_finite() && (0.0..1.0).contains(&progress);
+            let p = motion::clamp01(progress);
+            let repaint = if active {
+                SpriteRepaintKind::Active
+            } else {
+                SpriteRepaintKind::None
+            };
+            if p <= 0.0 || p >= 1.0 {
+                return SpriteMotionPose {
+                    dx: 0.0,
+                    dy: 0.0,
+                    lift: 0.0,
+                    flash_tint: None,
+                    fx: SpriteFx::None,
+                    repaint,
+                };
+            }
+            let thrust = if p < 0.32 {
+                motion::ease_out_cubic(p / 0.32)
+            } else {
+                1.0 - motion::ease_out_back((p - 0.32) / 0.68)
+            };
+            let arc = (p * std::f32::consts::PI).sin();
+            let fx = if (0.14..=0.58).contains(&p) {
+                SpriteFx::HeroSlash {
+                    progress: motion::clamp01((p - 0.14) / 0.44),
+                }
+            } else {
+                SpriteFx::None
+            };
+            SpriteMotionPose {
+                dx: motion::pixel_snap(10.0 * thrust * amp_scale),
+                dy: motion::pixel_snap(-2.0 * arc * amp_scale),
+                lift: (arc * 0.55).clamp(0.0, 1.0),
+                flash_tint: None,
+                fx,
+                repaint,
+            }
+        }
+        SpriteMotion::MonsterLunge { progress } => {
+            let active = progress.is_finite() && (0.0..1.0).contains(&progress);
+            let p = motion::clamp01(progress);
+            let repaint = if active {
+                SpriteRepaintKind::Active
+            } else {
+                SpriteRepaintKind::None
+            };
+            if p <= 0.0 || p >= 1.0 {
+                return SpriteMotionPose {
+                    dx: 0.0,
+                    dy: 0.0,
+                    lift: 0.0,
+                    flash_tint: None,
+                    fx: SpriteFx::None,
+                    repaint,
+                };
+            }
+            let thrust = if p < 0.32 {
+                motion::ease_out_cubic(p / 0.32)
+            } else {
+                1.0 - motion::ease_out_back((p - 0.32) / 0.68)
+            };
+            let arc = (p * std::f32::consts::PI).sin();
+            let fx = if (0.14..=0.58).contains(&p) {
+                SpriteFx::MonsterSlash {
+                    progress: motion::clamp01((p - 0.14) / 0.44),
+                }
+            } else {
+                SpriteFx::None
+            };
+            SpriteMotionPose {
+                dx: motion::pixel_snap(-10.0 * thrust * amp_scale),
+                dy: motion::pixel_snap(-2.0 * arc * amp_scale),
+                lift: (arc * 0.55).clamp(0.0, 1.0),
+                flash_tint: None,
+                fx,
+                repaint,
+            }
+        }
+        SpriteMotion::HitRecoil { progress } => {
+            let active = progress.is_finite() && (0.0..1.0).contains(&progress);
+            let p = motion::clamp01(progress);
+            let repaint = if active {
+                SpriteRepaintKind::Active
+            } else {
+                SpriteRepaintKind::None
+            };
+            if p <= 0.0 || p >= 1.0 {
+                return SpriteMotionPose {
+                    dx: 0.0,
+                    dy: 0.0,
+                    lift: 0.0,
+                    flash_tint: None,
+                    fx: SpriteFx::None,
+                    repaint,
+                };
+            }
+            let shudder = motion::damped_shake(p, 1.0, 5.5 * amp_scale, 4.5);
+            let knock = (1.0 - p) * (1.0 - p) * 2.5 * amp_scale;
+            let lift = ((1.0 - p) * (p * std::f32::consts::PI).sin()).clamp(0.0, 1.0);
+            let flash_tint = if p < 0.45 {
+                let blink_step = (p * 18.0).floor() as u32;
+                Some(if blink_step.is_multiple_of(2) {
+                    color::CREAM
+                } else {
+                    color::RED
+                })
+            } else {
+                None
+            };
+            SpriteMotionPose {
+                dx: motion::pixel_snap(shudder + knock),
+                dy: motion::pixel_snap(-2.0 * lift * amp_scale),
+                lift,
+                flash_tint,
+                fx: SpriteFx::None,
+                repaint,
+            }
+        }
+        SpriteMotion::CelebrateHop { phase } => {
+            let ph = if phase.is_finite() { phase } else { 0.0 };
+            let hop = (t * 4.8 + ph).sin().abs().powf(0.8);
+            let dy = motion::pixel_snap(-hop * 5.0 * amp_scale);
+            SpriteMotionPose {
+                dx: 0.0,
+                dy,
+                lift: hop,
+                flash_tint: None,
+                fx: SpriteFx::CelebrateStars { phase: ph },
+                repaint: SpriteRepaintKind::Ambient,
+            }
+        }
+    }
+}
+
+fn paint_sprite_fx(
+    painter: &Painter,
+    square: Rect,
+    sprite_rect: Rect,
+    fx: SpriteFx,
+    f: motion::FrameMotionCtx,
+) {
+    let t = if f.now.is_finite() { f.now as f32 } else { 0.0 };
+    let px = (square.width() / 16.0).clamp(2.0, 3.0).round();
+
+    match fx {
+        SpriteFx::None => {}
+        SpriteFx::ArcaneAura { phase } => {
+            // 4 kilau sudut piksel cyan & ungu melayang halus di dalam `square`.
+            let inset = (px * 1.5).min(square.width() * 0.22);
+            let corners = [
+                (pos2(square.left() + inset, square.top() + inset), color::CYAN),
+                (pos2(square.right() - inset, square.top() + inset), color::PURPLE_LIGHT),
+                (pos2(square.left() + inset, square.bottom() - inset * 2.0), color::PURPLE_LIGHT),
+                (pos2(square.right() - inset, square.bottom() - inset * 2.0), color::CYAN),
+            ];
+            for (idx, (anchor, col)) in corners.into_iter().enumerate() {
+                let wave = (t * 3.6 + phase + (idx as f32) * 1.57).sin() * 0.5 + 0.5;
+                let alpha = (90.0 + wave * 150.0).round().clamp(0.0, 255.0) as u8;
+                let drift_y = motion::pixel_snap((wave - 0.5) * px * 1.5);
+                let cx = motion::pixel_snap(anchor.x);
+                let cy = motion::pixel_snap(anchor.y + drift_y);
+                if wave > 0.55 {
+                    painter.rect_filled(
+                        Rect::from_center_size(pos2(cx, cy), vec2(px * 2.0, px)),
+                        0.0,
+                        with_alpha(col, alpha),
+                    );
+                    painter.rect_filled(
+                        Rect::from_center_size(pos2(cx, cy), vec2(px, px * 2.0)),
+                        0.0,
+                        with_alpha(col, alpha),
+                    );
+                    painter.rect_filled(
+                        Rect::from_center_size(pos2(cx, cy), vec2(px, px)),
+                        0.0,
+                        with_alpha(color::CREAM, alpha),
+                    );
+                } else {
+                    painter.rect_filled(
+                        Rect::from_center_size(pos2(cx, cy), vec2(px, px)),
+                        0.0,
+                        with_alpha(col, alpha),
+                    );
+                }
+            }
+        }
+        SpriteFx::HeroSlash { progress } => {
+            // Kilau tebasan piksel putih-krem tajam di sisi kanan depan pahlawan.
+            let fade = (1.0 - progress).clamp(0.0, 1.0);
+            let white_a = (240.0 * fade).round().clamp(0.0, 255.0) as u8;
+            let gold_a = (190.0 * fade).round().clamp(0.0, 255.0) as u8;
+            let base_x = sprite_rect.right() + px;
+            let mid_y = sprite_rect.center().y;
+            let offsets = [(-px * 2.5, -px * 0.5), (0.0, px * 0.5), (px * 2.5, -px * 0.5)];
+            for (dy, dx_arc) in offsets {
+                let sx = motion::pixel_snap(base_x + dx_arc + progress * px * 2.0);
+                let sy = motion::pixel_snap(mid_y + dy);
+                painter.rect_filled(
+                    Rect::from_center_size(pos2(sx, sy), vec2(px * 1.5, px * 2.0)),
+                    0.0,
+                    with_alpha(color::CREAM, white_a),
+                );
+                painter.rect_filled(
+                    Rect::from_center_size(pos2(sx - px, sy), vec2(px, px * 1.5)),
+                    0.0,
+                    with_alpha(color::GOLD, gold_a),
+                );
+            }
+        }
+        SpriteFx::MonsterSlash { progress } => {
+            // Kilau cakaran/serangan merah-krem di sisi kiri depan monster.
+            let fade = (1.0 - progress).clamp(0.0, 1.0);
+            let white_a = (225.0 * fade).round().clamp(0.0, 255.0) as u8;
+            let red_a = (195.0 * fade).round().clamp(0.0, 255.0) as u8;
+            let base_x = sprite_rect.left() - px;
+            let mid_y = sprite_rect.center().y;
+            let offsets = [(-px * 2.5, px * 0.5), (0.0, -px * 0.5), (px * 2.5, px * 0.5)];
+            for (dy, dx_arc) in offsets {
+                let sx = motion::pixel_snap(base_x + dx_arc - progress * px * 2.0);
+                let sy = motion::pixel_snap(mid_y + dy);
+                painter.rect_filled(
+                    Rect::from_center_size(pos2(sx, sy), vec2(px * 1.5, px * 2.0)),
+                    0.0,
+                    with_alpha(color::CREAM, white_a),
+                );
+                painter.rect_filled(
+                    Rect::from_center_size(pos2(sx + px, sy), vec2(px, px * 1.5)),
+                    0.0,
+                    with_alpha(color::RED, red_a),
+                );
+            }
+        }
+        SpriteFx::CelebrateStars { phase } => {
+            // 3 bintang piksel emas-krem berkedip di sudut atas sprite saat merayakan kemenangan.
+            let anchors = [
+                pos2(square.left() + px * 1.5, square.top() + px * 1.5),
+                pos2(square.right() - px * 1.5, square.top() + px * 1.5),
+                pos2(square.center().x, square.top() + px),
+            ];
+            for (idx, anchor) in anchors.into_iter().enumerate() {
+                let wave = (t * 5.2 + phase + (idx as f32) * 2.09).sin() * 0.5 + 0.5;
+                let alpha = (110.0 + wave * 145.0).round().clamp(0.0, 255.0) as u8;
+                let cx = motion::pixel_snap(anchor.x);
+                let cy = motion::pixel_snap(anchor.y);
+                let star_col = if idx.is_multiple_of(2) {
+                    color::GOLD
+                } else {
+                    color::CREAM
+                };
+                if wave > 0.45 {
+                    painter.rect_filled(
+                        Rect::from_center_size(pos2(cx, cy), vec2(px * 3.0, px)),
+                        0.0,
+                        with_alpha(star_col, alpha),
+                    );
+                    painter.rect_filled(
+                        Rect::from_center_size(pos2(cx, cy), vec2(px, px * 3.0)),
+                        0.0,
+                        with_alpha(star_col, alpha),
+                    );
+                    painter.rect_filled(
+                        Rect::from_center_size(pos2(cx, cy), vec2(px, px)),
+                        0.0,
+                        with_alpha(color::CREAM, alpha),
+                    );
+                } else {
+                    painter.rect_filled(
+                        Rect::from_center_size(pos2(cx, cy), vec2(px, px)),
+                        0.0,
+                        with_alpha(color::GOLD, alpha),
+                    );
+                }
             }
         }
     }
@@ -63,6 +466,88 @@ pub fn draw(painter: &Painter, rect: Rect, sprite: &Sprite, main: Color32) {
 pub fn show(ui: &mut egui::Ui, sprite: &Sprite, main: Color32, size: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
     draw(ui.painter(), rect, sprite, main);
+}
+
+/// Gambar sprite piksel beranimasi di `rect` dengan bayangan tanah piksel (menyusut
+/// saat sprite terangkat), perpindahan tersnap piksel, kilat kerusakan putih/merah,
+/// dan kilau aura/tebasan/bintang perayaan. Menghormati `MotionQuality::Minimal`
+/// (statis tajam + bayangan halus, nol repaint ambient).
+pub fn draw_animated(
+    painter: &Painter,
+    rect: Rect,
+    sprite: &Sprite,
+    main: Color32,
+    motion_kind: SpriteMotion,
+    f: motion::FrameMotionCtx,
+) {
+    let size = rect.width().min(rect.height());
+    if !size.is_finite() || size <= 1.0 {
+        return;
+    }
+
+    let square = Rect::from_center_size(rect.center(), Vec2::splat(size));
+    let pose = compute_sprite_pose(motion_kind, f, size);
+
+    // 1. Bayangan tanah piksel di dasar kotak (menyusut dan memudar saat sprite terangkat).
+    let shadow_h = (size * 0.10).clamp(2.0, 4.0).round();
+    let base_shadow_w = size * 0.72;
+    let shadow_w = (base_shadow_w * (1.0 - 0.34 * pose.lift)).round().max(4.0);
+    let shadow_a = (135.0 * (1.0 - 0.28 * pose.lift)).round().clamp(40.0, 180.0) as u8;
+    let shadow_cx = motion::pixel_snap(square.center().x + pose.dx * 0.55);
+    let shadow_cy = motion::pixel_snap(square.bottom() - shadow_h * 0.5);
+    painter.rect_filled(
+        Rect::from_center_size(pos2(shadow_cx, shadow_cy), vec2(shadow_w, shadow_h)),
+        0.0,
+        with_alpha(color::BORDER_DARK, shadow_a),
+    );
+    let inner_shadow_w = (shadow_w - 4.0).max(2.0);
+    painter.rect_filled(
+        Rect::from_center_size(
+            pos2(shadow_cx, shadow_cy),
+            vec2(inner_shadow_w, (shadow_h - 1.0).max(1.0)),
+        ),
+        0.0,
+        with_alpha(color::BORDER_DARK, shadow_a.saturating_add(35)),
+    );
+
+    // 2. Sprite 8×8 tersnap piksel di atas bayangan tanah.
+    let sprite_size = (size - shadow_h * 0.75).max(4.0);
+    let rest_center = pos2(
+        square.center().x,
+        square.bottom() - shadow_h * 0.65 - sprite_size * 0.5,
+    );
+    let sprite_center = pos2(
+        motion::pixel_snap(rest_center.x + pose.dx),
+        motion::pixel_snap(rest_center.y + pose.dy),
+    );
+    let sprite_rect = Rect::from_center_size(sprite_center, Vec2::splat(sprite_size));
+    draw_sprite_tinted(painter, sprite_rect, sprite, main, pose.flash_tint);
+
+    // 3. Kilau aura / tebasan / bintang perayaan (no-op di `Minimal`).
+    if !f.quality.is_minimal() {
+        paint_sprite_fx(painter, square, sprite_rect, pose.fx, f);
+        match pose.repaint {
+            SpriteRepaintKind::Ambient => motion::request_ambient_frame(painter.ctx()),
+            SpriteRepaintKind::Active => motion::request_active_frame(painter.ctx()),
+            SpriteRepaintKind::None => {}
+        }
+    }
+}
+
+/// Alokasikan area persegi `size` di `ui` lalu gambar sprite beranimasi dengan
+/// penjadwalan repaint ambient/aktif otomatis (hanya saat terlihat di viewport).
+pub fn show_animated(
+    ui: &mut egui::Ui,
+    sprite: &Sprite,
+    main: Color32,
+    size: f32,
+    motion_kind: SpriteMotion,
+) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let f = motion::frame_ctx(ui.ctx());
+        draw_animated(ui.painter(), rect, sprite, main, motion_kind, f);
+    }
 }
 
 /// Wajah avatar 8x8 (topi/helm berbeda per kelas lewat warna utama).
@@ -345,6 +830,25 @@ pub fn parse_hex(hex: &str) -> Color32 {
     color::CREAM
 }
 
+/// Kembalikan pasangan `(sprite, warna)` untuk avatar berdasarkan `avatar_id`.
+pub fn avatar_color_and_sprite(avatar_id: &str) -> (&'static Sprite, Color32) {
+    (&AVATAR, avatar_color(avatar_id))
+}
+
+/// Kembalikan pasangan `(sprite, warna)` untuk monster bawaan lantai (`1..=5` inti & `7` DLC).
+pub fn monster_color_and_sprite(floor_id: u32) -> (&'static Sprite, Color32) {
+    let accent = match floor_id {
+        1 => color::GREEN,
+        2 => color::GOLD,
+        3 => color::PURPLE,
+        4 => color::CYAN,
+        5 => color::RED,
+        7 => color::PURPLE_LIGHT,
+        _ => color::GREEN,
+    };
+    (monster_sprite_for_floor(floor_id), accent)
+}
+
 /// Gambar avatar (wajah) di `ui` dengan ukuran `size`.
 pub fn show_avatar(ui: &mut egui::Ui, avatar_id: &str, size: f32) {
     show(ui, &AVATAR, avatar_color(avatar_id), size);
@@ -353,6 +857,52 @@ pub fn show_avatar(ui: &mut egui::Ui, avatar_id: &str, size: f32) {
 /// Gambar avatar di painter dalam `rect`.
 pub fn draw_avatar(painter: &Painter, rect: Rect, avatar_id: &str) {
     draw(painter, rect, &AVATAR, avatar_color(avatar_id));
+}
+
+/// Gambar avatar beranimasi di `painter` dalam `rect` mengikuti profil [`SpriteMotion`].
+pub fn draw_avatar_animated(
+    painter: &Painter,
+    rect: Rect,
+    avatar_id: &str,
+    motion_kind: SpriteMotion,
+    f: motion::FrameMotionCtx,
+) {
+    let (sprite, main) = avatar_color_and_sprite(avatar_id);
+    draw_animated(painter, rect, sprite, main, motion_kind, f);
+}
+
+/// Gambar monster lantai `floor_id` beranimasi di `painter` dalam `rect` mengikuti [`SpriteMotion`].
+pub fn draw_monster_animated(
+    painter: &Painter,
+    rect: Rect,
+    floor_id: u32,
+    motion_kind: SpriteMotion,
+    f: motion::FrameMotionCtx,
+) {
+    let (sprite, main) = monster_color_and_sprite(floor_id);
+    draw_animated(painter, rect, sprite, main, motion_kind, f);
+}
+
+/// Alokasikan kotak persegi `size` di `ui` lalu gambar avatar beranimasi.
+pub fn show_avatar_animated(
+    ui: &mut egui::Ui,
+    avatar_id: &str,
+    size: f32,
+    motion_kind: SpriteMotion,
+) {
+    let (sprite, main) = avatar_color_and_sprite(avatar_id);
+    show_animated(ui, sprite, main, size, motion_kind);
+}
+
+/// Alokasikan kotak persegi `size` di `ui` lalu gambar monster lantai `floor_id` beranimasi.
+pub fn show_monster_animated(
+    ui: &mut egui::Ui,
+    floor_id: u32,
+    size: f32,
+    motion_kind: SpriteMotion,
+) {
+    let (sprite, main) = monster_color_and_sprite(floor_id);
+    show_animated(ui, sprite, main, size, motion_kind);
 }
 
 /// Gambar hati (terisi/kosong) di `ui`.
@@ -1197,5 +1747,210 @@ mod tests {
             used_max_x <= 360.0,
             "icon_label / icon_pixel_label overflowed 360dp viewport: max_x={used_max_x}"
         );
+    }
+
+    #[test]
+    fn sprite_motion_poses_cover_all_variants_minimal_and_rest_settlement() {
+        let balanced_at = |now: f64| motion::FrameMotionCtx {
+            now,
+            dt: 0.016,
+            quality: motion::MotionQuality::Balanced,
+            ..Default::default()
+        };
+        let minimal_at = |now: f64| motion::FrameMotionCtx {
+            now,
+            dt: 0.016,
+            quality: motion::MotionQuality::Minimal,
+            ..Default::default()
+        };
+
+        // Di mode Minimal, seluruh varian statis di (0, 0) tanpa kilat/repaint.
+        for kind in [
+            SpriteMotion::IdleBob { phase: 0.5 },
+            SpriteMotion::HoverFloat { phase: 1.0 },
+            SpriteMotion::HeroLunge { progress: 0.3 },
+            SpriteMotion::MonsterLunge { progress: 0.3 },
+            SpriteMotion::HitRecoil { progress: 0.2 },
+            SpriteMotion::CelebrateHop { phase: 0.4 },
+        ] {
+            let p = compute_sprite_pose(kind, minimal_at(1.25), 48.0);
+            assert_eq!(p.dx, 0.0, "Minimal dx must be 0 for {kind:?}");
+            assert_eq!(p.dy, 0.0, "Minimal dy must be 0 for {kind:?}");
+            assert_eq!(p.lift, 0.0, "Minimal lift must be 0 for {kind:?}");
+            assert_eq!(p.flash_tint, None, "Minimal flash must be None for {kind:?}");
+            assert_eq!(p.repaint, SpriteRepaintKind::None);
+        }
+
+        // IdleBob: 0..-3 dp vertikal + repaint ambient.
+        let idle = compute_sprite_pose(SpriteMotion::IdleBob { phase: 0.0 }, balanced_at(0.6), 44.0);
+        assert!((-3.0..=0.0).contains(&idle.dy), "IdleBob dy out of range: {}", idle.dy);
+        assert_eq!(idle.dx, 0.0);
+        assert_eq!(idle.repaint, SpriteRepaintKind::Ambient);
+
+        // HoverFloat: -1..-4 dp levitasi + aura arcane + repaint ambient.
+        let hover =
+            compute_sprite_pose(SpriteMotion::HoverFloat { phase: 0.0 }, balanced_at(0.7), 48.0);
+        assert!((-4.0..=-1.0).contains(&hover.dy), "HoverFloat dy out of range: {}", hover.dy);
+        assert!(matches!(hover.fx, SpriteFx::ArcaneAura { .. }));
+        assert_eq!(hover.repaint, SpriteRepaintKind::Ambient);
+
+        // HeroLunge: maju kanan +10 dp di puncak (0.32), kilau tebasan, dan tepat (0,0) di 1.0.
+        let hero_peak =
+            compute_sprite_pose(SpriteMotion::HeroLunge { progress: 0.32 }, balanced_at(1.0), 44.0);
+        assert!(
+            hero_peak.dx >= 9.0 && hero_peak.dx <= 10.0,
+            "HeroLunge peak dx should reach ~+10 dp, got {}",
+            hero_peak.dx
+        );
+        assert!(matches!(hero_peak.fx, SpriteFx::HeroSlash { .. }));
+        assert_eq!(hero_peak.repaint, SpriteRepaintKind::Active);
+
+        let hero_done =
+            compute_sprite_pose(SpriteMotion::HeroLunge { progress: 1.0 }, balanced_at(1.0), 44.0);
+        assert_eq!(hero_done.dx, 0.0);
+        assert_eq!(hero_done.dy, 0.0);
+        assert_eq!(hero_done.repaint, SpriteRepaintKind::None);
+
+        // MonsterLunge: maju kiri -10 dp di puncak, tepat (0,0) di 1.0.
+        let mon_peak = compute_sprite_pose(
+            SpriteMotion::MonsterLunge { progress: 0.32 },
+            balanced_at(1.0),
+            44.0,
+        );
+        assert!(
+            mon_peak.dx <= -9.0 && mon_peak.dx >= -10.0,
+            "MonsterLunge peak dx should reach ~-10 dp, got {}",
+            mon_peak.dx
+        );
+        assert!(matches!(mon_peak.fx, SpriteFx::MonsterSlash { .. }));
+        assert_eq!(mon_peak.repaint, SpriteRepaintKind::Active);
+
+        let mon_done = compute_sprite_pose(
+            SpriteMotion::MonsterLunge { progress: 1.0 },
+            balanced_at(1.0),
+            44.0,
+        );
+        assert_eq!(mon_done.dx, 0.0);
+        assert_eq!(mon_done.dy, 0.0);
+        assert_eq!(mon_done.repaint, SpriteRepaintKind::None);
+
+        // HitRecoil: kedip kilat putih/merah di < 0.45, tanpa kilat di >= 0.45, tenang di 1.0.
+        let hit_white =
+            compute_sprite_pose(SpriteMotion::HitRecoil { progress: 0.02 }, balanced_at(1.0), 44.0);
+        assert_eq!(hit_white.flash_tint, Some(color::CREAM));
+        let hit_red =
+            compute_sprite_pose(SpriteMotion::HitRecoil { progress: 0.08 }, balanced_at(1.0), 44.0);
+        assert_eq!(hit_red.flash_tint, Some(color::RED));
+        let hit_late =
+            compute_sprite_pose(SpriteMotion::HitRecoil { progress: 0.60 }, balanced_at(1.0), 44.0);
+        assert_eq!(hit_late.flash_tint, None);
+        let hit_done =
+            compute_sprite_pose(SpriteMotion::HitRecoil { progress: 1.0 }, balanced_at(1.0), 44.0);
+        assert_eq!(hit_done.dx, 0.0);
+        assert_eq!(hit_done.dy, 0.0);
+        assert_eq!(hit_done.flash_tint, None);
+        assert_eq!(hit_done.repaint, SpriteRepaintKind::None);
+
+        // CelebrateHop: lompatan -5 dp + bintang perayaan + repaint ambient.
+        let hop = compute_sprite_pose(
+            SpriteMotion::CelebrateHop { phase: 0.0 },
+            balanced_at(0.32),
+            48.0,
+        );
+        assert!((-5.0..=0.0).contains(&hop.dy), "CelebrateHop dy out of range: {}", hop.dy);
+        assert!(matches!(hop.fx, SpriteFx::CelebrateStars { .. }));
+        assert_eq!(hop.repaint, SpriteRepaintKind::Ambient);
+    }
+
+    #[test]
+    fn animated_sprite_helpers_render_cleanly_and_respect_minimal_and_bounds() {
+        assert_eq!(avatar_color_and_sprite("knight").1, color::GREEN);
+        assert_eq!(monster_color_and_sprite(7).0.rows, ILLUSIONIST.rows);
+        assert_eq!(monster_color_and_sprite(7).1, color::PURPLE_LIGHT);
+        assert_eq!(monster_color_and_sprite(1).1, color::GREEN);
+        assert_eq!(monster_color_and_sprite(5).1, color::RED);
+
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+
+        // Warmup 2 frame agar layout CentralPanel egui tenang sebelum memeriksa `repaint_delay`.
+        for i in 0..2 {
+            let mut warm = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(360.0, 640.0),
+                    )),
+                    time: Some(0.5 + i as f64 * 0.05),
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |_ui| {});
+                },
+            );
+            warm.textures_delta.clear();
+        }
+
+        for (quality, expect_idle) in [
+            (motion::MotionQuality::Minimal, true),
+            (motion::MotionQuality::Balanced, false),
+        ] {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(360.0, 640.0))),
+                time: Some(1.5),
+                ..Default::default()
+            };
+            let mut max_right = 0.0_f32;
+            let mut out = ctx.run_ui(raw, |ui| {
+                let f = motion::FrameMotionCtx {
+                    now: 1.5,
+                    dt: 0.016,
+                    quality,
+                    ..Default::default()
+                };
+                motion::store_frame_ctx(ui.ctx(), f);
+                egui::CentralPanel::default().show(ui, |ui| {
+                    show_animated(ui, &SLIME, color::GREEN, 44.0, SpriteMotion::IdleBob { phase: 0.0 });
+                    show_avatar_animated(ui, "alchemist", 40.0, SpriteMotion::CelebrateHop { phase: 0.5 });
+                    show_monster_animated(ui, 7, 48.0, SpriteMotion::HoverFloat { phase: 0.2 });
+                    let (r1, _) = ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
+                    draw_avatar_animated(
+                        ui.painter(),
+                        r1,
+                        "ranger",
+                        SpriteMotion::HeroLunge { progress: 0.3 },
+                        f,
+                    );
+                    let (r2, _) = ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
+                    draw_monster_animated(
+                        ui.painter(),
+                        r2,
+                        3,
+                        SpriteMotion::HitRecoil { progress: 0.2 },
+                        f,
+                    );
+                    max_right = ui.min_rect().right();
+                });
+                motion::flush_schedule(ui.ctx());
+            });
+            out.textures_delta.clear();
+            assert!(
+                max_right <= 360.0,
+                "animated sprites overflowed 360dp viewport: max_right={max_right}"
+            );
+            let delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            if expect_idle {
+                assert_eq!(
+                    delay,
+                    std::time::Duration::MAX,
+                    "Minimal mode animated sprites must never request repaints"
+                );
+            } else {
+                assert!(
+                    delay < std::time::Duration::from_millis(100),
+                    "Balanced active animated sprites should schedule repaint, got {delay:?}"
+                );
+            }
+        }
     }
 }
