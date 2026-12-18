@@ -15,12 +15,13 @@ use dungeon_core::{
     reducer::Action,
     spellbook::{get_active_relic_effects, get_tower_quest_by_id},
 };
-use egui::Ui;
+use egui::{Color32, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2};
 
 use crate::{
     app::App,
     audio::SfxKind,
     ui::{
+        motion::{self, BurstKind},
         sprites::{self, UiIcon},
         theme::{self, color, PixelBox},
     },
@@ -70,6 +71,7 @@ fn weekly_study_minutes(sessions: &[StudySession], today: &str) -> f64 {
 }
 
 pub fn show_camp(app: &mut App, ui: &mut Ui) {
+    let f = motion::frame_ctx(ui.ctx());
     sprites::icon_pixel_label(ui, UiIcon::Campfire, "CAMP API UNGGUN", 16.0, color::GREEN);
     ui.label(theme::vt_text(
         "Tempat istirahat petualang — catat sesi belajarmu, jaga api tetap menyala.",
@@ -82,18 +84,25 @@ pub fn show_camp(app: &mut App, ui: &mut Ui) {
     let week_minutes = weekly_study_minutes(&app.state.study_sessions, &today);
     let week_hours = week_minutes / 60.0;
     let stage = get_campfire_stage(week_hours, app.state.weekly_target_hours);
+    let progress_frac = (stage.percent as f32 / 100.0).clamp(0.0, 1.0);
+    let campfire_intensity = progress_frac * 0.85 + 0.15;
 
-    // Panggung api unggun.
+    // Panggung api unggun 16-bit hidup.
     theme::pixel_box(ui, PixelBox::Gold, |ui| {
-        let flame_color = if stage.percent >= 100 {
-            color::GOLD
-        } else if stage.percent > 0 {
-            color::ORANGE
-        } else {
-            color::MUTED
-        };
         ui.vertical_centered(|ui| {
-            sprites::paint_ui_icon(ui, UiIcon::Campfire, 32.0, flame_color);
+            let (fire_rect, _) =
+                ui.allocate_exact_size(Vec2::new(96.0, 72.0), egui::Sense::hover());
+            if ui.is_rect_visible(fire_rect) {
+                let fire_painter = ui.painter().with_clip_rect(fire_rect);
+                let fire_center = Pos2::new(fire_rect.center().x, fire_rect.bottom() - 16.0);
+                motion::paint_living_campfire(
+                    &fire_painter,
+                    fire_center,
+                    1.0,
+                    campfire_intensity,
+                    f,
+                );
+            }
             ui.add_space(4.0);
             ui.label(theme::pixel_text(stage.name, 13.5, color::GOLD));
             ui.add_space(2.0);
@@ -111,9 +120,10 @@ pub fn show_camp(app: &mut App, ui: &mut Ui) {
             color::GREEN,
         ));
         ui.add_space(4.0);
-        theme::colored_bar(
+        theme::colored_bar_with_id(
             ui,
-            stage.percent as f32 / 100.0,
+            "camp_weekly_progress",
+            progress_frac,
             color::GREEN,
             &format!("{}%", stage.percent),
         );
@@ -390,6 +400,9 @@ pub fn show_camp(app: &mut App, ui: &mut Ui) {
                             source,
                         });
                         app.play_sfx(SfxKind::Click);
+                        app.motion.trigger_burst(BurstKind::GoldCoins, None);
+                        app.motion
+                            .trigger_popup("SESI TERCATAT!", color::GOLD, None);
                         app.camp.show_form = false;
                         app.camp.topic_picker_open = false;
                         app.camp.session_source = StudySessionSource::Manual;
@@ -571,6 +584,7 @@ fn resolve_session_topic_name(topic_id: &str) -> String {
 
 /// Timer pomodoro sederhana (25 menit bawaan): hemat baterai (repaint 1 Hz saat berjalan).
 fn show_pomodoro(app: &mut App, ui: &mut Ui) {
+    let f = motion::frame_ctx(ui.ctx());
     // Majukan timer bila berjalan; jadwal repaint per 1 detik agar tidak menguras baterai.
     if app.camp.pomodoro_running {
         if let Some(last) = app.camp.pomodoro_last_tick {
@@ -593,138 +607,183 @@ fn show_pomodoro(app: &mut App, ui: &mut Ui) {
         }
     }
 
-    theme::pixel_box(ui, PixelBox::Normal, |ui| {
-        sprites::icon_pixel_label(ui, UiIcon::Fire, "POMODORO", 11.0, color::GOLD);
-        ui.add_space(4.0);
-        let label = match app.camp.pomodoro_left {
-            Some(left) => {
-                let secs = left.as_secs();
-                format!("{:02}:{:02}", secs / 60, secs % 60)
-            }
-            None => "25:00".to_string(),
-        };
-        let timer_color = if app.camp.pomodoro_left == Some(Duration::ZERO) {
-            color::GREEN
-        } else if app.camp.pomodoro_running {
-            color::GOLD
-        } else {
-            color::CREAM
-        };
-        ui.label(theme::pixel_text(&label, 22.0, timer_color));
-        ui.add_space(6.0);
-        if !app.camp.pomodoro_running {
-            let is_paused = matches!(app.camp.pomodoro_left, Some(d) if !d.is_zero());
-            if is_paused {
+    let pomo_scope = ui.scope(|ui| {
+        theme::pixel_box(ui, PixelBox::Normal, |ui| {
+            sprites::icon_pixel_label(ui, UiIcon::Fire, "POMODORO", 11.0, color::GOLD);
+            ui.add_space(4.0);
+            let label = match app.camp.pomodoro_left {
+                Some(left) => {
+                    let secs = left.as_secs();
+                    format!("{:02}:{:02}", secs / 60, secs % 60)
+                }
+                None => "25:00".to_string(),
+            };
+            let timer_color = if app.camp.pomodoro_left == Some(Duration::ZERO) {
+                color::GREEN
+            } else if app.camp.pomodoro_running {
+                color::GOLD
+            } else {
+                color::CREAM
+            };
+            ui.label(theme::pixel_text(&label, 22.0, timer_color));
+            ui.add_space(6.0);
+            if !app.camp.pomodoro_running {
+                let is_paused = matches!(app.camp.pomodoro_left, Some(d) if !d.is_zero());
+                if is_paused {
+                    ui.columns(2, |cols| {
+                        if theme::pixel_icon_button_full_width(
+                            &mut cols[0],
+                            UiIcon::Play,
+                            "Lanjutkan",
+                            color::GREEN_DARK,
+                            color::CREAM,
+                        )
+                        .clicked()
+                        {
+                            app.play_sfx(SfxKind::Click);
+                            app.camp.pomodoro_running = true;
+                            app.camp.pomodoro_last_tick = Some(Instant::now());
+                            cols[0].ctx().request_repaint_after(Duration::from_secs(1));
+                        }
+                        if theme::pixel_icon_button_full_width(
+                            &mut cols[1],
+                            UiIcon::Stop,
+                            "Reset",
+                            color::DUNGEON,
+                            color::RED,
+                        )
+                        .clicked()
+                        {
+                            app.play_sfx(SfxKind::Click);
+                            app.camp.pomodoro_left = None;
+                            app.camp.pomodoro_last_tick = None;
+                        }
+                    });
+                } else if app.camp.pomodoro_left == Some(Duration::ZERO) {
+                    ui.columns(2, |cols| {
+                        if theme::pixel_icon_button_full_width(
+                            &mut cols[0],
+                            UiIcon::Play,
+                            "Mulai 25 mnt",
+                            color::GREEN_DARK,
+                            color::CREAM,
+                        )
+                        .clicked()
+                        {
+                            app.play_sfx(SfxKind::Click);
+                            app.camp.pomodoro_left = Some(Duration::from_secs(25 * 60));
+                            app.camp.pomodoro_running = true;
+                            app.camp.pomodoro_last_tick = Some(Instant::now());
+                            cols[0].ctx().request_repaint_after(Duration::from_secs(1));
+                        }
+                        if theme::pixel_icon_button_full_width(
+                            &mut cols[1],
+                            UiIcon::Plus,
+                            "Catat 25 mnt",
+                            color::GOLD_DARK,
+                            color::CREAM,
+                        )
+                        .clicked()
+                        {
+                            app.play_sfx(SfxKind::Click);
+                            app.camp.duration_text = "25".to_string();
+                            app.camp.session_source = StudySessionSource::Pomodoro;
+                            app.camp.topic_picker_open = false;
+                            app.camp.show_form = true;
+                            app.camp.pomodoro_left = None;
+                        }
+                    });
+                } else if theme::pixel_icon_button_full_width(
+                    ui,
+                    UiIcon::Play,
+                    "Mulai 25 menit",
+                    color::GREEN_DARK,
+                    color::CREAM,
+                )
+                .clicked()
+                {
+                    app.play_sfx(SfxKind::Click);
+                    app.camp.pomodoro_left = Some(Duration::from_secs(25 * 60));
+                    app.camp.pomodoro_running = true;
+                    app.camp.pomodoro_last_tick = Some(Instant::now());
+                    ui.ctx().request_repaint_after(Duration::from_secs(1));
+                }
+            } else {
                 ui.columns(2, |cols| {
                     if theme::pixel_icon_button_full_width(
                         &mut cols[0],
-                        UiIcon::Play,
-                        "Lanjutkan",
-                        color::GREEN_DARK,
-                        color::CREAM,
-                    )
-                    .clicked()
-                    {
-                        app.play_sfx(SfxKind::Click);
-                        app.camp.pomodoro_running = true;
-                        app.camp.pomodoro_last_tick = Some(Instant::now());
-                        cols[0].ctx().request_repaint_after(Duration::from_secs(1));
-                    }
-                    if theme::pixel_icon_button_full_width(
-                        &mut cols[1],
-                        UiIcon::Stop,
-                        "Reset",
-                        color::DUNGEON,
-                        color::RED,
-                    )
-                    .clicked()
-                    {
-                        app.play_sfx(SfxKind::Click);
-                        app.camp.pomodoro_left = None;
-                        app.camp.pomodoro_last_tick = None;
-                    }
-                });
-            } else if app.camp.pomodoro_left == Some(Duration::ZERO) {
-                ui.columns(2, |cols| {
-                    if theme::pixel_icon_button_full_width(
-                        &mut cols[0],
-                        UiIcon::Play,
-                        "Mulai 25 mnt",
-                        color::GREEN_DARK,
-                        color::CREAM,
-                    )
-                    .clicked()
-                    {
-                        app.play_sfx(SfxKind::Click);
-                        app.camp.pomodoro_left = Some(Duration::from_secs(25 * 60));
-                        app.camp.pomodoro_running = true;
-                        app.camp.pomodoro_last_tick = Some(Instant::now());
-                        cols[0].ctx().request_repaint_after(Duration::from_secs(1));
-                    }
-                    if theme::pixel_icon_button_full_width(
-                        &mut cols[1],
-                        UiIcon::Plus,
-                        "Catat 25 mnt",
+                        UiIcon::Pause,
+                        "Jeda",
                         color::GOLD_DARK,
                         color::CREAM,
                     )
                     .clicked()
                     {
                         app.play_sfx(SfxKind::Click);
-                        app.camp.duration_text = "25".to_string();
-                        app.camp.session_source = StudySessionSource::Pomodoro;
-                        app.camp.topic_picker_open = false;
-                        app.camp.show_form = true;
+                        app.camp.pomodoro_running = false;
+                        app.camp.pomodoro_last_tick = None;
+                    }
+                    if theme::pixel_icon_button_full_width(
+                        &mut cols[1],
+                        UiIcon::Stop,
+                        "Berhenti",
+                        color::DUNGEON,
+                        color::RED,
+                    )
+                    .clicked()
+                    {
+                        app.play_sfx(SfxKind::Click);
+                        app.camp.pomodoro_running = false;
                         app.camp.pomodoro_left = None;
+                        app.camp.pomodoro_last_tick = None;
                     }
                 });
-            } else if theme::pixel_icon_button_full_width(
-                ui,
-                UiIcon::Play,
-                "Mulai 25 menit",
-                color::GREEN_DARK,
-                color::CREAM,
-            )
-            .clicked()
-            {
-                app.play_sfx(SfxKind::Click);
-                app.camp.pomodoro_left = Some(Duration::from_secs(25 * 60));
-                app.camp.pomodoro_running = true;
-                app.camp.pomodoro_last_tick = Some(Instant::now());
-                ui.ctx().request_repaint_after(Duration::from_secs(1));
             }
-        } else {
-            ui.columns(2, |cols| {
-                if theme::pixel_icon_button_full_width(
-                    &mut cols[0],
-                    UiIcon::Pause,
-                    "Jeda",
-                    color::GOLD_DARK,
-                    color::CREAM,
-                )
-                .clicked()
-                {
-                    app.play_sfx(SfxKind::Click);
-                    app.camp.pomodoro_running = false;
-                    app.camp.pomodoro_last_tick = None;
-                }
-                if theme::pixel_icon_button_full_width(
-                    &mut cols[1],
-                    UiIcon::Stop,
-                    "Berhenti",
-                    color::DUNGEON,
-                    color::RED,
-                )
-                .clicked()
-                {
-                    app.play_sfx(SfxKind::Click);
-                    app.camp.pomodoro_running = false;
-                    app.camp.pomodoro_left = None;
-                    app.camp.pomodoro_last_tick = None;
-                }
-            });
-        }
+        });
     });
+
+    // Aksen bingkai piksel emas berdenyut lembut saat Pomodoro berjalan (non-Minimal).
+    if app.camp.pomodoro_running && !f.quality.is_minimal() {
+        let outer = pomo_scope.response.rect;
+        let box_rect = Rect::from_min_max(
+            outer.min,
+            Pos2::new(
+                (outer.max.x - 3.0).max(outer.min.x),
+                (outer.max.y - 4.0).max(outer.min.y),
+            ),
+        );
+        if ui.is_rect_visible(box_rect) && box_rect.width() >= 16.0 && box_rect.height() >= 16.0 {
+            let t = if f.now.is_finite() { f.now as f32 } else { 0.0 };
+            let pulse = ((t * 2.8).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+            let alpha = (80.0 + pulse * 165.0).round().clamp(0.0, 255.0) as u8;
+            let gold_pulse = Color32::from_rgba_unmultiplied(
+                color::GOLD.r(),
+                color::GOLD.g(),
+                color::GOLD.b(),
+                alpha,
+            );
+            let painter = ui.painter();
+            painter.rect_stroke(box_rect, 0.0, Stroke::new(3.0, gold_pulse), StrokeKind::Inside);
+            let inset = 4.0;
+            let pip = Vec2::splat(3.0);
+            for corner in [
+                Pos2::new(box_rect.left() + inset, box_rect.top() + inset),
+                Pos2::new(box_rect.right() - inset, box_rect.top() + inset),
+                Pos2::new(box_rect.left() + inset, box_rect.bottom() - inset),
+                Pos2::new(box_rect.right() - inset, box_rect.bottom() - inset),
+            ] {
+                painter.rect_filled(
+                    Rect::from_center_size(
+                        Pos2::new(motion::pixel_snap(corner.x), motion::pixel_snap(corner.y)),
+                        pip,
+                    ),
+                    0.0,
+                    gold_pulse,
+                );
+            }
+            motion::request_ambient_frame(ui.ctx());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -795,6 +854,47 @@ mod tests {
             };
             let mut out = ctx.run_ui(input, |ui| app.show(ui));
             assert!(!out.shapes.is_empty());
+            out.textures_delta.clear();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn headless_camp_living_campfire_and_pomodoro_pulse_render_cleanly() {
+        let dir = std::env::temp_dir().join(format!(
+            "dungeon_camp_motion_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::new_with_storage(crate::storage::SaveStorage::new(dir.clone()));
+        app.state.has_started = true;
+        app.screen = crate::app::Screen::Camp;
+        app.camp.pomodoro_left = Some(Duration::from_secs(12 * 60));
+        app.camp.pomodoro_running = true;
+        app.camp.pomodoro_last_tick = Some(Instant::now());
+
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+        for (reduce_motion, h) in [(false, 640.0_f32), (true, 780.0_f32)] {
+            app.state.reduce_motion = reduce_motion;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, h))),
+                time: Some(1.6),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.show(ui));
+            assert!(!out.shapes.is_empty());
+            for clipped in &out.shapes {
+                if let egui::Shape::Text(text) = &clipped.shape {
+                    let r = text.visual_bounding_rect();
+                    assert!(
+                        r.max.x <= 361.0,
+                        "Camp text overflow (max_x={:.1}): '{}'",
+                        r.max.x,
+                        text.galley.text()
+                    );
+                }
+            }
             out.textures_delta.clear();
         }
         let _ = std::fs::remove_dir_all(&dir);

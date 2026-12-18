@@ -31,8 +31,18 @@ use dungeon_data::lessons::{
 };
 use egui::{Align2, Color32, FontFamily, FontId, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2};
 
+use crate::ui::motion::{self, BurstKind, EdgeFlashKind};
 use crate::ui::sprites::{self, UiIcon};
 use crate::ui::theme::{self, PixelBox, color};
+
+#[inline]
+fn current_motion_time(ctx: &egui::Context, f: motion::FrameMotionCtx) -> f64 {
+    if f.now > 0.0 {
+        f.now
+    } else {
+        ctx.input(|i| i.time)
+    }
+}
 
 // ============================================================================
 // PUBLIC API
@@ -816,22 +826,25 @@ fn show_predict_sandbox_graded(
 
     if !locked {
         ui.add_space(8.0);
-        if theme::pixel_icon_button_full_width(
+        let check_resp = theme::pixel_icon_button_full_width(
             ui,
             UiIcon::Check,
             "Periksa Jawaban",
             color::GREEN_DARK,
             color::CREAM,
-        )
-        .clicked()
-        {
+        );
+        if check_resp.clicked() {
+            let origin = Some(check_resp.rect.center());
             let eval = state.evaluate(cfg);
             *feedback = Some(eval.feedback);
             if eval.passed {
                 *solved = true;
+                motion::queue_burst(ui.ctx(), BurstKind::CorrectSpark, origin);
+                motion::queue_popup(ui.ctx(), "TEPAT!", color::GREEN, origin);
                 outcome = EngineOutcome::Passed;
             } else {
                 *wrong_tries += 1;
+                motion::queue_shake(ui.ctx(), 4.0, 0.22, Some(EdgeFlashKind::HitRed));
                 outcome = EngineOutcome::FailedAttempt;
             }
         }
@@ -2347,6 +2360,9 @@ fn render_attention_web_canvas(ui: &mut Ui, state: &mut AttentionWebState, locke
 
         let sel_pos = Pos2::new(x_of(sel), base_y);
         let max_arc_h = (base_y - (canvas_rect.top() + 24.0)).max(24.0);
+        let f = motion::frame_ctx(ui.ctx());
+        let now = current_motion_time(ui.ctx(), f);
+        let mut primary_arc: Option<(Pos2, Pos2, Pos2)> = None;
 
         // Gambar busur perhatian dari kata terpilih ke setiap kata lain
         for i in 0..n {
@@ -2362,6 +2378,9 @@ fn render_attention_web_canvas(ui: &mut Ui, state: &mut AttentionWebState, locke
             let arc_h = (16.0 + dist_frac * (max_arc_h - 16.0)).min(max_arc_h);
             let ctrl = Pos2::new((sel_pos.x + target_pos.x) * 0.5, base_y - arc_h);
             let is_top = i == metrics.top_token_idx;
+            if is_top {
+                primary_arc = Some((sel_pos, ctrl, target_pos));
+            }
             let alpha = ((w * 2.4).clamp(0.22, 1.0) * 255.0) as u8;
             let base_col = if is_top {
                 if state.without_scale {
@@ -2380,6 +2399,71 @@ fn render_attention_web_canvas(ui: &mut Ui, state: &mut AttentionWebState, locke
             );
             let width = (1.0 + w * 6.5).clamp(1.0, 5.5);
             draw_quadratic_bezier(&clipped, sel_pos, ctrl, target_pos, 18, Stroke::new(width, arc_col));
+        }
+
+        // Pulsa cahaya piksel meluncur mulus di sepanjang busur perhatian utama (Query -> Target).
+        if let Some((p0, ctrl, p2)) = primary_arc {
+            if !f.quality.is_minimal() {
+                motion::request_ambient_frame(ui.ctx());
+                let eval_quad = |t: f32| -> Pos2 {
+                    let k = t.clamp(0.0, 1.0);
+                    let inv = 1.0 - k;
+                    Pos2::new(
+                        inv * inv * p0.x + 2.0 * inv * k * ctrl.x + k * k * p2.x,
+                        inv * inv * p0.y + 2.0 * inv * k * ctrl.y + k * k * p2.y,
+                    )
+                };
+                let t_head = ((now * 0.78) % 1.0) as f32;
+                let glow_base = if state.without_scale {
+                    color::RED
+                } else {
+                    color::GOLD
+                };
+                // Ekor komet piksel 3 titik
+                for &(lag, sz, alpha) in &[(0.09_f32, 3.0_f32, 95_u8), (0.045, 4.0, 165_u8)] {
+                    let tt = t_head - lag;
+                    if tt > 0.0 {
+                        let pt = eval_quad(tt);
+                        clipped.rect_filled(
+                            Rect::from_center_size(
+                                Pos2::new(motion::pixel_snap(pt.x), motion::pixel_snap(pt.y)),
+                                Vec2::splat(sz),
+                            ),
+                            0.0,
+                            Color32::from_rgba_unmultiplied(
+                                glow_base.r(),
+                                glow_base.g(),
+                                glow_base.b(),
+                                alpha,
+                            ),
+                        );
+                    }
+                }
+                // Kepala pulsa berpendar emas-krem tajam
+                let head = eval_quad(t_head);
+                let hx = motion::pixel_snap(head.x);
+                let hy = motion::pixel_snap(head.y);
+                clipped.rect_filled(
+                    Rect::from_center_size(Pos2::new(hx, hy), Vec2::splat(9.0)),
+                    0.0,
+                    Color32::from_rgba_unmultiplied(
+                        glow_base.r(),
+                        glow_base.g(),
+                        glow_base.b(),
+                        88,
+                    ),
+                );
+                clipped.rect_filled(
+                    Rect::from_center_size(Pos2::new(hx, hy), Vec2::splat(5.0)),
+                    0.0,
+                    glow_base,
+                );
+                clipped.rect_filled(
+                    Rect::from_center_size(Pos2::new(hx, hy), Vec2::splat(2.5)),
+                    0.0,
+                    color::CREAM,
+                );
+            }
         }
 
         // Titik anchor dan indeks kata sepanjang dasar kanvas
@@ -2588,6 +2672,10 @@ fn render_causal_mask_canvas(ui: &mut Ui, state: &mut CausalMaskState, locked: b
     });
     ui.add_space(gap);
 
+    let f = motion::frame_ctx(ui.ctx());
+    let now = current_motion_time(ui.ctx(), f);
+    let mut has_visible_leak = false;
+
     let mut toggled: Option<(usize, usize)> = None;
     for r in 0..n {
         ui.horizontal(|ui| {
@@ -2609,6 +2697,7 @@ fn render_causal_mask_canvas(ui: &mut Ui, state: &mut CausalMaskState, locked: b
             for c in 0..n {
                 let masked = state.is_masked(r, c);
                 let is_upper = c > r;
+                let is_leak = !masked && is_upper;
                 let (bg, border, fg, label) = match (masked, is_upper) {
                     (true, true) => (color::PURPLE_BOX_BG, color::GREEN, color::GREEN, "−∞→0"),
                     (true, false) => (color::RED_BOX_BG, color::RED, color::RED, "−∞!"),
@@ -2625,6 +2714,32 @@ fn render_causal_mask_canvas(ui: &mut Ui, state: &mut CausalMaskState, locked: b
                 if ui.is_rect_visible(cell_rect) {
                     let p = ui.painter();
                     p.rect_filled(cell_rect, 0.0, bg);
+                    let mut final_border = border;
+                    if is_leak && !f.quality.is_minimal() {
+                        has_visible_leak = true;
+                        let phase = (r * n + c) as f32 * 0.65;
+                        let pulse = ((now as f32) * 4.8 + phase).sin() * 0.5 + 0.5;
+                        let wash_a = (18.0 + pulse * 46.0).round().clamp(0.0, 255.0) as u8;
+                        p.rect_filled(
+                            cell_rect.shrink(2.0),
+                            0.0,
+                            Color32::from_rgba_unmultiplied(0xe8, 0x3b, 0x47, wash_a),
+                        );
+                        let accent_a = (120.0 + pulse * 135.0).round().clamp(0.0, 255.0) as u8;
+                        final_border = Color32::from_rgba_unmultiplied(0xff, 0x52, 0x5f, accent_a);
+                        // Garis aksen kilat merah di tepi atas sel "BOCOR!"
+                        let inner = cell_rect.shrink(2.0);
+                        if inner.width() >= 6.0 && inner.height() >= 6.0 {
+                            p.rect_filled(
+                                Rect::from_min_max(
+                                    inner.left_top(),
+                                    Pos2::new(inner.right(), (inner.top() + 2.0).min(inner.bottom())),
+                                ),
+                                0.0,
+                                final_border,
+                            );
+                        }
+                    }
                     p.rect_stroke(
                         cell_rect,
                         0.0,
@@ -2633,7 +2748,7 @@ fn render_causal_mask_canvas(ui: &mut Ui, state: &mut CausalMaskState, locked: b
                             if resp.hovered() && !locked {
                                 color::GOLD
                             } else {
-                                border
+                                final_border
                             },
                         ),
                         StrokeKind::Inside,
@@ -2650,6 +2765,10 @@ fn render_causal_mask_canvas(ui: &mut Ui, state: &mut CausalMaskState, locked: b
             }
         });
         ui.add_space(gap);
+    }
+
+    if has_visible_leak && !f.quality.is_minimal() {
+        motion::request_ambient_frame(ui.ctx());
     }
 
     if let Some((r, c)) = toggled {
@@ -2708,7 +2827,7 @@ fn show_spot_the_bug_graded(
     });
     ui.add_space(4.0);
 
-    let mut clicked_line: Option<usize> = None;
+    let mut clicked_line: Option<(usize, Pos2)> = None;
 
     egui::Frame::new()
         .fill(color::ABYSS)
@@ -2831,7 +2950,7 @@ fn show_spot_the_bug_graded(
                         );
                     }
                     if click_resp.clicked() {
-                        clicked_line = Some(idx);
+                        clicked_line = Some((idx, row_rect.center()));
                     }
                 }
 
@@ -2876,13 +2995,15 @@ fn show_spot_the_bug_graded(
             }
         });
 
-    if let Some(idx) = clicked_line {
+    if let Some((idx, origin)) = clicked_line {
         if labs_engine::evaluate_spot_the_bug(idx, bug_line_index) {
             *solved = true;
             *feedback = Some(format!(
                 "Tepat! Bug ditemukan pada baris {} dan berhasil diperbaiki.",
                 idx + 1
             ));
+            motion::queue_burst(ui.ctx(), BurstKind::CorrectSpark, Some(origin));
+            motion::queue_popup(ui.ctx(), "BUG DIPERBAIKI!", color::GREEN, Some(origin));
             outcome = EngineOutcome::Passed;
         } else {
             if !wrong_lines.contains(&idx) {
@@ -2893,6 +3014,7 @@ fn show_spot_the_bug_graded(
                 "Baris {} bukan biang bug-nya. Periksa logika tiap baris dengan teliti!",
                 idx + 1
             ));
+            motion::queue_shake(ui.ctx(), 4.0, 0.20, Some(EdgeFlashKind::HitRed));
             outcome = EngineOutcome::FailedAttempt;
         }
     }
@@ -2964,16 +3086,53 @@ fn show_pipeline_builder_graded(
     // Peringatan Data Leakage / Urutan Terbalik secara langsung saat merakit
     if !locked {
         if let Some(live_warn) = labs_engine::detect_pipeline_live_warning(blocks, selected_order) {
-            theme::pixel_box(ui, PixelBox::Red, |ui| {
-                sprites::icon_label_with_colors(
-                    ui,
-                    UiIcon::Fire,
-                    color::RED,
-                    strip_warning_prefix(&live_warn),
-                    18.0,
-                    color::CREAM,
-                );
+            let f = motion::frame_ctx(ui.ctx());
+            let now = current_motion_time(ui.ctx(), f);
+            let banner_resp = ui.scope(|ui| {
+                theme::pixel_box(ui, PixelBox::Red, |ui| {
+                    sprites::icon_label_with_colors(
+                        ui,
+                        UiIcon::Fire,
+                        color::RED,
+                        strip_warning_prefix(&live_warn),
+                        18.0,
+                        color::CREAM,
+                    );
+                });
             });
+            if !f.quality.is_minimal() && ui.is_rect_visible(banner_resp.response.rect) {
+                motion::request_ambient_frame(ui.ctx());
+                let pulse = ((now as f32) * 5.6).sin() * 0.5 + 0.5;
+                let outer = banner_resp.response.rect;
+                let box_rect = Rect::from_min_max(
+                    outer.min,
+                    Pos2::new(
+                        (outer.max.x - 3.0).max(outer.min.x),
+                        (outer.max.y - 4.0).max(outer.min.y),
+                    ),
+                );
+                let painter = ui.painter();
+                let outer_a = (115.0 + pulse * 140.0).round().clamp(0.0, 255.0) as u8;
+                painter.rect_stroke(
+                    box_rect,
+                    0.0,
+                    Stroke::new(3.0, Color32::from_rgba_unmultiplied(0xff, 0x4c, 0x5b, outer_a)),
+                    StrokeKind::Inside,
+                );
+                let inner_alert = box_rect.shrink(3.0);
+                if inner_alert.width() >= 8.0 && inner_alert.height() >= 8.0 {
+                    let inner_a = (48.0 + pulse * 112.0).round().clamp(0.0, 255.0) as u8;
+                    painter.rect_stroke(
+                        inner_alert,
+                        0.0,
+                        Stroke::new(
+                            2.0,
+                            Color32::from_rgba_unmultiplied(0xff, 0x9e, 0xa6, inner_a),
+                        ),
+                        StrokeKind::Inside,
+                    );
+                }
+            }
             ui.add_space(6.0);
         }
     }
@@ -3263,7 +3422,7 @@ fn to_scenario_turn_specs(turns: &[ScenarioBranchTurn]) -> Vec<ScenarioTurnSpec>
 #[allow(clippy::too_many_arguments)]
 fn show_scenario_branch_graded(
     ui: &mut Ui,
-    _id: &str,
+    id: &str,
     prompt: &str,
     initial_credibility: i32,
     initial_time: i32,
@@ -3295,7 +3454,7 @@ fn show_scenario_branch_graded(
         chosen_options,
     );
 
-    // Pengukur langsung Kredibilitas & Waktu Tersisa
+    // Pengukur langsung Kredibilitas & Waktu Tersisa (meluncur halus per pilihan)
     theme::pixel_box(ui, PixelBox::Normal, |ui| {
         let cred_frac = (eval.credibility as f32 / 100.0).clamp(0.0, 1.0);
         let cred_col = if eval.credibility >= 70 {
@@ -3310,8 +3469,9 @@ fn show_scenario_branch_graded(
             11.5,
             color::MUTED,
         ));
-        theme::colored_bar(
+        theme::colored_bar_with_id(
             ui,
+            ("scenario_cred", id),
             cred_frac,
             cred_col,
             &format!("{}/100", eval.credibility),
@@ -3325,8 +3485,9 @@ fn show_scenario_branch_graded(
             11.5,
             color::MUTED,
         ));
-        theme::colored_bar(
+        theme::colored_bar_with_id(
             ui,
+            ("scenario_time", id),
             time_frac,
             color::GOLD,
             &format!("{} unit", eval.time_remaining),
@@ -3519,15 +3680,27 @@ fn show_scenario_branch_graded(
             for (opt_idx, opt) in turn.options.iter().enumerate() {
                 let letter = (b'A' + (opt_idx.min(25) as u8)) as char;
                 let label = format!("{letter}. {}", opt.label);
-                if theme::pixel_button_full_width(ui, &label, color::DUNGEON, color::CREAM)
-                    .clicked()
-                {
+                let opt_resp =
+                    theme::pixel_button_full_width(ui, &label, color::DUNGEON, color::CREAM);
+                if opt_resp.clicked() {
                     chosen_options.push(opt_idx);
                     *turn_feedback = Some((
                         opt.feedback.clone(),
                         opt.credibility_delta,
                         opt.time_delta,
                     ));
+                    let origin = Some(opt_resp.rect.center());
+                    if opt.credibility_delta > 0 {
+                        motion::queue_burst(ui.ctx(), BurstKind::GoldCoins, origin);
+                        motion::queue_popup(
+                            ui.ctx(),
+                            format!("+{} KRED!", opt.credibility_delta),
+                            color::GREEN,
+                            origin,
+                        );
+                    } else if opt.credibility_delta < 0 {
+                        motion::queue_shake(ui.ctx(), 4.0, 0.22, Some(EdgeFlashKind::HitRed));
+                    }
                 }
                 ui.add_space(4.0);
             }
@@ -3898,5 +4071,161 @@ mod tests {
             out.textures_delta.clear();
         }
         theme::install_theme(&ctx);
+    }
+
+    #[test]
+    fn interactive_engines_motion_ambient_minimal_and_queued_vfx() {
+        use dungeon_core::state::PerformanceMode;
+
+        fn run_scene(
+            ctx: &egui::Context,
+            engine: &mut motion::MotionEngine,
+            t: f64,
+            minimal: bool,
+            mut draw: impl FnMut(&mut Ui),
+        ) -> egui::FullOutput {
+            let raw = egui::RawInput {
+                time: Some(t),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 780.0))),
+                ..Default::default()
+            };
+            let mut max_right = 0.0_f32;
+            let mut out = ctx.run_ui(raw, |ui| {
+                engine.begin_frame(
+                    ui.ctx(),
+                    1,
+                    minimal,
+                    if minimal {
+                        PerformanceMode::Low
+                    } else {
+                        PerformanceMode::Auto
+                    },
+                );
+                egui::CentralPanel::default().show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("motion_test_scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            theme::pixel_box(ui, PixelBox::Normal, |ui| {
+                                draw(ui);
+                            });
+                            max_right = ui.min_rect().right();
+                        });
+                });
+                engine.drain_queued(ui.ctx());
+                motion::flush_schedule(ui.ctx());
+            });
+            out.textures_delta.clear();
+            assert!(max_right <= 360.5, "engine overflowed 360dp: {max_right}");
+            out
+        }
+
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+        let mut engine = motion::MotionEngine::new();
+
+        // 1. AttentionWeb schedules ambient frame in Balanced, zero in Minimal
+        let mut attn = SandboxState::AttentionWeb(AttentionWebState::from_config(None));
+        let out_attn_bal =
+            run_scene(&ctx, &mut engine, 1.0, false, |ui| show_sandbox_free_explore(ui, &mut attn));
+        let delay_attn_bal = out_attn_bal
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map(|v| v.repaint_delay)
+            .unwrap_or(std::time::Duration::MAX);
+        assert!(delay_attn_bal < std::time::Duration::from_secs(1));
+
+        let _ = run_scene(&ctx, &mut engine, 1.2, true, |ui| {
+            show_sandbox_free_explore(ui, &mut attn)
+        });
+        let out_attn_min = run_scene(&ctx, &mut engine, 1.3, true, |ui| {
+            show_sandbox_free_explore(ui, &mut attn)
+        });
+        assert_eq!(
+            out_attn_min
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map(|v| v.repaint_delay)
+                .unwrap_or(std::time::Duration::MAX),
+            std::time::Duration::MAX
+        );
+
+        // 2. CausalMask: schedules ambient frame when BOCOR! leaks exist, stops when sealed!
+        let mut cm_leak = SandboxState::CausalMask(CausalMaskState::from_config(None));
+        let out_leak = run_scene(&ctx, &mut engine, 2.0, false, |ui| {
+            show_sandbox_free_explore(ui, &mut cm_leak)
+        });
+        assert!(
+            out_leak
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map(|v| v.repaint_delay)
+                .unwrap_or(std::time::Duration::MAX)
+                < std::time::Duration::from_secs(1),
+            "unmasked BOCOR! cells must pulse in Balanced mode"
+        );
+        let mut cm_sealed =
+            SandboxState::CausalMask(labs_engine::reveal_causal_mask_solution(None));
+        let _ = run_scene(&ctx, &mut engine, 2.2, false, |ui| {
+            show_sandbox_free_explore(ui, &mut cm_sealed)
+        });
+        let out_sealed = run_scene(&ctx, &mut engine, 2.3, false, |ui| {
+            show_sandbox_free_explore(ui, &mut cm_sealed)
+        });
+        assert_eq!(
+            out_sealed
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map(|v| v.repaint_delay)
+                .unwrap_or(std::time::Duration::MAX),
+            std::time::Duration::MAX,
+            "sealed CausalMask with zero leaks must not schedule ambient repaints"
+        );
+
+        // 3. PipelineBuilder live leakage banner pulses in Balanced and stays silent in Minimal
+        let pipe_act = LessonPracticeActivity::PipelineBuilder {
+            id: "pipe-motion".into(),
+            prompt: "Susun pipa ML bebas kebocoran data!".into(),
+            question: None,
+            blocks: vec![
+                "Split Train / Test (80/20)".into(),
+                "Fit StandardScaler pada X_train saja".into(),
+                "Latih model klasifikasi pada X_train".into(),
+                "Evaluasi final pada X_test".into(),
+            ],
+            correct_order: vec![0, 1, 2, 3],
+            diagnostics: BTreeMap::new(),
+            hint: None,
+            why: "Split dulu.".into(),
+        };
+        let mut pipe_ui = InteractiveEngineUi::from_activity(&pipe_act).expect("pipeline ui");
+        if let InteractiveEngineUi::PipelineBuilder { selected_order, .. } = &mut pipe_ui {
+            *selected_order = vec![1, 0];
+        }
+        let out_pipe_bal = run_scene(&ctx, &mut engine, 3.0, false, |ui| {
+            let _ = show_interactive_engine(ui, &mut pipe_ui, &pipe_act, false);
+        });
+        assert!(
+            out_pipe_bal
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map(|v| v.repaint_delay)
+                .unwrap_or(std::time::Duration::MAX)
+                < std::time::Duration::from_secs(1)
+        );
+        let _ = run_scene(&ctx, &mut engine, 3.2, true, |ui| {
+            let _ = show_interactive_engine(ui, &mut pipe_ui, &pipe_act, false);
+        });
+        let out_pipe_min = run_scene(&ctx, &mut engine, 3.3, true, |ui| {
+            let _ = show_interactive_engine(ui, &mut pipe_ui, &pipe_act, false);
+        });
+        assert_eq!(
+            out_pipe_min
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map(|v| v.repaint_delay)
+                .unwrap_or(std::time::Duration::MAX),
+            std::time::Duration::MAX
+        );
     }
 }

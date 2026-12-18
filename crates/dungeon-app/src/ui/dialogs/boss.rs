@@ -34,10 +34,31 @@ use crate::{
             interactive_engines::{self, EngineOutcome, InteractiveEngineUi},
             slider_labs::{self, SliderLabOutcome, SliderLabUi},
         },
-        sprites::{self, UiIcon},
+        motion::{self, BurstKind, EdgeFlashKind},
+        sprites::{self, SpriteMotion, UiIcon},
         theme::{self, color, PixelBox},
     },
 };
+
+/// Durasi animasi serangan/hantaman arena bos (lunge + recoil) dalam detik.
+const COMBAT_HIT_ANIM_SECS: f64 = 0.42;
+
+/// Durasi kilat pecah segmen perisai bos (putih/emas -> pudar) dalam detik.
+const SEGMENT_SHATTER_SECS: f64 = 0.35;
+
+#[inline]
+fn motion_now(ctx: &Context, f: motion::FrameMotionCtx) -> f64 {
+    if f.now > 0.0 {
+        f.now
+    } else {
+        ctx.input(|i| i.time)
+    }
+}
+
+#[inline]
+fn with_alpha(c: Color32, alpha: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
+}
 
 /// State UI tantangan interaktif aktif di Langkah 2/2 bos.
 enum BossInteractiveUi {
@@ -81,10 +102,17 @@ pub struct BossUi {
     scroll_to_feedback_frames: u8,
     /// Hitungan mundur frame untuk menggulir otomatis kembali ke atas saat ganti fase.
     scroll_to_top_frames: u8,
+    /// Waktu frame (`egui` time) saat penyelesaian fase/serangan terakhir (animasi 0.42 dtk).
+    last_hit_at: Option<f64>,
+    /// True bila penyelesaian fase pada `last_hit_at` benar (`HeroLunge` vs Boss `HitRecoil`).
+    last_hit_was_correct: bool,
+    /// Indeks segmen perisai bos yang baru pecah + stempel waktu pecahnya (kilat 0.35 dtk).
+    shattered_segment: Option<(usize, f64)>,
 }
 
 impl BossUi {
     pub fn open(app: &mut App, floor_id: u32) -> Self {
+        app.motion.reset_combo();
         app.apply(Action::ApplyBossPerksIfFresh { floor_id });
         app.play_sfx(SfxKind::BossAppear);
         let relic_effects = get_active_relic_effects(&app.state.relics);
@@ -108,6 +136,9 @@ impl BossUi {
             pending_faint: false,
             scroll_to_feedback_frames: 0,
             scroll_to_top_frames: 2,
+            last_hit_at: None,
+            last_hit_was_correct: false,
+            shattered_segment: None,
         }
     }
 
@@ -133,7 +164,37 @@ impl BossUi {
         self.interactive_key = None;
         self.interactive_ui = None;
         self.interactive_result = None;
+        self.shattered_segment = None;
         self.scroll_to_top_frames = 2;
+    }
+
+    /// Picu animasi arena + VFX piksel saat fase bos terselesaikan (MCQ maupun Interaktif).
+    fn trigger_phase_resolve_vfx(&mut self, app: &mut App, correct: bool, now: f64) {
+        self.last_hit_at = Some(now);
+        self.last_hit_was_correct = correct;
+        if correct {
+            let total_phases = dungeon_data::content::floor_content(self.floor_id)
+                .map(|c| c.boss.phases.len())
+                .unwrap_or(6);
+            let cleared_now = app
+                .state
+                .boss_progress
+                .get(&self.floor_id)
+                .map(|p| p.cleared_phases.len())
+                .unwrap_or(0);
+            let broken_idx = total_phases.saturating_sub(cleared_now.saturating_add(1));
+            self.shattered_segment = Some((broken_idx, now));
+            app.motion.trigger_burst(BurstKind::HitImpact, None);
+            app.motion.trigger_burst(BurstKind::CorrectSpark, None);
+            app.motion.record_combo_hit(None);
+            app.motion
+                .trigger_popup("-1 FASE BOS!", color::GOLD, None);
+        } else {
+            app.motion.reset_combo();
+            app.motion.trigger_burst(BurstKind::WrongSmoke, None);
+            app.motion
+                .trigger_shake(5.5, 0.28, Some(EdgeFlashKind::HitRed));
+        }
     }
 
     /// Apakah perk Alchemist *Mata Grimoire* (`Intip Rumus Gratis (1×)`) siap dipakai.
@@ -158,6 +219,9 @@ impl BossUi {
         self.potion_notice =
             Some("Mata Grimoire membuka rumus fase ini gratis (tanpa mengurangi ramuan)!".to_string());
         app.play_sfx(SfxKind::Cast);
+        app.motion.trigger_burst(BurstKind::MagicCast, None);
+        app.motion
+            .trigger_popup("MATA GRIMOIRE!", color::CYAN, None);
         true
     }
 
@@ -193,6 +257,9 @@ impl BossUi {
         } else {
             "Ramuan Ingatan membuka intipan rumus fase ini!".to_string()
         });
+        app.motion.trigger_burst(BurstKind::GoldCoins, None);
+        app.motion
+            .trigger_popup("RAMUAN AKTIF!", color::GOLD, None);
         true
     }
 
@@ -234,6 +301,8 @@ impl BossUi {
         self.eliminated_options.push(chosen);
         self.lens_uses_left = self.lens_uses_left.saturating_sub(1);
         app.play_sfx(SfxKind::Cast);
+        app.motion.trigger_burst(BurstKind::MagicCast, None);
+        app.motion.trigger_popup("LENSA AKTIF!", color::CYAN, None);
         Some(chosen)
     }
 
@@ -258,8 +327,20 @@ impl BossUi {
         self.interactive_ui.as_mut()
     }
 
-    /// Catat hasil percobaan tantangan interaktif pada Langkah 2/2.
+    /// Catat hasil percobaan tantangan interaktif pada Langkah 2/2 (stempel waktu default).
+    #[cfg_attr(not(test), allow(dead_code))]
     fn handle_interactive_result(&mut self, app: &mut App, phase_num: u32, passed: bool) {
+        self.handle_interactive_result_at(app, phase_num, passed, 0.0);
+    }
+
+    /// Catat hasil percobaan tantangan interaktif pada Langkah 2/2 sekaligus memicu VFX & animasi.
+    fn handle_interactive_result_at(
+        &mut self,
+        app: &mut App,
+        phase_num: u32,
+        passed: bool,
+        now: f64,
+    ) {
         if self.interactive_result.is_some() || self.pending_faint || self.fainted {
             return;
         }
@@ -269,20 +350,34 @@ impl BossUi {
         if passed {
             self.cleared_phase_pending = Some(phase_num);
             app.play_sfx(SfxKind::BossSegmentBreak);
+            self.trigger_phase_resolve_vfx(app, true, now);
         } else {
             // PERBAIKAN SOFT-LOCK: JANGAN panggil AdvanceBossPhaseVariant di sini!
             // Varian tetap dipertahankan sampai pengguna mengetuk tombol
             // "Soal Berikutnya / Coba Lagi" atau "Pulih & Coba Lagi".
             self.hearts = (self.hearts - 1).max(0);
             app.play_sfx(SfxKind::PlayerHit);
+            self.trigger_phase_resolve_vfx(app, false, now);
             if self.hearts == 0 {
                 self.pending_faint = true;
             }
         }
     }
 
-    /// Catat percobaan mantra pada Langkah 1/2.
+    /// Catat percobaan mantra pada Langkah 1/2 (stempel waktu default).
+    #[cfg_attr(not(test), allow(dead_code))]
     fn cast_spell(&mut self, app: &mut App, spell: &EnrichedSpell, effective_spell_id: &str) {
+        self.cast_spell_at(app, spell, effective_spell_id, 0.0);
+    }
+
+    /// Catat percobaan mantra pada Langkah 1/2 sekaligus memicu VFX sihir / fizzle.
+    fn cast_spell_at(
+        &mut self,
+        app: &mut App,
+        spell: &EnrichedSpell,
+        effective_spell_id: &str,
+        now: f64,
+    ) {
         if self.pending_faint || self.fainted {
             return;
         }
@@ -292,10 +387,14 @@ impl BossUi {
             self.spell_error = None;
             self.scroll_to_top_frames = 2;
             app.play_sfx(SfxKind::SpellCast);
+            app.motion.trigger_burst(BurstKind::MagicCast, None);
+            app.motion
+                .trigger_popup("MANTRA SIAP!", color::PURPLE_LIGHT, None);
         } else {
             self.hearts = (self.hearts - 1).max(0);
             app.play_sfx(SfxKind::Fizzle);
             app.play_sfx(SfxKind::PlayerHit);
+            self.trigger_phase_resolve_vfx(app, false, now);
             self.scroll_to_feedback_frames = 4;
             if self.hearts == 0 {
                 self.spell_error = Some(format!(
@@ -312,13 +411,26 @@ impl BossUi {
         }
     }
 
-    /// Catat jawaban soal varian fase pada Langkah 2/2 (MCQ).
+    /// Catat jawaban soal varian fase pada Langkah 2/2 (MCQ, stempel waktu default).
+    #[cfg_attr(not(test), allow(dead_code))]
     fn submit_phase_answer(
         &mut self,
         app: &mut App,
         phase_num: u32,
         chosen_idx: usize,
         correct_idx: usize,
+    ) {
+        self.submit_phase_answer_at(app, phase_num, chosen_idx, correct_idx, 0.0);
+    }
+
+    /// Catat jawaban soal varian fase pada Langkah 2/2 (MCQ) sekaligus memicu VFX & animasi.
+    fn submit_phase_answer_at(
+        &mut self,
+        app: &mut App,
+        phase_num: u32,
+        chosen_idx: usize,
+        correct_idx: usize,
+        now: f64,
     ) {
         if self.selected.is_some()
             || self.eliminated_options.contains(&chosen_idx)
@@ -333,12 +445,14 @@ impl BossUi {
         if chosen_idx == correct_idx {
             self.cleared_phase_pending = Some(phase_num);
             app.play_sfx(SfxKind::BossSegmentBreak);
+            self.trigger_phase_resolve_vfx(app, true, now);
         } else {
             // PERBAIKAN SOFT-LOCK: JANGAN panggil AdvanceBossPhaseVariant di sini!
             // Varian tetap dipertahankan sampai pengguna mengetuk tombol
             // "Soal Berikutnya / Coba Lagi" atau "Pulih & Coba Lagi".
             self.hearts = (self.hearts - 1).max(0);
             app.play_sfx(SfxKind::PlayerHit);
+            self.trigger_phase_resolve_vfx(app, false, now);
             if self.hearts == 0 {
                 // Tampilkan penjelasan kesalahan terakhir dulu sebelum layar Pingsan.
                 self.pending_faint = true;
@@ -461,10 +575,13 @@ fn show_boss_footer(app: &mut App, ui: &mut Ui, boss: &mut BossUi, close: &mut b
                 }
             }
             app.apply(Action::FaintBossFight { floor_id });
+            app.motion.reset_combo();
             boss.hearts = 3;
             boss.fainted = false;
             boss.pending_faint = false;
             boss.cleared_phase_pending = None;
+            boss.last_hit_at = None;
+            boss.last_hit_was_correct = false;
             boss.reset_phase_step_state();
             app.play_sfx(SfxKind::Click);
         }
@@ -587,6 +704,12 @@ fn show_boss_footer(app: &mut App, ui: &mut Ui, boss: &mut BossUi, close: &mut b
                 "Ramuan memulihkan +1 hati!".to_string()
             });
             app.play_sfx(SfxKind::Cast);
+            app.motion.trigger_burst(BurstKind::GoldCoins, None);
+            app.motion
+                .trigger_popup("RAMUAN AKTIF!", color::GOLD, None);
+            if !motion::frame_ctx(ui.ctx()).quality.is_minimal() {
+                motion::request_active_frame(ui.ctx());
+            }
         }
     } else {
         let is_interactive = variant.is_some_and(|v| v.interactive_challenge.is_some());
@@ -610,12 +733,23 @@ fn show_boss_footer(app: &mut App, ui: &mut Ui, boss: &mut BossUi, close: &mut b
     }
 }
 
-/// Bilah perisai boss multi-segmen (setiap fase = 1 segmen tajam seperti v2).
-fn paint_segmented_boss_bar(ui: &mut Ui, cleared: usize, total_phases: usize) {
+/// Bilah perisai boss multi-segmen (setiap fase = 1 segmen tajam seperti v2) dengan
+/// pulsa halus pada segmen terdepan yang aktif dan kilat pecah emas/putih 0.35 dtk.
+fn paint_segmented_boss_bar(
+    ui: &mut Ui,
+    cleared: usize,
+    total_phases: usize,
+    shattered: Option<(usize, f64)>,
+    f: motion::FrameMotionCtx,
+    now: f64,
+) {
     let segs = total_phases.max(1);
     let remaining = segs.saturating_sub(cleared);
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
     let painter = ui.painter();
     painter.rect_filled(rect, 0.0, color::ABYSS);
     painter.rect_stroke(
@@ -644,8 +778,46 @@ fn paint_segmented_boss_bar(ui: &mut Ui, cleared: usize, total_phases: usize) {
                 egui::vec2(seg_rect.width(), (seg_rect.height() * 0.25).min(4.0)),
             );
             painter.rect_filled(highlight, 0.0, egui::Color32::from_rgb(0xff, 0x70, 0x7a));
+
+            // Pulsa lembut pada segmen terdepan (target fase aktif berikutnya).
+            let is_leading = remaining > 0 && idx + 1 == remaining;
+            if is_leading && !f.quality.is_minimal() {
+                let pulse = ((f.now as f32) * 4.2).sin() * 0.5 + 0.5;
+                let glow_a = (45.0 + pulse * 95.0).round().clamp(0.0, 255.0) as u8;
+                painter.rect_filled(seg_rect, 0.0, with_alpha(color::GOLD, glow_a / 2));
+                painter.rect_stroke(
+                    seg_rect,
+                    0.0,
+                    egui::Stroke::new(1.5, with_alpha(color::GOLD, glow_a)),
+                    egui::StrokeKind::Inside,
+                );
+                motion::request_ambient_frame(ui.ctx());
+            }
         } else {
             painter.rect_filled(seg_rect, 0.0, color::DUNGEON);
+            // Kilat pecah emas/putih 0.35 dtk pada segmen yang baru saja hancur.
+            if !f.quality.is_minimal() {
+                if let Some((shat_idx, started_at)) = shattered {
+                    if shat_idx == idx {
+                        let elapsed = now - started_at;
+                        if (0.0..SEGMENT_SHATTER_SECS).contains(&elapsed) {
+                            motion::request_active_frame(ui.ctx());
+                            let t = motion::clamp01((elapsed / SEGMENT_SHATTER_SECS) as f32);
+                            let fade = (1.0 - t) * (1.0 - t);
+                            let flash_col = if t < 0.35 { color::CREAM } else { color::GOLD };
+                            let flash_a = (245.0 * fade).round().clamp(0.0, 255.0) as u8;
+                            painter.rect_filled(seg_rect, 0.0, with_alpha(flash_col, flash_a));
+                            let border_a = (255.0 * (1.0 - t)).round().clamp(0.0, 255.0) as u8;
+                            painter.rect_stroke(
+                                seg_rect,
+                                0.0,
+                                egui::Stroke::new(1.5, with_alpha(color::CREAM, border_a)),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -738,15 +910,72 @@ fn show_boss_arena(
         PixelBox::Red
     };
 
+    let f = motion::frame_ctx(ui.ctx());
+    let now = motion_now(ui.ctx(), f);
+    let hit_progress = if f.quality.is_minimal() {
+        None
+    } else {
+        boss.last_hit_at.and_then(|t0| {
+            let elapsed = now - t0;
+            if (0.0..COMBAT_HIT_ANIM_SECS).contains(&elapsed) {
+                motion::request_active_frame(ui.ctx());
+                Some((elapsed / COMBAT_HIT_ANIM_SECS) as f32)
+            } else {
+                None
+            }
+        })
+    };
+    let boss_hovers = matches!(boss.floor_id, 3 | 7);
+    let (hero_motion, boss_motion) = match hit_progress {
+        Some(progress) if boss.last_hit_was_correct => (
+            SpriteMotion::HeroLunge { progress },
+            SpriteMotion::HitRecoil { progress },
+        ),
+        Some(progress) => (
+            SpriteMotion::HitRecoil { progress },
+            SpriteMotion::MonsterLunge { progress },
+        ),
+        None => (
+            SpriteMotion::IdleBob { phase: 0.0 },
+            if boss_hovers {
+                SpriteMotion::HoverFloat { phase: 0.8 }
+            } else {
+                SpriteMotion::IdleBob { phase: 1.5 }
+            },
+        ),
+    };
+
     theme::pixel_box(ui, box_variant, |ui| {
-        // Baris 1: Pemain (Avatar + Nama + Hati + Total Ramuan)
+        // Header arena: pil kombo beruntun saat kombo >= 2.
+        let combo = app.motion.combo_count();
+        if combo >= 2 {
+            ui.horizontal(|ui| {
+                ui.add_space(6.0);
+                motion::paint_combo_pill(ui, combo, app.motion.combo_pop_scale(f.now), f);
+            });
+            ui.add_space(4.0);
+        }
+
+        // Baris 1: Pemain (Avatar beranimasi clip-safe + Nama + Hati + Total Ramuan)
         ui.horizontal_top(|ui| {
             egui::Frame::default()
                 .fill(color::ABYSS)
                 .stroke(egui::Stroke::new(2.0, color::GREEN))
-                .inner_margin(egui::Margin::same(3))
+                .inner_margin(egui::Margin::symmetric(6, 4))
                 .show(ui, |ui| {
-                    sprites::show_avatar(ui, &app.state.avatar_id, 30.0);
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
+                    if ui.is_rect_visible(rect) {
+                        let clip = ui.clip_rect().intersect(rect.expand2(egui::vec2(5.0, 3.0)));
+                        let painter = ui.painter().with_clip_rect(clip);
+                        sprites::draw_avatar_animated(
+                            &painter,
+                            rect,
+                            &app.state.avatar_id,
+                            hero_motion,
+                            f,
+                        );
+                    }
                 });
             ui.add_space(4.0);
             ui.vertical(|ui| {
@@ -863,7 +1092,14 @@ fn show_boss_arena(
         );
         ui.add_space(4.0);
 
-        // Baris 2: Sprite Boss (incl. ILLUSIONIST untuk Bos 7) + Nama Penuh + Gelar
+        // Baris 2: Sprite Boss beranimasi (incl. ILLUSIONIST + debu rune arcane L7) + Nama + Gelar
+        if is_dlc {
+            let banner_w = ui.available_width().max(48.0);
+            let banner_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(banner_w, 64.0));
+            if ui.is_rect_visible(banner_rect) {
+                motion::paint_arcane_motes(ui.painter(), banner_rect, color::PURPLE_LIGHT, f);
+            }
+        }
         let boss_sprite = if is_dlc {
             &sprites::ILLUSIONIST
         } else {
@@ -881,9 +1117,22 @@ fn show_boss_arena(
                     2.0,
                     if is_dlc { color::PURPLE_LIGHT } else { color::GOLD },
                 ))
-                .inner_margin(egui::Margin::same(4))
+                .inner_margin(egui::Margin::symmetric(8, 5))
                 .show(ui, |ui| {
-                    sprites::show(ui, boss_sprite, boss_sprite_color, 48.0);
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::hover());
+                    if ui.is_rect_visible(rect) {
+                        let clip = ui.clip_rect().intersect(rect.expand2(egui::vec2(6.0, 4.0)));
+                        let painter = ui.painter().with_clip_rect(clip);
+                        sprites::draw_animated(
+                            &painter,
+                            rect,
+                            boss_sprite,
+                            boss_sprite_color,
+                            boss_motion,
+                            f,
+                        );
+                    }
                 });
             ui.add_space(6.0);
             ui.vertical(|ui| {
@@ -898,7 +1147,17 @@ fn show_boss_arena(
         });
 
         ui.add_space(6.0);
-        paint_segmented_boss_bar(ui, cleared, total_phases);
+        let effective_cleared = cleared
+            .saturating_add(usize::from(boss.cleared_phase_pending.is_some()))
+            .min(total_phases);
+        paint_segmented_boss_bar(
+            ui,
+            effective_cleared,
+            total_phases,
+            boss.shattered_segment,
+            f,
+            now,
+        );
     });
 }
 
@@ -920,7 +1179,11 @@ fn show_formula_peek_panel(
         )
         .clicked()
         {
-            boss.activate_free_formula_peek(app);
+            if boss.activate_free_formula_peek(app)
+                && !motion::frame_ctx(ui.ctx()).quality.is_minimal()
+            {
+                motion::request_active_frame(ui.ctx());
+            }
             ui.ctx().request_repaint();
         }
         ui.add_space(4.0);
@@ -934,7 +1197,11 @@ fn show_formula_peek_panel(
         )
         .clicked()
         {
-            boss.activate_potion_formula_peek(app);
+            if boss.activate_potion_formula_peek(app)
+                && !motion::frame_ctx(ui.ctx()).quality.is_minimal()
+            {
+                motion::request_active_frame(ui.ctx());
+            }
             ui.ctx().request_repaint();
         }
         ui.add_space(4.0);
@@ -1065,6 +1332,12 @@ fn show_step2_feedback_and_heal(
                 "Ramuan memulihkan +1 hati!".to_string()
             });
             app.play_sfx(SfxKind::Cast);
+            app.motion.trigger_burst(BurstKind::GoldCoins, None);
+            app.motion
+                .trigger_popup("RAMUAN AKTIF!", color::GOLD, None);
+            if !motion::frame_ctx(ui.ctx()).quality.is_minimal() {
+                motion::request_active_frame(ui.ctx());
+            }
             ui.ctx().request_repaint();
         }
     }
@@ -1237,7 +1510,12 @@ fn show_boss_fight(app: &mut App, ui: &mut Ui, boss: &mut BossUi) {
             .clicked()
                 && !boss.pending_faint
             {
-                boss.cast_spell(app, spell, &effective_spell_id);
+                let f = motion::frame_ctx(ui.ctx());
+                let now = motion_now(ui.ctx(), f);
+                boss.cast_spell_at(app, spell, &effective_spell_id, now);
+                if !f.quality.is_minimal() {
+                    motion::request_active_frame(ui.ctx());
+                }
                 ui.ctx().request_repaint();
             }
             ui.add_space(4.0);
@@ -1330,14 +1608,14 @@ fn show_boss_fight(app: &mut App, ui: &mut Ui, boss: &mut BossUi) {
                 });
             }
 
-            if allow_interaction {
-                if passed_now {
-                    boss.handle_interactive_result(app, phase.phase, true);
-                    ui.ctx().request_repaint();
-                } else if failed_now {
-                    boss.handle_interactive_result(app, phase.phase, false);
-                    ui.ctx().request_repaint();
+            if allow_interaction && (passed_now || failed_now) {
+                let f = motion::frame_ctx(ui.ctx());
+                let now = motion_now(ui.ctx(), f);
+                boss.handle_interactive_result_at(app, phase.phase, passed_now, now);
+                if !f.quality.is_minimal() {
+                    motion::request_active_frame(ui.ctx());
                 }
+                ui.ctx().request_repaint();
             }
 
             if let Some(passed) = boss.interactive_result {
@@ -1373,7 +1651,11 @@ fn show_boss_fight(app: &mut App, ui: &mut Ui, boss: &mut BossUi) {
                 )
                 .clicked()
                 {
-                    boss.activate_elimination_lens(app, variant);
+                    if boss.activate_elimination_lens(app, variant).is_some()
+                        && !motion::frame_ctx(ui.ctx()).quality.is_minimal()
+                    {
+                        motion::request_active_frame(ui.ctx());
+                    }
                     ui.ctx().request_repaint();
                 }
                 ui.add_space(4.0);
@@ -1432,7 +1714,12 @@ fn show_boss_fight(app: &mut App, ui: &mut Ui, boss: &mut BossUi) {
                     && already_selected.is_none()
                     && !boss.pending_faint
                 {
-                    boss.submit_phase_answer(app, phase.phase, i, variant.correct_index);
+                    let f = motion::frame_ctx(ui.ctx());
+                    let now = motion_now(ui.ctx(), f);
+                    boss.submit_phase_answer_at(app, phase.phase, i, variant.correct_index, now);
+                    if !f.quality.is_minimal() {
+                        motion::request_active_frame(ui.ctx());
+                    }
                     ui.ctx().request_repaint();
                 }
                 ui.add_space(4.0);
@@ -1464,25 +1751,51 @@ fn show_boss_fight(app: &mut App, ui: &mut Ui, boss: &mut BossUi) {
 /// Layar hadiah boss (+300 XP, lencana, relik).
 fn show_boss_reward(app: &mut App, ui: &mut Ui, boss: &mut BossUi) {
     let floor = dungeon_data::roadmap::floor(boss.floor_id);
+    let f = motion::frame_ctx(ui.ctx());
     theme::pixel_box(ui, PixelBox::Gold, |ui| {
+        // Panggung kemenangan bos 16-bit: Pahlawan melompat gembira + mahkota emas.
+        let stage_w = ui.available_width().max(140.0);
+        let (stage_rect, _) =
+            ui.allocate_exact_size(egui::vec2(stage_w, 60.0), egui::Sense::hover());
+        if ui.is_rect_visible(stage_rect) {
+            let clip = ui.clip_rect().intersect(stage_rect);
+            let painter = ui.painter().with_clip_rect(clip);
+            let avatar_rect = egui::Rect::from_center_size(
+                egui::pos2(stage_rect.center().x - 26.0, stage_rect.center().y + 3.0),
+                egui::Vec2::splat(44.0),
+            );
+            let crown_rect = egui::Rect::from_center_size(
+                egui::pos2(stage_rect.center().x + 26.0, stage_rect.center().y + 2.0),
+                egui::Vec2::splat(36.0),
+            );
+            sprites::draw_avatar_animated(
+                &painter,
+                avatar_rect,
+                &app.state.avatar_id,
+                SpriteMotion::CelebrateHop { phase: 0.0 },
+                f,
+            );
+            sprites::draw_ui_icon(&painter, crown_rect, UiIcon::Crown, color::GOLD);
+        }
+        ui.add_space(4.0);
         sprites::icon_pixel_label(ui, UiIcon::Crown, "BOSS DIKALAHKAN!", 13.0, color::GOLD);
         ui.add_space(6.0);
         if let Some(xp) = app.boss_reward {
             ui.label(theme::vt_text(&format!("+{xp} XP"), 26.0, color::GREEN));
         }
-        if let Some(f) = floor {
+        if let Some(fl) = floor {
             ui.add_space(4.0);
             sprites::icon_label(
                 ui,
                 UiIcon::Shield,
-                &format!("Lencana: {}", f.boss.badge.name),
+                &format!("Lencana: {}", fl.boss.badge.name),
                 19.5,
                 color::CYAN,
             );
             sprites::icon_label(
                 ui,
                 UiIcon::Trophy,
-                &format!("Relik: {}", f.boss.relic.name),
+                &format!("Relik: {}", fl.boss.relic.name),
                 19.5,
                 color::GOLD,
             );
@@ -1495,6 +1808,10 @@ fn show_boss_reward(app: &mut App, ui: &mut Ui, boss: &mut BossUi) {
                 ))
                 .wrap(),
             );
+        }
+        let card_rect = ui.min_rect();
+        if ui.is_rect_visible(card_rect) {
+            motion::paint_celebration_stars(ui.painter(), card_rect, f);
         }
     });
 }
@@ -1994,5 +2311,164 @@ mod tests {
             texts = assert_boss_no_overflow(&out.shapes, 320.0, "boss7 p2 interactive pass");
         }
         assert!(texts.iter().any(|t| t.contains("Lanjut ke Fase Berikutnya")));
+    }
+
+    #[test]
+    fn boss_motion_vfx_shatter_combo_and_minimal_quality_render_cleanly() {
+        use dungeon_core::state::PerformanceMode;
+
+        let ctx = Context::default();
+        theme::install_theme(&ctx);
+        let mut app = App::new();
+        app.set_safe_insets(28.0, 20.0);
+        app.state.avatar_id = "alchemist".to_string();
+        app.state.relics = vec!["relic-boss-2".to_string()];
+
+        // Combo lama harus di-reset saat membuka boss baru.
+        app.motion.record_combo_hit(None);
+        app.motion.record_combo_hit(None);
+        assert_eq!(app.motion.combo_count(), 2);
+
+        let mut boss = BossUi::open(&mut app, 7);
+        assert_eq!(app.motion.combo_count(), 0);
+        assert!(boss.last_hit_at.is_none());
+        assert!(boss.shattered_segment.is_none());
+
+        let make_input = |h: f32, time: f64| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(360.0, h),
+            )),
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut warm = ctx.run_ui(make_input(780.0, 1.0), |ui| {
+            let _ = app
+                .motion
+                .begin_frame(ui.ctx(), 1, false, PerformanceMode::Auto);
+            assert!(show_boss(&mut app, ui.ctx(), &mut boss));
+        });
+        warm.textures_delta.clear();
+
+        // Alchemist Free Formula Peek -> MagicCast + "MATA GRIMOIRE!"
+        assert!(boss.activate_free_formula_peek(&mut app));
+        assert!(app.motion.particle_count() > 0);
+        assert!(app.motion.popup_count() > 0);
+
+        // Spell cast benar (Langkah 1 -> 2) -> MagicCast + "MANTRA SIAP!"
+        let Some(fc7) = dungeon_data::content::floor_content(7) else {
+            panic!("floor 7 content must exist");
+        };
+        let p1 = &fc7.boss.phases[0];
+        let p1_v0 = &p1.variants[0];
+        let eff = get_effective_boss_spell_id(p1, Some(p1_v0));
+        let Some(right_spell) = candidate_spells_for_boss_phase(7, &eff)
+            .into_iter()
+            .find(|s| s.id == eff)
+        else {
+            panic!("effective spell must be in candidates");
+        };
+        let popups_before_cast = app.motion.popup_count();
+        boss.cast_spell_at(&mut app, &right_spell, &eff, 1.0);
+        assert!(boss.spell_cast_ok);
+        assert!(app.motion.popup_count() > popups_before_cast);
+
+        // Elimination Lens -> MagicCast + "LENSA AKTIF!"
+        let popups_before_lens = app.motion.popup_count();
+        assert!(boss.activate_elimination_lens(&mut app, p1_v0).is_some());
+        assert!(app.motion.popup_count() > popups_before_lens);
+
+        // Phase 1 MCQ benar -> kombo 1, shattered_segment Some((4, 1.0)), HitImpact+CorrectSpark.
+        boss.submit_phase_answer_at(&mut app, p1.phase, p1_v0.correct_index, p1_v0.correct_index, 1.0);
+        assert_eq!(app.motion.combo_count(), 1);
+        assert!(boss.last_hit_was_correct);
+        assert_eq!(boss.shattered_segment, Some((4, 1.0)));
+
+        // Render di tengah animasi lunge (0.42s) & kilat pecah segmen (0.35s) di 360x780 & 360x640.
+        for height in [780.0_f32, 640.0_f32] {
+            let mut out = ctx.run_ui(make_input(height, 1.12), |ui| {
+                let _ = app
+                    .motion
+                    .begin_frame(ui.ctx(), 1, false, PerformanceMode::Auto);
+                assert!(show_boss(&mut app, ui.ctx(), &mut boss));
+            });
+            out.textures_delta.clear();
+            assert_boss_no_overflow(
+                &out.shapes,
+                360.0,
+                &format!("boss7 shatter+lunge 360x{height}"),
+            );
+        }
+
+        // Selesaikan fase 1 -> lanjut fase 2 (Interaktif) benar -> kombo 2x & pil kombo tampil!
+        app.apply(Action::CompleteBossPhase {
+            floor_id: 7,
+            phase: 1,
+        });
+        boss.cleared_phase_pending = None;
+        boss.reset_phase_step_state();
+        boss.spell_cast_ok = true;
+        boss.handle_interactive_result_at(&mut app, 2, true, 2.0);
+        assert_eq!(app.motion.combo_count(), 2);
+        assert_eq!(boss.shattered_segment, Some((3, 2.0)));
+
+        let mut out = ctx.run_ui(make_input(780.0, 2.10), |ui| {
+            let _ = app
+                .motion
+                .begin_frame(ui.ctx(), 1, false, PerformanceMode::Auto);
+            assert!(show_boss(&mut app, ui.ctx(), &mut boss));
+        });
+        out.textures_delta.clear();
+        let texts = assert_boss_no_overflow(&out.shapes, 360.0, "boss7 interactive combo 360x780");
+        assert!(
+            texts.iter().any(|t| t.contains("KOMBO 2x!")),
+            "boss arena must display combo pill at combo >= 2; got {texts:?}"
+        );
+
+        // Jawaban salah -> reset combo + shake + smoke.
+        boss.cleared_phase_pending = None;
+        boss.reset_phase_step_state();
+        boss.spell_cast_ok = true;
+        boss.handle_interactive_result_at(&mut app, 2, false, 3.0);
+        assert_eq!(app.motion.combo_count(), 0);
+        assert!(!boss.last_hit_was_correct);
+
+        // Ramuan Ingatan (potion formula peek) -> GoldCoins + "RAMUAN AKTIF!"
+        boss.reset_phase_step_state();
+        let popups_before_potion = app.motion.popup_count();
+        assert!(boss.activate_potion_formula_peek(&mut app));
+        assert!(app.motion.popup_count() > popups_before_potion);
+
+        // Boss 3 Hydra (HoverFloat) + Boss 7 Victory screen pada Balanced & Minimal di 360x780 & 360x640.
+        let mut boss3 = BossUi::open(&mut app, 3);
+        let mut out = ctx.run_ui(make_input(640.0, 3.5), |ui| {
+            let _ = app
+                .motion
+                .begin_frame(ui.ctx(), 1, false, PerformanceMode::Auto);
+            assert!(show_boss(&mut app, ui.ctx(), &mut boss3));
+        });
+        out.textures_delta.clear();
+        assert_boss_no_overflow(&out.shapes, 360.0, "boss3 hydra hover 360x640");
+
+        boss.defeated = true;
+        app.boss_reward = Some(300);
+        for (reduce_motion, label) in [(false, "balanced"), (true, "minimal")] {
+            for height in [780.0_f32, 640.0_f32] {
+                let mut out = ctx.run_ui(make_input(height, 4.0), |ui| {
+                    let _ = app
+                        .motion
+                        .begin_frame(ui.ctx(), 1, reduce_motion, PerformanceMode::Auto);
+                    assert!(show_boss(&mut app, ui.ctx(), &mut boss));
+                });
+                out.textures_delta.clear();
+                assert_boss_no_overflow(
+                    &out.shapes,
+                    360.0,
+                    &format!("boss7 victory {label} 360x{height}"),
+                );
+            }
+        }
+        assert_eq!(app.motion.particle_count(), 0);
+        assert_eq!(app.motion.popup_count(), 0);
     }
 }

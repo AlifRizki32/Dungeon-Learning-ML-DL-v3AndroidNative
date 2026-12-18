@@ -21,12 +21,25 @@ use crate::{
     app::App,
     audio::SfxKind,
     ui::{
-        sprites::{self, UiIcon},
+        motion::{self, BurstKind, EdgeFlashKind},
+        sprites::{self, SpriteMotion, UiIcon},
         theme::{self, color, PixelBox},
     },
 };
 
 pub const MAX_HEARTS: i64 = 3;
+
+/// Durasi animasi serangan/hantaman arena (lunge + recoil) dalam detik.
+const COMBAT_HIT_ANIM_SECS: f64 = 0.42;
+
+#[inline]
+fn motion_now(ctx: &Context, f: motion::FrameMotionCtx) -> f64 {
+    if f.now > 0.0 {
+        f.now
+    } else {
+        ctx.input(|i| i.time)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BattleStep {
@@ -65,10 +78,15 @@ pub struct BattleUi {
     scroll_to_feedback_frames: u8,
     /// Hitungan mundur frame untuk menggulir otomatis kembali ke atas saat ganti soal/langkah.
     scroll_to_top_frames: u8,
+    /// Waktu frame (`egui` time) saat jawaban terakhir dijawab (animasi 0.42 dtk).
+    last_hit_at: Option<f64>,
+    /// True bila jawaban pada `last_hit_at` benar (`HeroLunge` vs monster `HitRecoil`).
+    last_hit_was_correct: bool,
 }
 
 impl BattleUi {
     pub fn open(app: &mut App, topic_id: &str) -> Self {
+        app.motion.reset_combo();
         let deck = build_battle_deck(
             topic_id,
             &app.state.completed_rooms,
@@ -100,6 +118,8 @@ impl BattleUi {
             pending_faint: false,
             scroll_to_feedback_frames: 0,
             scroll_to_top_frames: 2,
+            last_hit_at: None,
+            last_hit_was_correct: false,
         }
     }
 
@@ -173,11 +193,14 @@ impl BattleUi {
         self.eliminated_option = Some(chosen);
         self.lens_used = true;
         app.play_sfx(SfxKind::Cast);
+        app.motion.trigger_burst(BurstKind::MagicCast, None);
+        app.motion.trigger_popup("LENSA AKTIF!", color::CYAN, None);
         Some(chosen)
     }
 
     /// Ulangi kuis (deck diacak ulang, hati & perk sesi pulih) — seragam untuk semua lantai.
     fn retry(&mut self, app: &mut App) {
+        app.motion.reset_combo();
         let topic_total = self.topic_question_count();
         if self.topic_correct > 0 {
             let eval = evaluate_floor1_battle(self.topic_correct, topic_total);
@@ -208,10 +231,24 @@ impl BattleUi {
         self.eliminated_option = None;
         self.scroll_to_feedback_frames = 0;
         self.scroll_to_top_frames = 2;
+        self.last_hit_at = None;
+        self.last_hit_was_correct = false;
     }
 
-    /// Catat jawaban untuk soal aktif (`battle.index`).
+    /// Catat jawaban untuk soal aktif (`battle.index`) tanpa stempel waktu eksplisit.
+    #[cfg_attr(not(test), allow(dead_code))]
     fn submit_answer(&mut self, app: &mut App, q: &PreparedBattleQuestion, opt_idx: usize) {
+        self.submit_answer_at(app, q, opt_idx, 0.0);
+    }
+
+    /// Catat jawaban untuk soal aktif (`battle.index`) sekaligus memicu animasi lunge/recoil & VFX.
+    fn submit_answer_at(
+        &mut self,
+        app: &mut App,
+        q: &PreparedBattleQuestion,
+        opt_idx: usize,
+        now: f64,
+    ) {
         if self.selected.is_some()
             || self.eliminated_option == Some(opt_idx)
             || self.pending_faint
@@ -224,6 +261,8 @@ impl BattleUi {
         };
         self.selected = Some(opt_idx);
         self.scroll_to_feedback_frames = 4;
+        self.last_hit_at = Some(now);
+        self.last_hit_was_correct = opt.is_correct;
         app.apply(Action::RecordQuestionAnswer {
             question_id: q.id.clone(),
             is_correct: opt.is_correct,
@@ -236,9 +275,19 @@ impl BattleUi {
             }
             self.monster_hp = (self.monster_hp - 18).max(15);
             app.play_sfx(SfxKind::Attack);
+            app.motion.trigger_burst(BurstKind::HitImpact, None);
+            app.motion.trigger_burst(BurstKind::CorrectSpark, None);
+            app.motion.record_combo_hit(None);
+            app.motion
+                .trigger_popup("-1 HP! TEPAT!", color::GREEN, None);
         } else {
             self.hearts = (self.hearts - 1).max(0);
             app.play_sfx(SfxKind::PlayerHit);
+            app.motion.reset_combo();
+            app.motion.trigger_burst(BurstKind::WrongSmoke, None);
+            app.motion
+                .trigger_shake(5.0, 0.26, Some(EdgeFlashKind::HitRed));
+            app.motion.trigger_popup("MELESET!", color::RED, None);
             if self.hearts == 0 {
                 // Tampilkan penjelasan kesalahan terakhir dulu; transisi ke layar
                 // Pingsan terjadi saat pengguna mengetuk "Lihat Hasil (Pingsan)".
@@ -618,16 +667,10 @@ fn paint_status_pill(
     }
 }
 
-/// Kartu arena bertumpuk vertikal ramah layar 320–360 dp (avatar + hati + lencana
-/// perk/relik → VS → sprite monster `monster_sprite_for_floor` + nama penuh
-/// membungkus + bilah HP merah).
-fn show_battle_arena(
-    app: &App,
-    ui: &mut Ui,
-    monster_name: &str,
-    theme_color: egui::Color32,
-    battle: &BattleUi,
-) {
+/// Kartu arena bertumpuk vertikal ramah layar 320–360 dp (pil kombo + avatar
+/// beranimasi + hati + lencana perk/relik → VS → sprite monster beranimasi +
+/// nama penuh membungkus + bilah HP merah dengan jejak kerusakan arcade).
+fn show_battle_arena(app: &App, ui: &mut Ui, monster_name: &str, battle: &BattleUi) {
     let player_name = if app.state.player_name.trim().is_empty() {
         "Petualang"
     } else {
@@ -646,15 +689,71 @@ fn show_battle_arena(
         PixelBox::Normal
     };
 
+    let f = motion::frame_ctx(ui.ctx());
+    let now = motion_now(ui.ctx(), f);
+    let hit_progress = if f.quality.is_minimal() {
+        None
+    } else {
+        battle.last_hit_at.and_then(|t0| {
+            let elapsed = now - t0;
+            if (0.0..COMBAT_HIT_ANIM_SECS).contains(&elapsed) {
+                motion::request_active_frame(ui.ctx());
+                Some((elapsed / COMBAT_HIT_ANIM_SECS) as f32)
+            } else {
+                None
+            }
+        })
+    };
+    let (hero_motion, monster_motion) = match hit_progress {
+        Some(progress) if battle.last_hit_was_correct => (
+            SpriteMotion::HeroLunge { progress },
+            SpriteMotion::HitRecoil { progress },
+        ),
+        Some(progress) => (
+            SpriteMotion::HitRecoil { progress },
+            SpriteMotion::MonsterLunge { progress },
+        ),
+        None => (
+            SpriteMotion::IdleBob { phase: 0.0 },
+            if battle.floor_id == 7 {
+                SpriteMotion::HoverFloat { phase: 1.2 }
+            } else {
+                SpriteMotion::IdleBob { phase: 1.5 }
+            },
+        ),
+    };
+
     theme::pixel_box(ui, arena_box, |ui| {
-        // Baris 1: Pemain (Avatar + Nama + 3 Hati)
+        // Header arena: pil kombo beruntun bergaya Duolingo saat kombo >= 2.
+        let combo = app.motion.combo_count();
+        if combo >= 2 {
+            ui.horizontal(|ui| {
+                ui.add_space(6.0);
+                motion::paint_combo_pill(ui, combo, app.motion.combo_pop_scale(f.now), f);
+            });
+            ui.add_space(4.0);
+        }
+
+        // Baris 1: Pemain (Avatar beranimasi clip-safe + Nama + 3 Hati)
         ui.horizontal_top(|ui| {
             egui::Frame::default()
                 .fill(color::ABYSS)
                 .stroke(egui::Stroke::new(2.0, color::GREEN))
-                .inner_margin(egui::Margin::same(3))
+                .inner_margin(egui::Margin::symmetric(6, 4))
                 .show(ui, |ui| {
-                    sprites::show_avatar(ui, &app.state.avatar_id, 32.0);
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(34.0, 34.0), egui::Sense::hover());
+                    if ui.is_rect_visible(rect) {
+                        let clip = ui.clip_rect().intersect(rect.expand2(egui::vec2(5.0, 3.0)));
+                        let painter = ui.painter().with_clip_rect(clip);
+                        sprites::draw_avatar_animated(
+                            &painter,
+                            rect,
+                            &app.state.avatar_id,
+                            hero_motion,
+                            f,
+                        );
+                    }
                 });
             ui.add_space(4.0);
             ui.vertical(|ui| {
@@ -755,7 +854,7 @@ fn show_battle_arena(
         );
         ui.add_space(3.0);
 
-        // Baris 2: Monster (Sprite per lantai incl. ILLUSIONIST L7 + Nama penuh + Bilah HP merah)
+        // Baris 2: Monster (Sprite beranimasi per lantai incl. ILLUSIONIST L7 + Bilah HP berjejak)
         let monster_border = if battle.floor_id == 7 {
             color::PURPLE_LIGHT
         } else {
@@ -765,14 +864,21 @@ fn show_battle_arena(
             egui::Frame::default()
                 .fill(color::ABYSS)
                 .stroke(egui::Stroke::new(2.0, monster_border))
-                .inner_margin(egui::Margin::same(4))
+                .inner_margin(egui::Margin::symmetric(8, 5))
                 .show(ui, |ui| {
-                    sprites::show(
-                        ui,
-                        sprites::monster_sprite_for_floor(battle.floor_id),
-                        theme_color,
-                        44.0,
-                    );
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
+                    if ui.is_rect_visible(rect) {
+                        let clip = ui.clip_rect().intersect(rect.expand2(egui::vec2(6.0, 4.0)));
+                        let painter = ui.painter().with_clip_rect(clip);
+                        sprites::draw_monster_animated(
+                            &painter,
+                            rect,
+                            battle.floor_id,
+                            monster_motion,
+                            f,
+                        );
+                    }
                 });
             ui.add_space(4.0);
             ui.vertical(|ui| {
@@ -780,8 +886,9 @@ fn show_battle_arena(
                     egui::Label::new(theme::pixel_text(display_monster, 11.0, color::GOLD)).wrap(),
                 );
                 ui.add_space(4.0);
-                theme::colored_bar(
+                theme::hp_bar_animated(
                     ui,
+                    ("battle_hp", &battle.topic_id),
                     battle.monster_hp as f32 / 100.0,
                     color::RED,
                     &format!("HP {}/100", battle.monster_hp),
@@ -794,19 +901,9 @@ fn show_battle_arena(
 /// Langkah 2: pertarungan — arena, perk/relik aktif, soal, hati, HP monster.
 fn show_battle_step(app: &mut App, ui: &mut Ui, battle: &mut BattleUi) {
     let topic = dungeon_data::roadmap::topic_by_id(&battle.topic_id);
-    let floor = topic
-        .and_then(|t| dungeon_data::roadmap::floor(t.floor_id))
-        .or_else(|| dungeon_data::roadmap::floor(battle.floor_id));
     let monster_name = topic.map(|t| t.monster_name.clone()).unwrap_or_default();
-    let theme_color = if battle.floor_id == 7 {
-        color::PURPLE_LIGHT
-    } else {
-        floor
-            .map(|f| sprites::parse_hex(&f.theme_color))
-            .unwrap_or(color::GREEN)
-    };
 
-    show_battle_arena(app, ui, &monster_name, theme_color, battle);
+    show_battle_arena(app, ui, &monster_name, battle);
     ui.add_space(4.0);
     ui.add(
         egui::Label::new(theme::vt_text(
@@ -945,7 +1042,11 @@ fn show_battle_step(app: &mut App, ui: &mut Ui, battle: &mut BattleUi) {
         )
         .clicked()
         {
-            battle.activate_elimination_lens(app, &q);
+            if battle.activate_elimination_lens(app, &q).is_some()
+                && !motion::frame_ctx(ui.ctx()).quality.is_minimal()
+            {
+                motion::request_active_frame(ui.ctx());
+            }
             ui.ctx().request_repaint();
         }
         ui.add_space(4.0);
@@ -963,9 +1064,9 @@ fn show_battle_step(app: &mut App, ui: &mut Ui, battle: &mut BattleUi) {
 
     let already_selected = battle.selected;
     let eliminated = battle.eliminated_option;
-    for (i, opt) in q.shuffled_options.iter().enumerate() {
-        let letter = (b'A' + (i.min(25) as u8)) as char;
-        if eliminated == Some(i) {
+    for (idx, opt) in q.shuffled_options.iter().enumerate() {
+        let letter = (b'A' + (idx.min(25) as u8)) as char;
+        if eliminated == Some(idx) {
             let full_w = ui.available_width().max(160.0);
             egui::Frame::new()
                 .fill(color::ABYSS)
@@ -994,7 +1095,7 @@ fn show_battle_step(app: &mut App, ui: &mut Ui, battle: &mut BattleUi) {
             continue;
         }
 
-        let chosen = already_selected == Some(i);
+        let chosen = already_selected == Some(idx);
         let bg = if already_selected.is_some() {
             if chosen {
                 if opt.is_correct {
@@ -1011,10 +1112,19 @@ fn show_battle_step(app: &mut App, ui: &mut Ui, battle: &mut BattleUi) {
             color::DUNGEON
         };
         let label = format!("{letter}. {}", opt.text);
-        if theme::pixel_button_full_width(ui, &label, bg, color::CREAM).clicked()
-            && already_selected.is_none()
-        {
-            battle.submit_answer(app, &q, i);
+        let opt_clicked = ui
+            .push_id(("battle_opt", idx), |ui| {
+                theme::pixel_button_full_width(ui, &label, bg, color::CREAM)
+            })
+            .inner
+            .clicked();
+        if opt_clicked && already_selected.is_none() {
+            let f = motion::frame_ctx(ui.ctx());
+            let now = motion_now(ui.ctx(), f);
+            battle.submit_answer_at(app, &q, idx, now);
+            if !f.quality.is_minimal() {
+                motion::request_active_frame(ui.ctx());
+            }
             ui.ctx().request_repaint();
         }
         ui.add_space(4.0);
@@ -1082,8 +1192,34 @@ fn show_battle_step(app: &mut App, ui: &mut Ui, battle: &mut BattleUi) {
 /// Langkah 3: hadiah kemenangan (dari `Effect::RoomDefeated`).
 fn show_reward_step(app: &mut App, ui: &mut Ui, battle: &mut BattleUi) {
     let _ = battle;
+    let f = motion::frame_ctx(ui.ctx());
     if let Some(reward) = app.room_reward.clone() {
         theme::pixel_box(ui, PixelBox::Gold, |ui| {
+            // Panggung kemenangan 16-bit: Pahlawan melompat gembira + trofi emas.
+            let stage_w = ui.available_width().max(140.0);
+            let (stage_rect, _) =
+                ui.allocate_exact_size(egui::vec2(stage_w, 60.0), egui::Sense::hover());
+            if ui.is_rect_visible(stage_rect) {
+                let clip = ui.clip_rect().intersect(stage_rect);
+                let painter = ui.painter().with_clip_rect(clip);
+                let avatar_rect = egui::Rect::from_center_size(
+                    egui::pos2(stage_rect.center().x - 26.0, stage_rect.center().y + 3.0),
+                    egui::Vec2::splat(44.0),
+                );
+                let trophy_rect = egui::Rect::from_center_size(
+                    egui::pos2(stage_rect.center().x + 26.0, stage_rect.center().y + 2.0),
+                    egui::Vec2::splat(36.0),
+                );
+                sprites::draw_avatar_animated(
+                    &painter,
+                    avatar_rect,
+                    &app.state.avatar_id,
+                    SpriteMotion::CelebrateHop { phase: 0.0 },
+                    f,
+                );
+                sprites::draw_ui_icon(&painter, trophy_rect, UiIcon::Trophy, color::GOLD);
+            }
+            ui.add_space(4.0);
             sprites::icon_pixel_label(
                 ui,
                 UiIcon::Trophy,
@@ -1132,6 +1268,10 @@ fn show_reward_step(app: &mut App, ui: &mut Ui, battle: &mut BattleUi) {
                     19.5,
                     color::PURPLE,
                 );
+            }
+            let card_rect = ui.min_rect();
+            if ui.is_rect_visible(card_rect) {
+                motion::paint_celebration_stars(ui.painter(), card_rect, f);
             }
         });
     } else {
@@ -1523,5 +1663,151 @@ mod tests {
                 assert_battle_no_overflow(&out.shapes, 320.0, &format!("{topic_id} reward"));
             }
         }
+    }
+
+    #[test]
+    fn battle_motion_vfx_combo_and_minimal_quality_stay_clean_at_360dp() {
+        use dungeon_core::state::PerformanceMode;
+
+        let ctx = Context::default();
+        theme::install_theme(&ctx);
+        let mut app = App::new();
+        app.set_safe_insets(28.0, 20.0);
+        app.state.relics = vec!["relic-boss-2".to_string()];
+
+        // Combo lama harus di-reset saat BattleUi::open.
+        app.motion.record_combo_hit(None);
+        app.motion.record_combo_hit(None);
+        assert_eq!(app.motion.combo_count(), 2);
+
+        let mut battle = BattleUi::open(&mut app, "topic-29");
+        assert_eq!(app.motion.combo_count(), 0);
+        assert!(battle.last_hit_at.is_none());
+        battle.step = BattleStep::Battle;
+
+        // Frame awal pada kualitas Balanced (t = 1.0).
+        let make_input = |h: f32, time: f64| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(360.0, h),
+            )),
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut warm = ctx.run_ui(make_input(780.0, 1.0), |ui| {
+            let _ = app
+                .motion
+                .begin_frame(ui.ctx(), 1, false, PerformanceMode::Auto);
+            let _ = show_battle(&mut app, ui.ctx(), &mut battle);
+        });
+        warm.textures_delta.clear();
+
+        // Lensa Eliminasi memicu MagicCast + popup "LENSA AKTIF!".
+        let q0 = battle.deck[0].clone();
+        let particles_before = app.motion.particle_count();
+        let popups_before = app.motion.popup_count();
+        assert!(battle.activate_elimination_lens(&mut app, &q0).is_some());
+        assert!(app.motion.particle_count() > particles_before);
+        assert!(app.motion.popup_count() > popups_before);
+
+        // Dua jawaban benar beruntun -> kombo 2x, HeroLunge + Monster HitRecoil aktif (< 0.42s).
+        let Some(correct0) = q0.shuffled_options.iter().position(|o| o.is_correct) else {
+            panic!("q0 must have correct option");
+        };
+        battle.submit_answer_at(&mut app, &q0, correct0, 1.0);
+        assert_eq!(battle.last_hit_at, Some(1.0));
+        assert!(battle.last_hit_was_correct);
+        assert_eq!(app.motion.combo_count(), 1);
+
+        battle.index = 1;
+        battle.selected = None;
+        battle.eliminated_option = None;
+        let q1 = battle.deck[1].clone();
+        let Some(correct1) = q1.shuffled_options.iter().position(|o| o.is_correct) else {
+            panic!("q1 must have correct option");
+        };
+        battle.submit_answer_at(&mut app, &q1, correct1, 1.5);
+        assert_eq!(app.motion.combo_count(), 2);
+
+        // Render di tengah animasi lunge/recoil (t = 1.65 -> elapsed 0.15s < 0.42s) pada 360x780 & 360x640.
+        for height in [780.0_f32, 640.0_f32] {
+            let mut out = ctx.run_ui(make_input(height, 1.65), |ui| {
+                let _ = app
+                    .motion
+                    .begin_frame(ui.ctx(), 1, false, PerformanceMode::Auto);
+                let _ = show_battle(&mut app, ui.ctx(), &mut battle);
+            });
+            out.textures_delta.clear();
+            let texts = assert_battle_no_overflow(
+                &out.shapes,
+                360.0,
+                &format!("battle lunge+combo 360x{height}"),
+            );
+            assert!(
+                texts.iter().any(|t| t.contains("KOMBO 2x!")),
+                "combo pill must render at combo >= 2; got {texts:?}"
+            );
+        }
+
+        // Jawaban salah -> reset combo, MonsterLunge + Hero HitRecoil + shake/smoke/popup.
+        battle.index = 2;
+        battle.selected = None;
+        let q2 = battle.deck[2].clone();
+        let Some(wrong2) = q2.shuffled_options.iter().position(|o| !o.is_correct) else {
+            panic!("q2 must have wrong option");
+        };
+        battle.submit_answer_at(&mut app, &q2, wrong2, 2.5);
+        assert_eq!(app.motion.combo_count(), 0);
+        assert!(!battle.last_hit_was_correct);
+        assert!(app.motion.has_active_effects());
+
+        let mut out = ctx.run_ui(make_input(640.0, 2.65), |ui| {
+            let _ = app
+                .motion
+                .begin_frame(ui.ctx(), 1, false, PerformanceMode::Auto);
+            let _ = show_battle(&mut app, ui.ctx(), &mut battle);
+        });
+        out.textures_delta.clear();
+        assert_battle_no_overflow(&out.shapes, 360.0, "battle recoil 360x640");
+
+        // Layar kemenangan (CelebrateHop + paint_celebration_stars) di Balanced & Minimal.
+        app.room_reward = Some(crate::app::RoomReward {
+            total_xp: 75,
+            base_xp: 60,
+            bonus_xp: 10,
+            echo_xp: 5,
+            unlocked_spell_id: Some("s29".to_string()),
+        });
+        battle.step = BattleStep::Reward;
+        for (reduce_motion, label) in [(false, "balanced"), (true, "minimal")] {
+            for height in [780.0_f32, 640.0_f32] {
+                let mut out = ctx.run_ui(make_input(height, 3.0), |ui| {
+                    let _ = app
+                        .motion
+                        .begin_frame(ui.ctx(), 1, reduce_motion, PerformanceMode::Auto);
+                    let _ = show_battle(&mut app, ui.ctx(), &mut battle);
+                });
+                out.textures_delta.clear();
+                assert_battle_no_overflow(
+                    &out.shapes,
+                    360.0,
+                    &format!("battle victory {label} 360x{height}"),
+                );
+            }
+        }
+
+        // Di MotionQuality::Minimal, jawaban baru tidak boleh menelurkan partikel/popup.
+        assert_eq!(app.motion.particle_count(), 0);
+        assert_eq!(app.motion.popup_count(), 0);
+        battle.step = BattleStep::Battle;
+        battle.index = 3;
+        battle.selected = None;
+        let q3 = battle.deck[3].clone();
+        let Some(correct3) = q3.shuffled_options.iter().position(|o| o.is_correct) else {
+            panic!("q3 must have correct option");
+        };
+        battle.submit_answer_at(&mut app, &q3, correct3, 4.0);
+        assert_eq!(app.motion.particle_count(), 0);
+        assert_eq!(app.motion.popup_count(), 0);
     }
 }

@@ -12,15 +12,80 @@ use dungeon_core::{
         MAX_RELIC_ELIMINATION_LENS_USES, MAX_RELIC_EXTRA_MEMORY_POTIONS,
     },
 };
-use egui::Ui;
+use egui::{Color32, Pos2, Rect, Ui, Vec2};
 
 use crate::{
     app::App,
     ui::{
-        sprites::{self, UiIcon},
+        motion,
+        sprites::{self, SpriteMotion, UiIcon},
         theme::{self, color, PixelBox},
     },
 };
+
+/// Kilau bintang piksel emas/ungu berkedip lembut pada entri relik terbuka (non-Minimal).
+fn paint_relic_glint(
+    painter: &egui::Painter,
+    row_rect: Rect,
+    idx: usize,
+    accent: Color32,
+    f: motion::FrameMotionCtx,
+) {
+    if f.quality.is_minimal() || !row_rect.is_positive() {
+        return;
+    }
+    let t = if f.now.is_finite() { f.now as f32 } else { 0.0 };
+    let anchors = [
+        (
+            Pos2::new(row_rect.left() + 29.0, row_rect.top() + 5.0),
+            (idx as f32) * 1.37,
+        ),
+        (
+            Pos2::new(row_rect.right() - 6.0, row_rect.top() + 7.0),
+            (idx as f32) * 1.37 + 2.4,
+        ),
+    ];
+    for (anchor, phase) in anchors {
+        if !row_rect.contains(anchor) {
+            continue;
+        }
+        let wave = ((t * 3.4 + phase).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+        let alpha = (75.0 + wave * 175.0).round().clamp(0.0, 255.0) as u8;
+        let sx = motion::pixel_snap(anchor.x);
+        let sy = motion::pixel_snap(anchor.y);
+        let tint = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), alpha);
+        let cream = Color32::from_rgba_unmultiplied(
+            color::CREAM.r(),
+            color::CREAM.g(),
+            color::CREAM.b(),
+            alpha,
+        );
+        if wave > 0.55 {
+            painter.rect_filled(
+                Rect::from_center_size(Pos2::new(sx, sy), Vec2::new(6.0, 2.0)),
+                0.0,
+                tint,
+            );
+            painter.rect_filled(
+                Rect::from_center_size(Pos2::new(sx, sy), Vec2::new(2.0, 6.0)),
+                0.0,
+                tint,
+            );
+            painter.rect_filled(
+                Rect::from_center_size(Pos2::new(sx, sy), Vec2::new(2.0, 2.0)),
+                0.0,
+                cream,
+            );
+        } else {
+            painter.rect_filled(
+                Rect::from_center_size(Pos2::new(sx, sy), Vec2::new(2.0, 2.0)),
+                0.0,
+                tint,
+            );
+        }
+    }
+    motion::request_ambient_frame(painter.ctx());
+}
 
 struct RelicDisplay {
     name: String,
@@ -37,6 +102,7 @@ struct BadgeDisplay {
 }
 
 pub fn show_inventory(app: &mut App, ui: &mut Ui) {
+    let f = motion::frame_ctx(ui.ctx());
     sprites::icon_pixel_label(ui, UiIcon::Trophy, "INVENTORI RELIK", 16.0, color::GREEN);
     ui.label(theme::vt_text(
         "Harta, perk kelas, dan efek mekanis aktif yang kau kumpulkan sepanjang petualangan.",
@@ -46,7 +112,7 @@ pub fn show_inventory(app: &mut App, ui: &mut Ui) {
     ui.add_space(8.0);
 
     // 1. Ringkasan Efek Mekanis Aktif Kelas Avatar & Relik (PixelBox::Cyan).
-    show_active_effects_summary(app, ui);
+    show_active_effects_summary(app, ui, f);
     ui.add_space(8.0);
 
     let total_relics = total_relic_count();
@@ -64,8 +130,9 @@ pub fn show_inventory(app: &mut App, ui: &mut Ui) {
             color::GOLD,
         );
         ui.add_space(6.0);
-        theme::colored_bar(
+        theme::colored_bar_with_id(
             ui,
+            "inventory_relics_bar",
             app.state.relics.len() as f32 / total_relics.max(1) as f32,
             color::GOLD,
             &format!("{}/{total_relics} Relik", app.state.relics.len()),
@@ -88,7 +155,7 @@ pub fn show_inventory(app: &mut App, ui: &mut Ui) {
             let effect_entry = get_relic_effect_entry(relic_id);
             let is_tower = meta.as_ref().map(|m| m.is_tower).unwrap_or(false);
             let is_dlc = meta.as_ref().map(|m| m.is_dlc).unwrap_or(false);
-            ui.horizontal_top(|ui| {
+            let row_resp = ui.horizontal_top(|ui| {
                 if is_dlc {
                     sprites::paint_ui_icon(ui, UiIcon::Dlc, 32.0, color::PURPLE_LIGHT);
                 } else if is_tower {
@@ -148,6 +215,14 @@ pub fn show_inventory(app: &mut App, ui: &mut Ui) {
                     }
                 });
             });
+            if ui.is_rect_visible(row_resp.response.rect) {
+                let glint_accent = if is_dlc {
+                    color::PURPLE_LIGHT
+                } else {
+                    color::GOLD
+                };
+                paint_relic_glint(ui.painter(), row_resp.response.rect, idx, glint_accent, f);
+            }
         }
     });
     ui.add_space(8.0);
@@ -162,8 +237,9 @@ pub fn show_inventory(app: &mut App, ui: &mut Ui) {
             color::GOLD,
         );
         ui.add_space(6.0);
-        theme::colored_bar(
+        theme::colored_bar_with_id(
             ui,
+            "inventory_badges_bar",
             app.state.badges.len() as f32 / total_badges.max(1) as f32,
             color::CYAN,
             &format!("{}/{total_badges} Lencana", app.state.badges.len()),
@@ -249,8 +325,9 @@ pub fn show_inventory(app: &mut App, ui: &mut Ui) {
             color::GOLD,
         );
         ui.add_space(6.0);
-        theme::colored_bar(
+        theme::colored_bar_with_id(
             ui,
+            "inventory_spells_bar",
             app.state.spells_unlocked.len() as f32 / total_spells.max(1) as f32,
             color::PURPLE_LIGHT,
             &format!("{}/{total_spells} Mantra", app.state.spells_unlocked.len()),
@@ -313,7 +390,7 @@ pub fn show_inventory(app: &mut App, ui: &mut Ui) {
     });
 }
 
-fn show_active_effects_summary(app: &App, ui: &mut Ui) {
+fn show_active_effects_summary(app: &App, ui: &mut Ui, f: motion::FrameMotionCtx) {
     let perk = get_avatar_perk(&app.state.avatar_id);
     let effects = get_active_relic_effects(&app.state.relics);
 
@@ -337,7 +414,13 @@ fn show_active_effects_summary(app: &App, ui: &mut Ui) {
                 egui::Stroke::new(2.0, color::CYAN),
                 egui::StrokeKind::Inside,
             );
-            sprites::draw_avatar(ui.painter(), rect.shrink(4.0), &app.state.avatar_id);
+            sprites::draw_avatar_animated(
+                ui.painter(),
+                rect.shrink(3.0),
+                &app.state.avatar_id,
+                SpriteMotion::IdleBob { phase: 0.5 },
+                f,
+            );
             ui.vertical(|ui| {
                 ui.add(
                     egui::Label::new(theme::pixel_text(
@@ -590,5 +673,48 @@ mod tests {
         assert_eq!(eff.elimination_lens_uses, MAX_RELIC_ELIMINATION_LENS_USES);
         assert!(eff.streak_shield_enabled);
         assert_eq!(eff.bonus_review_xp_pct, MAX_RELIC_BONUS_REVIEW_XP_PCT);
+    }
+
+    #[test]
+    fn headless_inventory_avatar_bob_and_relic_glints_render_cleanly() {
+        let dir = std::env::temp_dir().join(format!(
+            "dungeon_inventory_motion_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::new_with_storage(crate::storage::SaveStorage::new(dir.clone()));
+        app.state.has_started = true;
+        app.screen = crate::app::Screen::Inventory;
+        app.state.relics = vec![
+            "relic-boss-1".to_string(),
+            "relic-boss-7".to_string(),
+            "relic-m1".to_string(),
+        ];
+
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+        for reduce_motion in [false, true] {
+            app.state.reduce_motion = reduce_motion;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 640.0))),
+                time: Some(1.8),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.show(ui));
+            assert!(!out.shapes.is_empty());
+            for clipped in &out.shapes {
+                if let egui::Shape::Text(text) = &clipped.shape {
+                    let r = text.visual_bounding_rect();
+                    assert!(
+                        r.max.x <= 361.0,
+                        "Inventory text overflow (max_x={:.1}): '{}'",
+                        r.max.x,
+                        text.galley.text()
+                    );
+                }
+            }
+            out.textures_delta.clear();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

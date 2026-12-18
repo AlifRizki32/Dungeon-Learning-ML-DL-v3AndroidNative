@@ -26,10 +26,23 @@ use crate::{
     app::App,
     audio::SfxKind,
     ui::{
+        motion::{self, BurstKind, EdgeFlashKind},
         sprites::{self, UiIcon},
         theme::{self, color, PixelBox, ReadingFont},
     },
 };
+
+/// Durasi animasi balik kartu kilas piksel 3D (0,24 detik).
+const FLIP_DURATION_SECS: f64 = 0.24;
+
+#[inline]
+fn current_motion_time(ctx: &egui::Context, f: motion::FrameMotionCtx) -> f64 {
+    if f.now > 0.0 {
+        f.now
+    } else {
+        ctx.input(|i| i.time)
+    }
+}
 
 /// Warna aksen tiap kotak Leitner 1..5 (baru → mantap jangka panjang).
 const LEITNER_BOX_COLORS: [Color32; 5] = [
@@ -169,6 +182,8 @@ pub struct ReviewUi {
     pub started: bool,
     pub index: usize,
     pub revealed: bool,
+    /// Waktu mulai animasi balik kartu kilas piksel 3D (`None` saat diam / Minimal).
+    pub flip_started_at: Option<f64>,
     pub graded_count: i64,
     /// Snapshot tetap id kartu sesi ini (maks 10) supaya penjadwalan ulang
     /// kartu yang baru dinilai tidak menggeser atau melompati kartu berikutnya.
@@ -188,6 +203,7 @@ impl ReviewUi {
         self.started = true;
         self.index = 0;
         self.revealed = false;
+        self.flip_started_at = None;
         self.graded_count = 0;
         self.session_ids = item_ids;
         self.ingat_count = 0;
@@ -202,6 +218,7 @@ impl ReviewUi {
         self.started = false;
         self.index = 0;
         self.revealed = false;
+        self.flip_started_at = None;
         self.graded_count = 0;
         self.session_ids.clear();
         self.ingat_count = 0;
@@ -231,6 +248,7 @@ impl ReviewUi {
         self.graded_count += 1;
         self.index += 1;
         self.revealed = false;
+        self.flip_started_at = None;
     }
 
     /// Catat perolehan XP & isi ulang Ramuan Memori dari kartu yang baru dinilai.
@@ -261,6 +279,143 @@ fn leitner_font(size_comfortable: f32, size_retro: f32) -> FontId {
             FontId::new(size_comfortable, FontFamily::Name(theme::FONT_READABLE.into()))
         }
         ReadingFont::Retro => FontId::new(size_retro, FontFamily::Name(theme::FONT_VT.into())),
+    }
+}
+
+/// Lukis animasi balik kartu kilas piksel 3D bergaya Duolingo (`0,24 s`):
+/// menskalakan lebar kartu terpusat memakai `card_flip_scale_x(p)`, menampilkan sisi
+/// pertanyaan saat `p < 0.5` dan sisi jawaban saat `p >= 0.5`, serta bilah kilau
+/// piksel emas/krem vertikal melintang di tengah sesuai `card_flip_glint_alpha(p)`.
+fn paint_flipping_flashcard(ui: &mut Ui, front: &str, back: &str, progress: f32) {
+    let p = motion::clamp01(progress);
+    let scale_x = motion::card_flip_scale_x(p);
+    let glint = motion::card_flip_glint_alpha(p);
+    let full_w = ui.available_width().max(64.0);
+    let text_wrap_w = (full_w - 20.0).max(44.0);
+
+    let front_clean = theme::sanitize_display_text(front).into_owned();
+    let back_clean = theme::sanitize_display_text(back).into_owned();
+    let front_galley = ui.painter().layout(
+        front_clean,
+        leitner_font(16.5, 21.5),
+        color::CREAM,
+        text_wrap_w,
+    );
+    let back_galley = ui.painter().layout(
+        back_clean,
+        leitner_font(15.5, 20.0),
+        color::CREAM,
+        text_wrap_w,
+    );
+
+    let front_h = front_galley.size().y + 20.0;
+    let back_h = back_galley.size().y + 38.0;
+    let card_h = front_h.max(back_h).clamp(64.0, 320.0);
+
+    let (slot_rect, _) = ui.allocate_exact_size(Vec2::new(full_w, card_h), egui::Sense::hover());
+    if !ui.is_rect_visible(slot_rect) {
+        return;
+    }
+
+    let card_w = motion::pixel_snap((full_w * scale_x).max(8.0)).min(full_w);
+    let card_rect = Rect::from_center_size(slot_rect.center(), Vec2::new(card_w, card_h));
+    let painter = ui.painter().with_clip_rect(slot_rect);
+
+    let show_back = p >= 0.5;
+    let (bg, base_border, top_bevel) = if show_back {
+        (
+            color::GREEN_BOX_BG,
+            color::GREEN,
+            Color32::from_rgb(0x23, 0x4c, 0x41),
+        )
+    } else {
+        (color::PANEL_DARK, color::BORDER_LIGHT, color::PANEL_LIGHT)
+    };
+
+    // Bayangan tipis 2px di dasar kartu selama berputar.
+    let shadow_rect = Rect::from_center_size(
+        Pos2::new(card_rect.center().x, card_rect.bottom() - 1.0),
+        Vec2::new((card_w - 2.0).max(4.0), 3.0),
+    );
+    painter.rect_filled(shadow_rect, 0.0, color::BORDER_DARK);
+
+    // Badan kartu + bevel sorot atas 2px.
+    painter.rect_filled(card_rect, 0.0, bg);
+    let bevel_rect = Rect::from_min_max(
+        card_rect.left_top() + Vec2::new(2.0, 2.0),
+        Pos2::new(
+            (card_rect.right() - 2.0).max(card_rect.left() + 2.0),
+            (card_rect.top() + 4.0).min(card_rect.bottom()),
+        ),
+    );
+    if bevel_rect.width() > 0.0 && bevel_rect.height() > 0.0 {
+        painter.rect_filled(bevel_rect, 0.0, top_bevel);
+    }
+
+    // Konten sisi depan / belakang diklip kaku di dalam kartu tanpa reflow vertikal.
+    if card_w >= 40.0 {
+        let content_clip = card_rect.shrink2(Vec2::new(6.0, 4.0));
+        if content_clip.is_positive() {
+            let cp = painter.with_clip_rect(content_clip);
+            let anchor_x = card_rect.center().x - text_wrap_w * 0.5;
+            if show_back {
+                let header_y = card_rect.top() + 10.0;
+                cp.text(
+                    Pos2::new(anchor_x, header_y),
+                    Align2::LEFT_TOP,
+                    "JAWABAN",
+                    FontId::new(9.0, FontFamily::Name(theme::FONT_PIXEL.into())),
+                    color::GREEN,
+                );
+                cp.galley(
+                    Pos2::new(anchor_x, header_y + 18.0),
+                    back_galley,
+                    color::CREAM,
+                );
+            } else {
+                let text_y = card_rect.center().y - front_galley.size().y * 0.5;
+                cp.galley(Pos2::new(anchor_x, text_y), front_galley, color::CREAM);
+            }
+        }
+    }
+
+    let border_col = if glint > 0.25 { color::GOLD } else { base_border };
+    painter.rect_stroke(card_rect, 0.0, Stroke::new(2.0, border_col), StrokeKind::Inside);
+
+    // Bilah kilau piksel emas/krem vertikal tajam melintang di tengah kartu sesuai `glint`.
+    if glint > 0.02 {
+        let gp = painter.with_clip_rect(card_rect);
+        let outer_w = motion::pixel_snap((card_w * 0.42).clamp(4.0, 24.0)).min(card_w);
+        let core_w = motion::pixel_snap((card_w * 0.16).clamp(2.0, 8.0)).min(outer_w);
+        let gold_a = (glint * 215.0).round().clamp(0.0, 255.0) as u8;
+        let cream_a = (glint * 250.0).round().clamp(0.0, 255.0) as u8;
+        let cx = motion::pixel_snap(card_rect.center().x);
+        gp.rect_filled(
+            Rect::from_center_size(
+                Pos2::new(cx, card_rect.center().y),
+                Vec2::new(outer_w, card_h),
+            ),
+            0.0,
+            Color32::from_rgba_unmultiplied(
+                color::GOLD.r(),
+                color::GOLD.g(),
+                color::GOLD.b(),
+                gold_a,
+            ),
+        );
+        gp.rect_filled(
+            Rect::from_center_size(
+                Pos2::new(cx, card_rect.center().y),
+                Vec2::new(core_w, card_h),
+            ),
+            0.0,
+            Color32::from_rgba_unmultiplied(
+                color::CREAM.r(),
+                color::CREAM.g(),
+                color::CREAM.b(),
+                cream_a,
+            ),
+        );
     }
 }
 
@@ -380,8 +535,9 @@ fn render_review_hud(ui: &mut Ui, hud: &ReviewHudSummary) {
         );
         ui.add_space(4.0);
         let xp_frac = (hud.today_xp as f32 / hud.daily_cap.max(1) as f32).clamp(0.0, 1.0);
-        theme::colored_bar(
+        theme::colored_bar_with_id(
             ui,
+            "review_hud_xp",
             xp_frac,
             color::CYAN,
             &format!("{}/{} XP (+{} XP/kartu)", hud.today_xp, hud.daily_cap, hud.card_xp),
@@ -439,8 +595,9 @@ fn render_review_hud(ui: &mut Ui, hud: &ReviewHudSummary) {
         ui.add_space(4.0);
         let potion_frac =
             (hud.potion_progress as f32 / hud.potion_target.max(1) as f32).clamp(0.0, 1.0);
-        theme::colored_bar(
+        theme::colored_bar_with_id(
             ui,
+            "review_hud_potion",
             potion_frac,
             color::GOLD,
             &format!("{}/{} kartu (+1 Ramuan)", hud.potion_progress, hud.potion_target),
@@ -491,6 +648,8 @@ fn render_review_hud(ui: &mut Ui, hud: &ReviewHudSummary) {
 }
 
 pub fn show_review(app: &mut App, ui: &mut Ui) {
+    let f = motion::frame_ctx(ui.ctx());
+    let now = current_motion_time(ui.ctx(), f);
     let catalog_total = get_all_review_catalog_items().len();
     sprites::icon_pixel_label(ui, UiIcon::Refresh, "ULASAN HARIAN", 15.0, color::GREEN);
     ui.add(
@@ -592,6 +751,7 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
             .clicked()
             {
                 app.play_sfx(SfxKind::Click);
+                app.motion.reset_combo();
                 let snapshot_ids: Vec<String> = due
                     .session_items
                     .iter()
@@ -610,6 +770,7 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
         }
         app.review.index += 1;
         app.review.revealed = false;
+        app.review.flip_started_at = None;
     }
 
     if app.review.is_session_complete() {
@@ -670,6 +831,7 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
                 .clicked()
                 {
                     app.play_sfx(SfxKind::Click);
+                    app.motion.reset_combo();
                     let next_ids: Vec<String> = due
                         .session_items
                         .iter()
@@ -689,6 +851,7 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
             .clicked()
             {
                 app.play_sfx(SfxKind::Click);
+                app.motion.reset_combo();
                 app.review.reset();
             }
         });
@@ -714,6 +877,23 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
     let scroll_id = ui.make_persistent_id("review_scroll_to_ratings_frames");
     let (source_label, source_color) = format_card_source_label(cat);
 
+    // Hitung progres balik kartu 3D (`0.0..1.0`) selama jendela `0,24 s` (non-Minimal).
+    let active_flip_p: Option<f32> = if f.quality.is_minimal() {
+        app.review.flip_started_at = None;
+        None
+    } else if let Some(started) = app.review.flip_started_at {
+        let elapsed = now - started;
+        if (0.0..FLIP_DURATION_SECS).contains(&elapsed) {
+            motion::request_active_frame(ui.ctx());
+            Some((elapsed as f32 / FLIP_DURATION_SECS as f32).clamp(0.0, 1.0))
+        } else {
+            app.review.flip_started_at = None;
+            None
+        }
+    } else {
+        None
+    };
+
     theme::pixel_box(ui, PixelBox::Normal, |ui| {
         ui.set_min_width(ui.available_width());
         ui.add(
@@ -732,35 +912,52 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
         );
         ui.add_space(2.0);
         ui.add(egui::Label::new(theme::vt_text(&source_label, 18.0, source_color)).wrap());
+        if app.motion.combo_count() >= 2 {
+            ui.add_space(4.0);
+            motion::paint_combo_pill(
+                ui,
+                app.motion.combo_count(),
+                app.motion.combo_pop_scale(now),
+                f,
+            );
+        }
         ui.add_space(8.0);
 
-        // Kotak pertanyaan gelap.
-        egui::Frame::default()
-            .fill(color::PANEL_DARK)
-            .stroke(Stroke::new(1.5, color::BORDER_LIGHT))
-            .inner_margin(egui::Margin::same(10))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.add(
-                    egui::Label::new(theme::vt_text(&cat.item.front, 21.5, color::CREAM)).wrap(),
-                );
-            });
-
-        if app.review.revealed {
-            ui.add_space(8.0);
+        if let Some(flip_p) = active_flip_p {
+            paint_flipping_flashcard(ui, &cat.item.front, &cat.item.back, flip_p);
+        } else {
+            // Kotak pertanyaan gelap penuh 100% (tata letak normal & snapshot statis).
             egui::Frame::default()
-                .fill(color::GREEN_BOX_BG)
-                .stroke(Stroke::new(1.5, color::GREEN))
+                .fill(color::PANEL_DARK)
+                .stroke(Stroke::new(1.5, color::BORDER_LIGHT))
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
-                    ui.label(theme::pixel_text("JAWABAN", 9.0, color::GREEN));
-                    ui.add_space(4.0);
                     ui.add(
-                        egui::Label::new(theme::vt_text(&cat.item.back, 20.0, color::CREAM)).wrap(),
+                        egui::Label::new(theme::vt_text(&cat.item.front, 21.5, color::CREAM))
+                            .wrap(),
                     );
                 });
 
+            if app.review.revealed {
+                ui.add_space(8.0);
+                egui::Frame::default()
+                    .fill(color::GREEN_BOX_BG)
+                    .stroke(Stroke::new(1.5, color::GREEN))
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.label(theme::pixel_text("JAWABAN", 9.0, color::GREEN));
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::Label::new(theme::vt_text(&cat.item.back, 20.0, color::CREAM))
+                                .wrap(),
+                        );
+                    });
+            }
+        }
+
+        if app.review.revealed {
             ui.add_space(10.0);
             ui.add(
                 egui::Label::new(theme::pixel_text("SEBERAPA INGAT?", 10.0, color::GOLD)).wrap(),
@@ -811,9 +1008,12 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
                 ),
             ];
             let mut last_rating_resp = None;
-            for (icon, label, rating, bg, sfx) in ratings {
-                let resp =
-                    theme::pixel_icon_button_full_width(ui, icon, &label, bg, color::CREAM);
+            for (idx, (icon, label, rating, bg, sfx)) in ratings.into_iter().enumerate() {
+                let resp = ui
+                    .push_id(("review_rate", idx), |ui| {
+                        theme::pixel_icon_button_full_width(ui, icon, &label, bg, color::CREAM)
+                    })
+                    .inner;
                 if resp.clicked() {
                     let xp_before = app.state.xp;
                     let potions_before = app.state.review_memory_potions;
@@ -827,8 +1027,37 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
                         .state
                         .review_memory_potions
                         .saturating_sub(potions_before);
+                    match rating {
+                        ReviewRating::Ingat => {
+                            app.motion.trigger_burst(BurstKind::CorrectSpark, None);
+                            app.motion.record_combo_hit(None);
+                            let popup = if xp_gained > 0 {
+                                format!("+{xp_gained} XP! INGAT")
+                            } else {
+                                "INGAT!".to_string()
+                            };
+                            app.motion.trigger_popup(popup, color::GREEN, None);
+                        }
+                        ReviewRating::Ragu => {
+                            app.motion.trigger_burst(BurstKind::GoldCoins, None);
+                            let popup = if xp_gained > 0 {
+                                format!("+{xp_gained} XP")
+                            } else {
+                                "RAGU".to_string()
+                            };
+                            app.motion.trigger_popup(popup, color::GOLD, None);
+                        }
+                        ReviewRating::Lupa => {
+                            app.motion.reset_combo();
+                            app.motion
+                                .trigger_shake(3.5, 0.20, Some(EdgeFlashKind::HitRed));
+                        }
+                    }
                     app.review.record_grade(rating);
                     app.review.record_grade_rewards(xp_gained, potions_gained);
+                    if app.review.is_session_complete() && app.review.ingat_count > 0 {
+                        app.motion.trigger_confetti_shower();
+                    }
                     ui.ctx().data_mut(|d| d.insert_temp(scroll_id, 0u8));
                 }
                 last_rating_resp = Some(resp);
@@ -850,17 +1079,25 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
             }
         } else {
             ui.add_space(10.0);
-            if theme::pixel_icon_button_full_width(
-                ui,
-                UiIcon::Eye,
-                "Lihat Jawaban",
-                color::DUNGEON,
-                color::CYAN,
-            )
-            .clicked()
-            {
+            let flip_clicked = ui
+                .push_id("review_flip_btn", |ui| {
+                    theme::pixel_icon_button_full_width(
+                        ui,
+                        UiIcon::Eye,
+                        "Lihat Jawaban",
+                        color::DUNGEON,
+                        color::CYAN,
+                    )
+                })
+                .inner
+                .clicked();
+            if flip_clicked {
                 app.play_sfx(SfxKind::Click);
                 app.review.revealed = true;
+                if !f.quality.is_minimal() {
+                    app.review.flip_started_at = Some(now);
+                    motion::request_active_frame(ui.ctx());
+                }
                 ui.ctx().data_mut(|d| d.insert_temp(scroll_id, 2u8));
             }
         }
@@ -876,6 +1113,7 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
         .clicked()
         {
             app.play_sfx(SfxKind::Click);
+            app.motion.reset_combo();
             ui.ctx().data_mut(|d| d.insert_temp(scroll_id, 0u8));
             app.review.reset();
         }
@@ -1138,5 +1376,87 @@ mod tests {
         let due = get_due_review_items(&queue, today, MAX_REVIEW_SESSION_ITEMS);
         assert_eq!(due.total_due_count, 24);
         assert_eq!(due.session_items.len(), 10);
+    }
+
+    #[test]
+    fn headless_review_flashcard_flip_combo_and_minimal_render_cleanly() {
+        let dir = std::env::temp_dir().join(format!(
+            "dungeon_review_flip_motion_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::new_with_storage(crate::storage::SaveStorage::new(dir.clone()));
+        app.state.has_started = true;
+        app.screen = crate::app::Screen::Review;
+
+        let today = app.cached_today_key().to_string();
+        let first_card = get_all_review_catalog_items()[0];
+        app.state.review_queue.insert(
+            first_card.item.id.clone(),
+            ReviewQueueEntry {
+                box_: 0,
+                due: today,
+            },
+        );
+        app.review.start_session(vec![first_card.item.id.clone()]);
+        app.review.revealed = true;
+        app.review.flip_started_at = Some(1.0);
+        app.motion.record_combo_hit(None);
+        app.motion.record_combo_hit(None);
+        app.motion.record_combo_hit(None);
+
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+
+        // 1. Mid-flip frames (`p = 0.0, 0.25, 0.5, 0.75`) keep `flip_started_at` active with 0 overflow.
+        for t in [1.00_f64, 1.06, 1.12, 1.18] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 640.0))),
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.show(ui));
+            assert!(!out.shapes.is_empty());
+            assert!(
+                app.review.flip_started_at.is_some(),
+                "flip should remain active at t={t}"
+            );
+            for clipped in &out.shapes {
+                if let egui::Shape::Text(text) = &clipped.shape {
+                    let r = text.visual_bounding_rect();
+                    assert!(
+                        r.max.x <= 361.0,
+                        "Review flip text overflow at t={t} (max_x={:.1}): '{}'",
+                        r.max.x,
+                        text.galley.text()
+                    );
+                }
+            }
+            out.textures_delta.clear();
+        }
+
+        // 2. After 0.24s (`t = 1.30`), flip settles cleanly (`flip_started_at == None`) at full width.
+        let settle_input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 780.0))),
+            time: Some(1.30),
+            ..Default::default()
+        };
+        let mut settle_out = ctx.run_ui(settle_input, |ui| app.show(ui));
+        assert!(app.review.flip_started_at.is_none());
+        settle_out.textures_delta.clear();
+
+        // 3. In Minimal mode (`reduce_motion = true`), flip is skipped immediately.
+        app.state.reduce_motion = true;
+        app.review.flip_started_at = Some(2.0);
+        let min_input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 640.0))),
+            time: Some(2.05),
+            ..Default::default()
+        };
+        let mut min_out = ctx.run_ui(min_input, |ui| app.show(ui));
+        assert!(app.review.flip_started_at.is_none());
+        min_out.textures_delta.clear();
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

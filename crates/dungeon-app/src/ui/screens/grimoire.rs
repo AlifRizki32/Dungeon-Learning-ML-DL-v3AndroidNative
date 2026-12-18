@@ -25,10 +25,20 @@ use crate::{
     app::{App, Dialog},
     audio::SfxKind,
     ui::{
+        motion::{self, BurstKind, EdgeFlashKind},
         sprites::{self, UiIcon},
         theme::{self, color, PixelBox, ReadingFont},
     },
 };
+
+#[inline]
+fn current_motion_time(ctx: &egui::Context, f: motion::FrameMotionCtx) -> f64 {
+    if f.now > 0.0 {
+        f.now
+    } else {
+        ctx.input(|i| i.time)
+    }
+}
 
 /// Merah koral kontras tinggi di atas latar merah gelap `#291324`.
 const FEEDBACK_RED_FG: Color32 = Color32::from_rgb(255, 110, 120);
@@ -368,6 +378,7 @@ fn render_dojo_option(
 }
 
 pub fn show_grimoire(app: &mut App, ui: &mut Ui) {
+    let f = motion::frame_ctx(ui.ctx());
     let all_spells = get_all_spells();
     let counts = count_unlocked_spells(&all_spells, &app.state.spells_unlocked);
 
@@ -388,7 +399,7 @@ pub fn show_grimoire(app: &mut App, ui: &mut Ui) {
     if dojo_open {
         if let Some(mut session) = app.grimoire.dojo.take() {
             let mut close = false;
-            show_dojo(app, ui, &mut session, &mut close);
+            show_dojo(app, ui, &mut session, &mut close, f);
             if !close {
                 app.grimoire.dojo = Some(session);
             }
@@ -403,8 +414,9 @@ pub fn show_grimoire(app: &mut App, ui: &mut Ui) {
             sprites::icon_pixel_label(ui, UiIcon::Book, "KOLEKSI MANTRA", 10.5, color::GOLD);
             ui.add_space(6.0);
             let frac = counts.total_unlocked() as f32 / counts.total_spells().max(1) as f32;
-            theme::colored_bar(
+            theme::colored_bar_with_id(
                 ui,
+                "grimoire_spell_collection",
                 frac,
                 color::GREEN,
                 &format!("{}/{} Mantra", counts.total_unlocked(), counts.total_spells()),
@@ -481,6 +493,7 @@ pub fn show_grimoire(app: &mut App, ui: &mut Ui) {
                         Some("Selesaikan satu ruangan dulu untuk membuka Dojo.".to_string());
                 } else {
                     app.play_sfx(SfxKind::Click);
+                    app.motion.reset_combo();
                     let questions = build_dojo_question_set(
                         &app.state.completed_rooms,
                         &app.state.question_stats,
@@ -623,39 +636,57 @@ pub fn show_grimoire(app: &mut App, ui: &mut Ui) {
             .flat_map(|s| get_lesson_chunks_for_topic_number(s.topic_id))
             .filter(|c| is_chunk_complete(c, &app.state.lesson_progress))
             .count();
-        theme::pixel_box(ui, PixelBox::Purple, |ui| {
-            ui.set_min_width(ui.available_width());
-            sprites::icon_pixel_label(
-                ui,
-                UiIcon::Dlc,
-                "LANTAI 7 · SAYAP GENAI & AGEN (DLC)",
-                9.5,
-                color::PURPLE_LIGHT,
-            );
-            ui.add_space(4.0);
-            ui.add(
-                egui::Label::new(theme::vt_text(
-                    &format!(
-                        "{} · {floor_unlocked}/{floor_total} mantra · {dlc_chunks_done}/{dlc_chunks_total} chunk selesai.",
-                        floor.subtitle
-                    ),
-                    18.0,
-                    color::CREAM,
-                ))
-                .wrap(),
-            );
-            if !dlc_wing_open {
-                ui.add_space(2.0);
+        let dlc_banner_scope = ui.scope(|ui| {
+            theme::pixel_box(ui, PixelBox::Purple, |ui| {
+                ui.set_min_width(ui.available_width());
+                sprites::icon_pixel_label(
+                    ui,
+                    UiIcon::Dlc,
+                    "LANTAI 7 · SAYAP GENAI & AGEN (DLC)",
+                    9.5,
+                    color::PURPLE_LIGHT,
+                );
+                ui.add_space(4.0);
                 ui.add(
                     egui::Label::new(theme::vt_text(
-                        "Ekspansi opsional — kalahkan Boss Lantai 3 atau aktifkan Pratinjau DLC di Pengaturan.",
-                        17.5,
-                        color::MUTED,
+                        &format!(
+                            "{} · {floor_unlocked}/{floor_total} mantra · {dlc_chunks_done}/{dlc_chunks_total} chunk selesai.",
+                            floor.subtitle
+                        ),
+                        18.0,
+                        color::CREAM,
                     ))
                     .wrap(),
                 );
-            }
+                if !dlc_wing_open {
+                    ui.add_space(2.0);
+                    ui.add(
+                        egui::Label::new(theme::vt_text(
+                            "Ekspansi opsional — kalahkan Boss Lantai 3 atau aktifkan Pratinjau DLC di Pengaturan.",
+                            17.5,
+                            color::MUTED,
+                        ))
+                        .wrap(),
+                    );
+                }
+            });
         });
+        let outer = dlc_banner_scope.response.rect;
+        let banner_rect = Rect::from_min_max(
+            outer.min,
+            Pos2::new(
+                (outer.max.x - 3.0).max(outer.min.x),
+                (outer.max.y - 4.0).max(outer.min.y),
+            ),
+        );
+        if ui.is_rect_visible(banner_rect) {
+            motion::paint_arcane_motes(
+                ui.painter(),
+                banner_rect.shrink(4.0),
+                color::PURPLE_LIGHT,
+                f,
+            );
+        }
         ui.add_space(8.0);
     } else {
         ui.add(
@@ -951,8 +982,15 @@ pub fn show_grimoire(app: &mut App, ui: &mut Ui) {
 
 /// Panel Dojo: satu soal per langkah, pilihan jawaban rata kiri seragam ≥ 48 dp,
 /// umpan balik otomatis tergulir ke tampilan (`scroll_to_me`), dan XP dicatat sekali.
-fn show_dojo(app: &mut App, ui: &mut Ui, session: &mut DojoSession, close: &mut bool) {
+fn show_dojo(
+    app: &mut App,
+    ui: &mut Ui,
+    session: &mut DojoSession,
+    close: &mut bool,
+    f: motion::FrameMotionCtx,
+) {
     let scroll_id = ui.make_persistent_id("dojo_scroll_to_feedback_frames");
+    let now = current_motion_time(ui.ctx(), f);
 
     theme::pixel_box(ui, PixelBox::Gold, |ui| {
         ui.set_min_width(ui.available_width());
@@ -988,9 +1026,20 @@ fn show_dojo(app: &mut App, ui: &mut Ui, session: &mut DojoSession, close: &mut 
             .clicked()
             {
                 app.play_sfx(SfxKind::Click);
+                app.motion.reset_combo();
                 *close = true;
             }
             return;
+        }
+
+        if app.motion.combo_count() >= 2 {
+            motion::paint_combo_pill(
+                ui,
+                app.motion.combo_count(),
+                app.motion.combo_pop_scale(now),
+                f,
+            );
+            ui.add_space(4.0);
         }
 
         let Some(dq) = session.questions.get(session.index) else {
@@ -1070,8 +1119,14 @@ fn show_dojo(app: &mut App, ui: &mut Ui, session: &mut DojoSession, close: &mut 
                 if correct {
                     session.correct_count += 1;
                     app.play_sfx(SfxKind::Attack);
+                    app.motion.trigger_burst(BurstKind::CorrectSpark, None);
+                    app.motion.record_combo_hit(None);
+                    app.motion.trigger_popup("TEPAT!", color::GREEN, None);
                 } else {
                     app.play_sfx(SfxKind::PlayerHit);
+                    app.motion.reset_combo();
+                    app.motion
+                        .trigger_shake(4.0, 0.22, Some(EdgeFlashKind::HitRed));
                 }
                 // `AwardDojoAnswerXp` sudah memperbarui `question_stats` sekaligus
                 // menghitung XP harian (maks `DOJO_DAILY_XP_CAP`) di reducer.
@@ -1190,6 +1245,7 @@ fn show_dojo(app: &mut App, ui: &mut Ui, session: &mut DojoSession, close: &mut 
         .clicked()
         {
             app.play_sfx(SfxKind::Click);
+            app.motion.reset_combo();
             ui.ctx().data_mut(|d| d.insert_temp(scroll_id, 0u8));
             *close = true;
         }
@@ -1351,5 +1407,65 @@ mod tests {
         assert_eq!(mixed_qs.len(), 10);
         assert!(mixed_qs.iter().any(|dq| dq.question.floor_id == 1));
         assert!(mixed_qs.iter().any(|dq| dq.question.floor_id == 7));
+    }
+
+    #[test]
+    fn headless_grimoire_dojo_combo_and_dlc_motes_render_cleanly() {
+        let dir = std::env::temp_dir().join(format!(
+            "dungeon_grimoire_motion_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::new_with_storage(crate::storage::SaveStorage::new(dir.clone()));
+        app.state.has_started = true;
+        app.state.completed_rooms = vec!["topic-1".to_string(), "topic-29".to_string()];
+        app.state.spells_unlocked = vec!["s1".to_string(), "s29".to_string()];
+        app.screen = crate::app::Screen::Grimoire;
+        app.grimoire.floor_tab = 7;
+
+        let qs = build_dojo_question_set(
+            &app.state.completed_rooms,
+            &app.state.question_stats,
+            5,
+            &mut ConstRng(0.25),
+        );
+        app.grimoire.dojo = Some(DojoSession {
+            questions: qs,
+            index: 0,
+            selected: None,
+            correct_count: 2,
+            xp_earned: 4,
+            finished: false,
+        });
+        app.motion.record_combo_hit(None);
+        app.motion.record_combo_hit(None);
+        app.motion.record_combo_hit(None);
+
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+
+        for reduce_motion in [false, true] {
+            app.state.reduce_motion = reduce_motion;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 640.0))),
+                time: Some(1.5),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.show(ui));
+            assert!(!out.shapes.is_empty());
+            for clipped in &out.shapes {
+                if let egui::Shape::Text(text) = &clipped.shape {
+                    let r = text.visual_bounding_rect();
+                    assert!(
+                        r.max.x <= 361.0,
+                        "Grimoire text overflow (max_x={:.1}): '{}'",
+                        r.max.x,
+                        text.galley.text()
+                    );
+                }
+            }
+            out.textures_delta.clear();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

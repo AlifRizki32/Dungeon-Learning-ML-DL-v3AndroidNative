@@ -23,8 +23,9 @@ use crate::{
     app::{App, Screen},
     audio::SfxKind,
     ui::{
+        motion,
         screens::tower::{count_core_bosses_defeated, count_core_rooms_completed},
-        sprites::{self, UiIcon},
+        sprites::{self, SpriteMotion, UiIcon},
         theme::{self, color, PixelBox},
     },
 };
@@ -54,6 +55,7 @@ fn truncate_preview(text: &str, max_chars: usize) -> String {
 }
 
 pub fn show_dashboard(app: &mut App, ui: &mut Ui) {
+    let f = motion::frame_ctx(ui.ctx());
     sprites::icon_pixel_label(ui, UiIcon::Crown, "KARAKTER & STATISTIK", 15.0, color::GREEN);
     ui.add_space(8.0);
 
@@ -90,7 +92,13 @@ pub fn show_dashboard(app: &mut App, ui: &mut Ui) {
                 egui::Stroke::new(2.0, color::GOLD),
                 egui::StrokeKind::Inside,
             );
-            sprites::draw_avatar(ui.painter(), rect.shrink(6.0), &app.state.avatar_id);
+            sprites::draw_avatar_animated(
+                ui.painter(),
+                rect.shrink(5.0),
+                &app.state.avatar_id,
+                SpriteMotion::IdleBob { phase: 0.0 },
+                f,
+            );
             ui.vertical(|ui| {
                 ui.add(
                     egui::Label::new(theme::pixel_text(&app.state.player_name, 13.0, color::CREAM))
@@ -115,8 +123,9 @@ pub fn show_dashboard(app: &mut App, ui: &mut Ui) {
             });
         });
         ui.add_space(8.0);
-        theme::colored_bar(
+        theme::colored_bar_with_id(
             ui,
+            "dashboard_xp_bar",
             level.progress_percent as f32 / 100.0,
             color::GREEN,
             &format!(
@@ -130,7 +139,7 @@ pub fn show_dashboard(app: &mut App, ui: &mut Ui) {
     ui.add_space(8.0);
 
     // 3 Daily Micro-Quests Card (PixelBox::Cyan, UiIcon::Quest).
-    show_daily_quests_card(app, ui, &today);
+    show_daily_quests_card(app, ui, &today, f);
     ui.add_space(8.0);
 
     // Kartu statistik (grid 2 kolom responsif dengan padding lega & font anti-terpotong di 320–360dp).
@@ -204,8 +213,9 @@ pub fn show_dashboard(app: &mut App, ui: &mut Ui) {
     theme::pixel_box(ui, PixelBox::Normal, |ui| {
         sprites::icon_pixel_label(ui, UiIcon::Scroll, "MINGGU DITAKLUKKAN", 11.0, color::GOLD);
         ui.add_space(4.0);
-        theme::colored_bar(
+        theme::colored_bar_with_id(
             ui,
+            "dashboard_weeks_bar",
             weeks.percent_conquered as f32 / 100.0,
             color::GREEN,
             &format!("{}% Roadmap Inti (66–88 mgg)", weeks.percent_conquered),
@@ -332,8 +342,9 @@ pub fn show_dashboard(app: &mut App, ui: &mut Ui) {
                 });
             });
             ui.add_space(6.0);
-            theme::colored_bar(
+            theme::colored_bar_with_id(
                 ui,
+                ("dashboard_floor_bar", floor.id),
                 done as f32 / total.max(1) as f32,
                 theme_color,
                 &format!("{done}/{total}"),
@@ -407,8 +418,9 @@ pub fn show_dashboard(app: &mut App, ui: &mut Ui) {
                     color::MUTED,
                 ));
                 ui.add_space(6.0);
-                theme::colored_bar(
+                theme::colored_bar_with_id(
                     ui,
+                    "dashboard_tower_locked_bar",
                     bosses_defeated as f32 / 5.0,
                     color::GOLD,
                     &format!("{bosses_defeated}/5 Bos Inti"),
@@ -433,8 +445,9 @@ pub fn show_dashboard(app: &mut App, ui: &mut Ui) {
                     color::CREAM,
                 ));
                 ui.add_space(6.0);
-                theme::colored_bar(
+                theme::colored_bar_with_id(
                     ui,
+                    "dashboard_tower_bar",
                     tower_done as f32 / 7.0,
                     color::GOLD,
                     &format!("{tower_done}/7"),
@@ -461,7 +474,7 @@ pub fn show_dashboard(app: &mut App, ui: &mut Ui) {
     show_floor7_dlc_progress_card(app, ui);
 }
 
-fn show_daily_quests_card(app: &App, ui: &mut Ui, today: &str) {
+fn show_daily_quests_card(app: &App, ui: &mut Ui, today: &str, f: motion::FrameMotionCtx) {
     let quests = get_daily_quest_snapshots(&app.state, today);
     let claimed_count = quests.iter().filter(|q| q.claimed).count();
 
@@ -518,7 +531,7 @@ fn show_daily_quests_card(app: &App, ui: &mut Ui, today: &str) {
                                 color::MUTED
                             },
                         ));
-                        egui::Frame::new()
+                        let badge_resp = egui::Frame::new()
                             .fill(color::GOLD_BOX_BG)
                             .stroke(egui::Stroke::new(1.5, color::GOLD))
                             .inner_margin(egui::Margin::symmetric(6, 2))
@@ -529,16 +542,34 @@ fn show_daily_quests_card(app: &App, ui: &mut Ui, today: &str) {
                                     color::GOLD,
                                 ));
                             });
+                        let mut star_rect = badge_resp.response.rect;
                         if q.claimed {
-                            sprites::icon_label(ui, UiIcon::Check, "Diklaim", 17.5, color::GREEN);
+                            let claimed_resp = ui.scope(|ui| {
+                                sprites::icon_label(
+                                    ui,
+                                    UiIcon::Check,
+                                    "Diklaim",
+                                    17.5,
+                                    color::GREEN,
+                                );
+                            });
+                            star_rect = star_rect.union(claimed_resp.response.rect);
+                        }
+                        if q.claimed || q.completed {
+                            motion::paint_celebration_stars(
+                                ui.painter(),
+                                star_rect.expand(2.0),
+                                f,
+                            );
                         }
                     });
                 });
             });
             if q.target > 1 {
                 ui.add_space(4.0);
-                theme::colored_bar(
+                theme::colored_bar_with_id(
                     ui,
+                    ("dashboard_daily_quest", idx),
                     q.progress as f32 / q.target as f32,
                     if q.claimed { color::GREEN } else { color::CYAN },
                     &format!("{}/{} kartu", q.progress, q.target),
@@ -702,8 +733,9 @@ fn show_floor7_dlc_progress_card(app: &mut App, ui: &mut Ui) {
             color::MUTED,
         ));
         ui.add_space(6.0);
-        theme::colored_bar(
+        theme::colored_bar_with_id(
             ui,
+            "dashboard_dlc_bar",
             dlc_done as f32 / dlc_total.max(1) as f32,
             color::PURPLE_LIGHT,
             &format!("{dlc_done}/{dlc_total} topik DLC"),
@@ -780,5 +812,54 @@ mod tests {
         let cut = truncate_preview(&long_utf8, 30);
         assert!(cut.ends_with("..."));
         assert!(cut.chars().count() <= 30);
+    }
+
+    #[test]
+    fn headless_dashboard_motion_and_claimed_quest_stars_render_cleanly() {
+        let dir = std::env::temp_dir().join(format!(
+            "dungeon_dashboard_motion_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::new_with_storage(crate::storage::SaveStorage::new(dir.clone()));
+        app.state.has_started = true;
+        app.screen = Screen::Dashboard;
+        let today = app.cached_today_key().to_string();
+        app.state.daily_quests.date = today;
+        app.state.daily_quests.review_count = 5;
+        app.state.daily_quests.battle_done = true;
+        app.state.daily_quests.claimed_ids = vec![
+            dungeon_core::state::DailyQuestId::Review,
+            dungeon_core::state::DailyQuestId::Battle,
+        ];
+
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+        for reduce_motion in [false, true] {
+            app.state.reduce_motion = reduce_motion;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(360.0, 640.0),
+                )),
+                time: Some(1.4),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.show(ui));
+            assert!(!out.shapes.is_empty());
+            for clipped in &out.shapes {
+                if let egui::Shape::Text(text) = &clipped.shape {
+                    let r = text.visual_bounding_rect();
+                    assert!(
+                        r.max.x <= 361.0,
+                        "Dashboard text overflow (max_x={:.1}): '{}'",
+                        r.max.x,
+                        text.galley.text()
+                    );
+                }
+            }
+            out.textures_delta.clear();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

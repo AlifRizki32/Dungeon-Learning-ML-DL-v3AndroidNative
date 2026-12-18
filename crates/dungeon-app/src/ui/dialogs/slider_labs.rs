@@ -35,9 +35,19 @@ use egui::{
 };
 
 use crate::ui::{
+    motion::{self, BurstKind, EdgeFlashKind},
     sprites::{self, UiIcon},
     theme::{self, color, PixelBox, TOUCH_MIN},
 };
+
+#[inline]
+fn current_motion_time(ctx: &egui::Context, f: motion::FrameMotionCtx) -> f64 {
+    if f.now > 0.0 {
+        f.now
+    } else {
+        ctx.input(|i| i.time)
+    }
+}
 
 // ============================================================================
 // PUBLIC API
@@ -226,15 +236,33 @@ pub fn show_slider_lab_challenge(
                 #[cfg(test)]
                 tests::record_submit_rect(submit_resp.rect);
 
+                let btn_rect = submit_resp.rect;
                 if submit_resp.clicked() {
                     let eval = lab_ui.state.evaluate_mut(Some(params), &target_text);
                     lab_ui.last_message = Some(eval.feedback);
                     if eval.passed {
                         lab_ui.solved = true;
                         outcome = SliderLabOutcome::Passed;
+                        motion::queue_burst(
+                            ui.ctx(),
+                            BurstKind::CorrectSpark,
+                            Some(btn_rect.center()),
+                        );
+                        motion::queue_popup(
+                            ui.ctx(),
+                            "LAB TERCAPAI!",
+                            color::GREEN,
+                            Some(btn_rect.center()),
+                        );
                     } else {
                         lab_ui.wrong_tries = lab_ui.wrong_tries.saturating_add(1);
                         outcome = SliderLabOutcome::FailedAttempt;
+                        motion::queue_shake(
+                            ui.ctx(),
+                            4.0,
+                            0.22,
+                            Some(EdgeFlashKind::HitRed),
+                        );
                     }
                 }
 
@@ -2212,10 +2240,22 @@ fn render_lora(ui: &mut Ui, state: &mut LoraState, params: Option<&ParamMap>) {
     ui.add_space(6.0);
 
     lab_canvas_frame(ui, |ui| {
+        let f = motion::frame_ctx(ui.ctx());
+        let now = current_motion_time(ui.ctx(), f);
         let w = ui.available_width().max(160.0);
-        let h = 84.0_f32;
+        let h = 86.0_f32;
         let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
         let p = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
+
+        let pulse = if f.quality.is_minimal() {
+            0.5_f32
+        } else {
+            if ui.is_rect_visible(rect) {
+                motion::request_ambient_frame(ui.ctx());
+            }
+            let freq = if m.fits { 3.2_f32 } else { 5.4_f32 };
+            ((now as f32) * freq).sin() * 0.5 + 0.5
+        };
 
         let bar_rect = Rect::from_min_max(
             Pos2::new(rect.left() + 2.0, rect.top() + 22.0),
@@ -2263,12 +2303,33 @@ fn render_lora(ui: &mut Ui, state: &mut LoraState, params: Option<&ParamMap>) {
             }
         }
 
+        let bar_border_col = if m.fits {
+            if f.quality.is_minimal() {
+                color::GREEN
+            } else {
+                add_rgb(color::GREEN, (pulse * 42.0).round() as u8)
+            }
+        } else if f.quality.is_minimal() {
+            color::RED
+        } else {
+            add_rgb(color::RED, (pulse * 48.0).round() as u8)
+        };
         p.rect_stroke(
             bar_rect,
             0.0,
-            Stroke::new(1.5, if m.fits { color::GREEN } else { color::RED }),
+            Stroke::new(if f.quality.is_minimal() { 1.5 } else { 2.0 }, bar_border_col),
             StrokeKind::Inside,
         );
+        if !f.quality.is_minimal() {
+            let glow_col = if m.fits { color::GREEN } else { color::RED };
+            let halo_a = (45.0 + pulse * 105.0).round().clamp(0.0, 255.0) as u8;
+            p.rect_stroke(
+                bar_rect.expand(1.0),
+                0.0,
+                Stroke::new(1.0, dim_alpha(glow_col, halo_a)),
+                StrokeKind::Inside,
+            );
+        }
 
         // Garis batas GPU VRAM putus-putus
         let lim_x = bar_rect.left()
@@ -2276,7 +2337,7 @@ fn render_lora(ui: &mut Ui, state: &mut LoraState, params: Option<&ParamMap>) {
         paint_dashed_line(
             &p,
             Pos2::new(lim_x, rect.top() + 14.0),
-            Pos2::new(lim_x, bar_rect.bottom() + 8.0),
+            Pos2::new(lim_x, bar_rect.bottom() + 7.0),
             Stroke::new(2.0, color::GOLD),
             5.0,
             3.0,
@@ -2291,18 +2352,55 @@ fn render_lora(ui: &mut Ui, state: &mut LoraState, params: Option<&ParamMap>) {
             color::GOLD,
         );
 
-        let verdict = if m.fits {
-            format!("MUAT! {:.2} GB ≤ {} GB (Model 7B)", m.total_gb, format_compact_num(m.vram_limit_gb))
+        let verdict_rect = Rect::from_min_max(
+            Pos2::new(rect.left() + 2.0, rect.bottom() - 20.0),
+            Pos2::new(rect.right() - 2.0, rect.bottom() - 1.0),
+        );
+        let (verdict, v_col) = if m.fits {
+            (
+                format!(
+                    "MUAT! {:.2} GB ≤ {} GB (Model 7B)",
+                    m.total_gb,
+                    format_compact_num(m.vram_limit_gb)
+                ),
+                color::GREEN,
+            )
         } else {
-            format!("OOM! {:.2} GB > {} GB (Model 7B)", m.total_gb, format_compact_num(m.vram_limit_gb))
+            (
+                format!(
+                    "OOM! {:.2} GB > {} GB (Model 7B)",
+                    m.total_gb,
+                    format_compact_num(m.vram_limit_gb)
+                ),
+                color::RED,
+            )
         };
+        let v_bg_a = if f.quality.is_minimal() {
+            28_u8
+        } else if m.fits {
+            (16.0 + pulse * 26.0).round().clamp(0.0, 255.0) as u8
+        } else {
+            (22.0 + pulse * 44.0).round().clamp(0.0, 255.0) as u8
+        };
+        let v_border_a = if f.quality.is_minimal() {
+            165_u8
+        } else {
+            (125.0 + pulse * 130.0).round().clamp(0.0, 255.0) as u8
+        };
+        p.rect_filled(verdict_rect, 0.0, dim_alpha(v_col, v_bg_a));
+        p.rect_stroke(
+            verdict_rect,
+            0.0,
+            Stroke::new(1.5, dim_alpha(v_col, v_border_a)),
+            StrokeKind::Inside,
+        );
         paint_text(
             &p,
-            Pos2::new(rect.center().x, rect.bottom() - 8.0),
+            verdict_rect.center(),
             Align2::CENTER_CENTER,
             &verdict,
             FontId::new(10.5, FontFamily::Monospace),
-            if m.fits { color::GREEN } else { color::RED },
+            v_col,
         );
 
         ui.add_space(4.0);
@@ -2349,10 +2447,16 @@ fn render_rl_grid(ui: &mut Ui, state: &mut RlGridState) {
     let sim = compute_rl_grid(state);
 
     lab_canvas_frame(ui, |ui| {
+        let f = motion::frame_ctx(ui.ctx());
+        let now = current_motion_time(ui.ctx(), f);
         let w = ui.available_width().max(160.0);
         let grid_side = w.clamp(148.0, 204.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(w, grid_side), Sense::hover());
         let p = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
+
+        if !f.quality.is_minimal() && ui.is_rect_visible(rect) {
+            motion::request_ambient_frame(ui.ctx());
+        }
 
         let sq = Rect::from_center_size(rect.center(), Vec2::splat(grid_side));
         let cell = grid_side / 4.0;
@@ -2372,10 +2476,54 @@ fn render_rl_grid(ui: &mut Ui, state: &mut RlGridState) {
                 match policy {
                     RlCellPolicy::Treasure => {
                         p.rect_filled(cr, 0.0, color::GOLD_BOX_BG);
-                        p.rect_stroke(cr, 0.0, Stroke::new(2.0, color::GOLD), StrokeKind::Inside);
+                        let (star_dy, border_col) = if f.quality.is_minimal() {
+                            (0.0_f32, color::GOLD)
+                        } else {
+                            let pulse = ((now as f32) * 4.2).sin() * 0.5 + 0.5;
+                            let glow_a = (14.0 + pulse * 28.0).round().clamp(0.0, 255.0) as u8;
+                            p.rect_filled(cr.shrink(2.0), 0.0, dim_alpha(color::GOLD, glow_a));
+
+                            // Cincin sorotan piksel emas berkedip di dalam sel bintang ★ +10.
+                            let ring_r = cr.shrink(3.0);
+                            if ring_r.width() >= 8.0 && ring_r.height() >= 8.0 {
+                                let ring_a =
+                                    (105.0 + pulse * 150.0).round().clamp(0.0, 255.0) as u8;
+                                let ring_col = if pulse > 0.6 {
+                                    dim_alpha(color::CREAM, ring_a)
+                                } else {
+                                    dim_alpha(color::GOLD, ring_a)
+                                };
+                                p.rect_stroke(
+                                    ring_r,
+                                    0.0,
+                                    Stroke::new(1.5, ring_col),
+                                    StrokeKind::Inside,
+                                );
+                                if pulse > 0.55 {
+                                    let sparkle_col = dim_alpha(color::CREAM, ring_a);
+                                    for corner in [
+                                        Pos2::new(ring_r.left() + 2.0, ring_r.top() + 2.0),
+                                        Pos2::new(ring_r.right() - 2.0, ring_r.top() + 2.0),
+                                        Pos2::new(ring_r.left() + 2.0, ring_r.bottom() - 2.0),
+                                        Pos2::new(ring_r.right() - 2.0, ring_r.bottom() - 2.0),
+                                    ] {
+                                        p.rect_filled(
+                                            Rect::from_center_size(corner, Vec2::splat(2.0)),
+                                            0.0,
+                                            sparkle_col,
+                                        );
+                                    }
+                                }
+                            }
+                            (
+                                motion::pixel_snap(-pulse * 1.5),
+                                add_rgb(color::GOLD, (pulse * 32.0).round() as u8),
+                            )
+                        };
+                        p.rect_stroke(cr, 0.0, Stroke::new(2.0, border_col), StrokeKind::Inside);
                         paint_text(
                             &p,
-                            cr.center() + Vec2::new(0.0, -5.0),
+                            cr.center() + Vec2::new(0.0, -5.0 + star_dy),
                             Align2::CENTER_CENTER,
                             "★",
                             arrow_font.clone(),
@@ -2412,13 +2560,67 @@ fn render_rl_grid(ui: &mut Ui, state: &mut RlGridState) {
                     }
                     RlCellPolicy::Lava => {
                         p.rect_filled(cr, 0.0, color::RED_BOX_BG);
-                        p.rect_stroke(cr, 0.0, Stroke::new(1.5, color::RED), StrokeKind::Inside);
+                        let (flame_dx, flame_dy, flame_col, lava_border) = if f.quality.is_minimal()
+                        {
+                            (0.0_f32, 0.0_f32, color::RED, color::RED)
+                        } else {
+                            let phase = (r * 4 + c) as f64 * 0.73;
+                            let step = ((now * 8.0 + phase).floor().max(0.0) as u32) % 4;
+                            let glow_a = match step {
+                                0 => 24_u8,
+                                1 => 38_u8,
+                                2 => 54_u8,
+                                _ => 30_u8,
+                            };
+                            // Pendar lava piksel hangat & bara di dalam sel -10.
+                            let inner_lava = cr.shrink(2.0);
+                            p.rect_filled(inner_lava, 0.0, dim_alpha(color::ORANGE, glow_a));
+                            let base_strip_h = (inner_lava.height() * 0.28).clamp(4.0, 10.0);
+                            p.rect_filled(
+                                Rect::from_min_max(
+                                    Pos2::new(inner_lava.left(), inner_lava.bottom() - base_strip_h),
+                                    inner_lava.right_bottom(),
+                                ),
+                                0.0,
+                                dim_alpha(color::RED, glow_a.saturating_add(28)),
+                            );
+
+                            // 2 percikan bara piksel naik di sudut atas sel lava.
+                            for e in 0..2u32 {
+                                let frac =
+                                    ((now * (0.85 + f64::from(e) * 0.35) + phase + f64::from(e) * 0.5)
+                                        % 1.0) as f32;
+                                let ex = motion::pixel_snap(
+                                    cr.center().x + if e == 0 { -5.0 } else { 5.0 },
+                                );
+                                let ey = motion::pixel_snap(
+                                    cr.center().y - 2.0 - frac * (cell * 0.30).max(6.0),
+                                );
+                                let ea = ((1.0 - frac) * 210.0).round().clamp(0.0, 255.0) as u8;
+                                p.rect_filled(
+                                    Rect::from_center_size(Pos2::new(ex, ey), Vec2::splat(2.0)),
+                                    0.0,
+                                    dim_alpha(if e == 0 { color::GOLD } else { color::ORANGE }, ea),
+                                );
+                            }
+
+                            let dx = match step {
+                                1 => 1.0,
+                                3 => -1.0,
+                                _ => 0.0,
+                            };
+                            let dy = if step == 2 { -1.5 } else { 0.0 };
+                            let fcol = if step == 2 { color::ORANGE } else { color::RED };
+                            let bcol = if step == 2 { color::ORANGE } else { color::RED };
+                            (motion::pixel_snap(dx), motion::pixel_snap(dy), fcol, bcol)
+                        };
+                        p.rect_stroke(cr, 0.0, Stroke::new(1.5, lava_border), StrokeKind::Inside);
                         let icon_s = (cell * 0.36).clamp(11.0, 16.0);
                         let icon_r = Rect::from_center_size(
-                            cr.center() + Vec2::new(0.0, -5.0),
+                            cr.center() + Vec2::new(flame_dx, -5.0 + flame_dy),
                             Vec2::splat(icon_s),
                         );
-                        sprites::draw_ui_icon(&p, icon_r, UiIcon::Fire, color::RED);
+                        sprites::draw_ui_icon(&p, icon_r, UiIcon::Fire, flame_col);
                         paint_text(
                             &p,
                             Pos2::new(cr.center().x, cr.bottom() - 7.0),
@@ -2614,7 +2816,12 @@ fn render_diffusion(ui: &mut Ui, state: &mut DiffusionState) {
         ("PEDANG TAJAM & SEIMBANG", color::GREEN_BOX_BG, color::GREEN)
     };
 
+    let is_sharp_balanced = badge_txt == "PEDANG TAJAM & SEIMBANG";
+    let show_glint = state.timestep == 0 || is_sharp_balanced;
+
     lab_canvas_frame(ui, |ui| {
+        let f = motion::frame_ctx(ui.ctx());
+        let now = current_motion_time(ui.ctx(), f);
         let w = ui.available_width().max(160.0);
         let side = w.clamp(108.0, 148.0);
         let total_h = side + 30.0;
@@ -2626,6 +2833,50 @@ fn render_diffusion(ui: &mut Ui, state: &mut DiffusionState) {
             Vec2::splat(side),
         );
         paint_pixel_grid_8x8(&p, sq, &m.rgb_grid);
+
+        // Sapuan kilau piksel diagonal krem/cyan melintasi kanvas pedang 8×8 saat denoised!
+        if show_glint && !f.quality.is_minimal() && ui.is_rect_visible(rect) {
+            motion::request_ambient_frame(ui.ctx());
+            let sword_inner = sq.shrink(2.0);
+            let gp = p.with_clip_rect(ui.clip_rect().intersect(sword_inner));
+            let cell = sword_inner.width() / 8.0;
+            let cycle = (now % 2.1) as f32;
+            if cycle < 0.78 {
+                let sweep = motion::ease_out_cubic(cycle / 0.78);
+                let diag_pos = -2.0 + sweep * 18.5;
+                for r in 0..8usize {
+                    for c in 0..8usize {
+                        let dist = ((r + c) as f32 - diag_pos).abs();
+                        if dist < 1.35 {
+                            let strength = (1.0 - dist / 1.35).clamp(0.0, 1.0);
+                            let glint_col = if dist < 0.52 {
+                                dim_alpha(color::CREAM, (strength * 195.0).round() as u8)
+                            } else {
+                                dim_alpha(color::CYAN, (strength * 145.0).round() as u8)
+                            };
+                            let px_r = Rect::from_min_size(
+                                Pos2::new(
+                                    sword_inner.left() + c as f32 * cell,
+                                    sword_inner.top() + r as f32 * cell,
+                                ),
+                                Vec2::splat(cell),
+                            );
+                            gp.rect_filled(px_r, 0.0, glint_col);
+                        }
+                    }
+                }
+            }
+            if is_sharp_balanced {
+                let pulse = ((now as f32) * 3.8).sin() * 0.5 + 0.5;
+                let border_a = (130.0 + pulse * 125.0).round().clamp(0.0, 255.0) as u8;
+                p.rect_stroke(
+                    sq,
+                    0.0,
+                    Stroke::new(2.0, dim_alpha(color::CYAN, border_a)),
+                    StrokeKind::Inside,
+                );
+            }
+        }
 
         // Lencana status tajam di bawah kanvas
         let badge_rect = Rect::from_min_max(
@@ -2741,6 +2992,18 @@ fn render_llm_sampling(
 
     // 5 batang probabilitas token via Painter (token terpotong redup + "Dipangkas")
     lab_canvas_frame(ui, |ui| {
+        let f = motion::frame_ctx(ui.ctx());
+        let init_id = ui.scope_id().with("llm_sampling_bars_init");
+        let already_init = ui.ctx().data(|d| d.get_temp::<bool>(init_id)).unwrap_or(false);
+        let anim_secs = if f.quality.is_minimal() || !already_init {
+            0.0_f32
+        } else {
+            0.18_f32
+        };
+        if !already_init {
+            ui.ctx().data_mut(|d| d.insert_temp(init_id, true));
+        }
+
         let w = ui.available_width().max(160.0);
         let row_h = 34.0_f32;
         let total_h = row_h * (m.tokens.len() as f32) + 4.0;
@@ -2796,12 +3059,36 @@ fn render_llm_sampling(
                 },
             );
 
+            // Interpolasi lebar batang probabilitas yang halus (instan di frame awal & Minimal).
+            let target_prob = if tok.included {
+                tok.prob.clamp(0.0, 1.0) as f32
+            } else {
+                0.0_f32
+            };
+            let disp_prob = ui
+                .ctx()
+                .animate_value_with_time(
+                    ui.scope_id().with(("llm_tok_prob", i)),
+                    target_prob,
+                    anim_secs,
+                )
+                .clamp(0.0, 1.0);
+            let disp_raw = ui
+                .ctx()
+                .animate_value_with_time(
+                    ui.scope_id().with(("llm_tok_raw", i)),
+                    tok.raw_prob.clamp(0.0, 1.0) as f32,
+                    anim_secs,
+                )
+                .clamp(0.0, 1.0);
+
             // Batang probabilitas
             p.rect_filled(bar_r, 0.0, color::DUNGEON);
             if tok.included {
                 let fill_col = if i == 0 { color::GOLD } else { color::CYAN };
-                let fw = (bar_r.width() * tok.prob.clamp(0.0, 1.0) as f32)
-                    .max(if tok.prob > 0.0 { 3.0 } else { 0.0 });
+                let fw = (bar_r.width() * disp_prob)
+                    .max(if tok.prob > 0.0 { 3.0 } else { 0.0 })
+                    .min(bar_r.width());
                 if fw >= 2.0 {
                     let fr = Rect::from_min_size(bar_r.min, Vec2::new(fw, bar_r.height()));
                     p.rect_filled(fr, 0.0, fill_col);
@@ -2810,6 +3097,17 @@ fn render_llm_sampling(
                         0.0,
                         add_rgb(fill_col, 34),
                     );
+                    if !f.quality.is_minimal() && (disp_prob - target_prob).abs() > 0.005 {
+                        let edge_w = 3.0_f32.min(fr.width());
+                        p.rect_filled(
+                            Rect::from_min_max(
+                                Pos2::new(fr.right() - edge_w, fr.top()),
+                                fr.right_bottom(),
+                            ),
+                            0.0,
+                            dim_alpha(color::CREAM, 195),
+                        );
+                    }
                 }
                 p.rect_stroke(
                     bar_r,
@@ -2819,7 +3117,7 @@ fn render_llm_sampling(
                 );
             } else {
                 // Batang redup dengan bayangan raw_prob + stempel "Dipangkas"
-                let ghost_w = (bar_r.width() * tok.raw_prob.clamp(0.0, 1.0) as f32).max(0.0);
+                let ghost_w = (bar_r.width() * disp_raw).clamp(0.0, bar_r.width());
                 if ghost_w >= 2.0 {
                     p.rect_filled(
                         Rect::from_min_size(bar_r.min, Vec2::new(ghost_w, bar_r.height())),
@@ -3351,5 +3649,174 @@ mod tests {
         });
         out.textures_delta.clear();
         assert!(btn_h >= TOUCH_MIN, "compact chip height must be >= 48dp, got {btn_h}");
+    }
+
+    #[test]
+    fn slider_labs_motion_ambient_minimal_and_submit_vfx() {
+        use dungeon_core::state::PerformanceMode;
+
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+        let mut engine = motion::MotionEngine::new();
+
+        // 1. Balanced ambient visuals (RlGrid, Diffusion denoised, Lora OOM & Fit, LlmSampling)
+        let mut rl_state = SliderLabState::from_activity("rlGrid", None, "");
+        let mut diff_state = SliderLabState::Diffusion(DiffusionState {
+            timestep: 0,
+            cfg_scale: 7.5,
+        });
+        let mut lora_oom = SliderLabState::Lora(LoraState {
+            mode: LoraMode::Full,
+            rank: 8,
+        });
+        let mut lora_fit = SliderLabState::Lora(LoraState {
+            mode: LoraMode::Qlora,
+            rank: 8,
+        });
+        let mut llm_state = SliderLabState::LlmSampling(LlmSamplingState {
+            temperature: 0.3,
+            top_p: 0.75,
+        });
+
+        let mut run_free = |state: &mut SliderLabState, t: f64, minimal: bool| -> egui::FullOutput {
+            let mut raw = make_raw_input(360.0, 780.0);
+            raw.time = Some(t);
+            let mut max_right = 0.0_f32;
+            let mut out = ctx.run_ui(raw, |ui| {
+                engine.begin_frame(
+                    ui.ctx(),
+                    1,
+                    minimal,
+                    if minimal {
+                        PerformanceMode::Low
+                    } else {
+                        PerformanceMode::Auto
+                    },
+                );
+                egui::CentralPanel::default().show(ui, |ui| {
+                    show_slider_lab_free_explore(ui, state);
+                    max_right = ui.min_rect().right();
+                });
+                engine.drain_queued(ui.ctx());
+                motion::flush_schedule(ui.ctx());
+            });
+            out.textures_delta.clear();
+            assert!(max_right <= 360.5, "lab {:?} overflowed: {max_right}", state.kind());
+            out
+        };
+
+        // Balanced mode: denoised Diffusion, RlGrid, Lora OOM & Fit schedule ambient repaints cleanly.
+        let out_rl = run_free(&mut rl_state, 1.0, false);
+        let out_diff = run_free(&mut diff_state, 1.2, false);
+        let out_oom = run_free(&mut lora_oom, 1.4, false);
+        let out_fit = run_free(&mut lora_fit, 1.6, false);
+        for (name, out) in [
+            ("rlGrid", out_rl),
+            ("diffusion", out_diff),
+            ("lora_oom", out_oom),
+            ("lora_fit", out_fit),
+        ] {
+            let delay = out
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map(|v| v.repaint_delay)
+                .unwrap_or(std::time::Duration::MAX);
+            assert!(
+                delay < std::time::Duration::from_secs(1),
+                "{name} must schedule ambient repaint in Balanced mode, got {delay:?}"
+            );
+        }
+
+        // LlmSampling animates smoothly after first frame when temperature changes
+        let _ = run_free(&mut llm_state, 1.8, false);
+        if let SliderLabState::LlmSampling(ref mut s) = llm_state {
+            s.temperature = 1.6;
+            s.top_p = 0.95;
+        }
+        let _ = run_free(&mut llm_state, 1.85, false);
+
+        // Minimal mode: ZERO idle/ambient repaints across all 4 labs
+        for (name, state) in [
+            ("rlGrid", &mut rl_state),
+            ("diffusion", &mut diff_state),
+            ("lora_oom", &mut lora_oom),
+            ("lora_fit", &mut lora_fit),
+            ("llmSampling", &mut llm_state),
+        ] {
+            let _ = run_free(state, 3.0, true);
+            let out_min = run_free(state, 3.1, true);
+            let delay = out_min
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map(|v| v.repaint_delay)
+                .unwrap_or(std::time::Duration::MAX);
+            assert_eq!(
+                delay,
+                std::time::Duration::MAX,
+                "{name} must schedule zero ambient repaints in Minimal mode"
+            );
+        }
+
+        // 2. Submit button click queues HitRed shake on fail and CorrectSpark + LAB TERCAPAI! on pass
+        let act = LessonPracticeActivity::SliderChallenge {
+            id: "test_svd_vfx".to_string(),
+            prompt: "Kompresi matriks 8x8.".to_string(),
+            question: None,
+            lab_id: "svd".to_string(),
+            params: ParamMap::new(),
+            target_label: "Energi >= 85% dengan rank <= 3".to_string(),
+            hint: None,
+            why: "Rank 3 optimal.".to_string(),
+        };
+        let mut lab_ui = SliderLabUi::from_activity(&act);
+        let mut raw_init = make_raw_input(360.0, 1200.0);
+        raw_init.time = Some(4.0);
+        let mut out = ctx.run_ui(raw_init, |ui| {
+            engine.begin_frame(ui.ctx(), 1, false, PerformanceMode::Auto);
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = show_slider_lab_challenge(ui, &mut lab_ui, &act, false);
+            });
+            engine.drain_queued(ui.ctx());
+            motion::flush_schedule(ui.ctx());
+        });
+        out.textures_delta.clear();
+        let submit_pos = RECORDED_SUBMIT_RECT
+            .with(std::cell::Cell::get)
+            .expect("submit rect recorded")
+            .center();
+
+        let click = |ctx: &egui::Context, engine: &mut motion::MotionEngine, lab_ui: &mut SliderLabUi, t: f64| {
+            for (pressed, dt) in [(true, 0.0), (false, 0.02)] {
+                let mut raw = make_raw_input(360.0, 1200.0);
+                raw.time = Some(t + dt);
+                raw.events.push(egui::Event::PointerMoved(submit_pos));
+                raw.events.push(egui::Event::PointerButton {
+                    pos: submit_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+                let mut o = ctx.run_ui(raw, |ui| {
+                    engine.begin_frame(ui.ctx(), 1, false, PerformanceMode::Auto);
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = show_slider_lab_challenge(ui, lab_ui, &act, false);
+                    });
+                    engine.drain_queued(ui.ctx());
+                    motion::flush_schedule(ui.ctx());
+                });
+                o.textures_delta.clear();
+            }
+        };
+
+        // Fail attempt -> queues shake
+        click(&ctx, &mut engine, &mut lab_ui, 4.1);
+        assert!(engine.has_active_effects(), "failed lab submit must trigger shake");
+
+        // Pass attempt -> queues CorrectSpark burst + LAB TERCAPAI! popup
+        engine.clear();
+        lab_ui.state = SliderLabState::Svd(SvdState { rank: 3 });
+        click(&ctx, &mut engine, &mut lab_ui, 4.5);
+        assert!(engine.particle_count() > 0, "passed lab submit must spawn CorrectSpark particles");
+        assert!(engine.popup_count() > 0, "passed lab submit must spawn LAB TERCAPAI! popup");
     }
 }

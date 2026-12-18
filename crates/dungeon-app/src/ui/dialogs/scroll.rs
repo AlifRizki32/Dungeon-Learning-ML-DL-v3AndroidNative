@@ -13,6 +13,7 @@ use dungeon_core::{
         normalize_lab_id, param_map_from_value, SandboxKind, SandboxState, SliderLabKind,
         SliderLabState,
     },
+    lesson_engine::{get_lesson_chunks_for_topic, is_chunk_complete},
     spellbook::get_topic_content,
 };
 use dungeon_data::content::{ContentReference, ReferenceLevel};
@@ -23,6 +24,7 @@ use crate::{
     audio::SfxKind,
     ui::{
         dialogs::{interactive_engines, slider_labs},
+        motion,
         sprites::{self, UiIcon},
         theme::{self, color, PixelBox},
     },
@@ -91,21 +93,97 @@ fn show_scroll_body(app: &mut App, ui: &mut Ui, topic_id: &str) {
         );
         return;
     };
-    sprites::icon_pixel_label(
-        ui,
-        UiIcon::Scroll,
-        &format!("MANTRA: {}", tc.topic.spell.name),
-        10.5,
-        color::GOLD,
-    );
+    let is_dlc = tc.floor_id == 7;
+    let f = motion::frame_ctx(ui.ctx());
+
+    if is_dlc {
+        theme::pixel_box(ui, PixelBox::Purple, |ui| {
+            let banner_w = ui.available_width().max(48.0);
+            let motes_rect =
+                egui::Rect::from_min_size(ui.cursor().min, egui::vec2(banner_w, 36.0));
+            if ui.is_rect_visible(motes_rect) {
+                motion::paint_arcane_motes(ui.painter(), motes_rect, color::PURPLE_LIGHT, f);
+            }
+            sprites::icon_pixel_label(
+                ui,
+                UiIcon::Dlc,
+                "SAYAP GENAI · L7 DLC",
+                8.5,
+                color::PURPLE_LIGHT,
+            );
+            ui.add_space(3.0);
+            sprites::icon_pixel_label(
+                ui,
+                UiIcon::Scroll,
+                &format!("MANTRA: {}", tc.topic.spell.name),
+                10.5,
+                color::GOLD,
+            );
+        });
+    } else {
+        sprites::icon_pixel_label(
+            ui,
+            UiIcon::Scroll,
+            &format!("MANTRA: {}", tc.topic.spell.name),
+            10.5,
+            color::GOLD,
+        );
+    }
+
+    // Bilah progres penguasaan chunk pelajaran topik ini (beranimasi stabil lewat id_salt).
+    let chunks = get_lesson_chunks_for_topic(topic_id);
+    if !chunks.is_empty() {
+        let done = chunks
+            .iter()
+            .filter(|c| is_chunk_complete(c, &app.state.lesson_progress))
+            .count();
+        let total = chunks.len();
+        let frac = done as f32 / total as f32;
+        let bar_color = if done == total {
+            color::GREEN
+        } else if is_dlc {
+            color::PURPLE_LIGHT
+        } else {
+            color::CYAN
+        };
+        ui.add_space(4.0);
+        theme::colored_bar_with_id(
+            ui,
+            ("scroll_topic_progress", topic_id),
+            frac,
+            bar_color,
+            &format!("MATERI {done}/{total} CHUNK"),
+        );
+    }
+
     ui.add_space(4.0);
     if !tc.topic.spell.formulas.is_empty() {
+        let formula_border = if is_dlc {
+            color::PURPLE_LIGHT
+        } else {
+            color::BORDER_LIGHT
+        };
         egui::Frame::default()
             .fill(color::ABYSS)
-            .stroke(Stroke::new(2.0, color::BORDER_LIGHT))
+            .stroke(Stroke::new(2.0, formula_border))
             .inner_margin(egui::Margin::same(8))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
+                if is_dlc {
+                    let est_h = ((tc.topic.spell.formulas.len() as f32) * 18.0).clamp(24.0, 72.0);
+                    let motes_rect = egui::Rect::from_min_size(
+                        ui.cursor().min,
+                        egui::vec2(ui.available_width().max(48.0), est_h),
+                    );
+                    if ui.is_rect_visible(motes_rect) {
+                        motion::paint_arcane_motes(
+                            ui.painter(),
+                            motes_rect,
+                            color::PURPLE_LIGHT,
+                            f,
+                        );
+                    }
+                }
                 for formula in &tc.topic.spell.formulas {
                     ui.add(
                         egui::Label::new(theme::mono_text(
@@ -443,6 +521,46 @@ mod tests {
             }
             assert_eq!(scroll_ui.slider_states.len(), 12);
             assert_eq!(scroll_ui.sandbox_states.len(), 7);
+        }
+    }
+
+    #[test]
+    fn scroll_floor7_arcane_motes_and_progress_bar_respect_minimal_and_360dp() {
+        use dungeon_core::state::PerformanceMode;
+
+        let ctx = Context::default();
+        theme::install_theme(&ctx);
+        let mut app = App::new();
+        app.set_safe_insets(28.0, 20.0);
+
+        for (reduce_motion, label) in [(false, "balanced"), (true, "minimal")] {
+            for height in [780.0_f32, 640.0_f32] {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(360.0, height),
+                    )),
+                    time: Some(1.5),
+                    ..Default::default()
+                };
+                for topic_id in ["topic-1", "topic-29", "topic-34"] {
+                    let mut out = ctx.run_ui(input.clone(), |ui| {
+                        let _ = app.motion.begin_frame(
+                            ui.ctx(),
+                            1,
+                            reduce_motion,
+                            PerformanceMode::Auto,
+                        );
+                        assert!(show_scroll(&mut app, ui.ctx(), topic_id));
+                    });
+                    out.textures_delta.clear();
+                    assert_no_horizontal_overflow(
+                        &out.shapes,
+                        360.0,
+                        &format!("scroll {topic_id} {label} 360x{height}"),
+                    );
+                }
+            }
         }
     }
 }

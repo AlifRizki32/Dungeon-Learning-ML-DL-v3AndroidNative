@@ -56,7 +56,8 @@ use crate::{
             scroll,
             slider_labs::{self, SliderLabOutcome, SliderLabUi},
         },
-        sprites::{self, UiIcon},
+        motion::{self, BurstKind, EdgeFlashKind},
+        sprites::{self, SpriteMotion, UiIcon},
         theme::{self, color, PixelBox, ReadingFont},
     },
 };
@@ -134,6 +135,8 @@ pub struct LessonUi {
     last_rendered_page: usize,
     /// Hitungan mundur frame gulir-ke-atas.
     scroll_to_top_frames: u8,
+    /// Stempel waktu perpindahan halaman terakhir (`None` pada frame awal agar tenang).
+    pub page_changed_at: Option<f64>,
 }
 
 impl LessonUi {
@@ -248,6 +251,7 @@ impl LessonUi {
             summary_loaded: false,
             last_rendered_page: 0,
             scroll_to_top_frames: 2,
+            page_changed_at: None,
         }
     }
 
@@ -388,10 +392,48 @@ fn flush_summary_if_needed(app: &mut App, lesson: &LessonUi) {
     }
 }
 
+#[inline]
+fn current_motion_time(ctx: &Context, f: motion::FrameMotionCtx) -> f64 {
+    if f.now > 0.0 {
+        f.now
+    } else {
+        ctx.input(|i| i.time)
+    }
+}
+
+fn mark_page_changed(ctx: &Context, lesson: &mut LessonUi) {
+    let f = motion::frame_ctx(ctx);
+    if f.quality.is_minimal() {
+        lesson.page_changed_at = None;
+    } else {
+        lesson.page_changed_at = Some(current_motion_time(ctx, f));
+    }
+}
+
+fn trigger_practice_correct(app: &mut App) {
+    app.motion.trigger_burst(BurstKind::CorrectSpark, None);
+    app.motion.record_combo_hit(None);
+    app.motion.trigger_popup("TEPAT!", color::GREEN, None);
+}
+
+fn trigger_practice_fail(app: &mut App) {
+    app.motion.reset_combo();
+    app.motion.trigger_burst(BurstKind::WrongSmoke, None);
+    app.motion
+        .trigger_shake(4.5, 0.24, Some(EdgeFlashKind::HitRed));
+}
+
+fn trigger_chunk_completed_vfx(app: &mut App) {
+    app.motion.trigger_confetti_shower();
+    app.motion
+        .trigger_popup("CHUNK TUNTAS!", color::GOLD, None);
+}
+
 /// Gambar dialog pelajaran. Mengembalikan `true` bila dialog masih terbuka.
 pub fn show_lesson(app: &mut App, ctx: &Context, lesson: &mut LessonUi) -> bool {
     let mut open = true;
     let chunk = get_lesson_chunk_by_id(&lesson.chunk_id);
+    let total_pages = chunk.map(LessonUi::page_count).unwrap_or(0);
     let title = chunk
         .map(|c| c.title.clone())
         .unwrap_or_else(|| "Pelajaran".to_string());
@@ -425,7 +467,46 @@ pub fn show_lesson(app: &mut App, ctx: &Context, lesson: &mut LessonUi) -> bool 
 
             // Bilah stepper chunk penuh-lebar di bagian atas isi ("CHUNK X/N").
             show_chunk_stepper_bar(app, ui, lesson, switch_to_chunk);
+
+            // Bilah progres halaman bergaya Duolingo dengan kilau piksel halus.
+            if total_pages > 0 {
+                let cur_step = (lesson.page + 1).min(total_pages);
+                let frac = (cur_step as f32 / total_pages as f32).clamp(0.0, 1.0);
+                let pct = (frac * 100.0).round() as u32;
+                ui.add_space(5.0);
+                theme::colored_bar_with_id(
+                    ui,
+                    ("lesson_prog", &lesson.chunk_id),
+                    frac,
+                    color::GREEN,
+                    &format!("HAL. {cur_step}/{total_pages} ({pct}%)"),
+                );
+            }
             ui.add_space(6.0);
+
+            // Transisi geser halus 0,15 dtk (+8 dp -> 0 dp) saat melangkah Balik/Lanjut.
+            const PAGE_GLIDE_SECS: f64 = 0.15;
+            let f = motion::frame_ctx(ui.ctx());
+            let now = current_motion_time(ui.ctx(), f);
+            let page_slide_y = if f.quality.is_minimal() {
+                lesson.page_changed_at = None;
+                0.0_f32
+            } else if let Some(started) = lesson.page_changed_at {
+                let elapsed = (now - started).max(0.0);
+                if elapsed >= PAGE_GLIDE_SECS {
+                    lesson.page_changed_at = None;
+                    0.0_f32
+                } else {
+                    motion::request_active_frame(ui.ctx());
+                    let eased = motion::ease_out_cubic((elapsed / PAGE_GLIDE_SECS) as f32);
+                    motion::pixel_snap((1.0 - eased) * 8.0).clamp(0.0, 8.0)
+                }
+            } else {
+                0.0_f32
+            };
+            if page_slide_y > 0.0 {
+                ui.add_space(page_slide_y);
+            }
 
             show_lesson_body(app, ui, lesson, switch_to_chunk);
         },
@@ -647,7 +728,9 @@ fn show_lesson_body(
         2 => {
             sprites::icon_pixel_label(ui, UiIcon::Scroll, "ADEGAN", 10.5, color::GOLD);
             ui.add_space(4.0);
-            for line in &chunk.scene {
+            let f = motion::frame_ctx(ui.ctx());
+            let avatar_id = app.state.avatar_id.clone();
+            for (line_idx, line) in chunk.scene.iter().enumerate() {
                 let is_mentor = line.who.eq_ignore_ascii_case("rune");
                 let (box_style, name_col) = if is_mentor {
                     (PixelBox::Gold, color::GOLD)
@@ -655,16 +738,79 @@ fn show_lesson_body(
                     (PixelBox::Normal, color::CYAN)
                 };
                 theme::pixel_box(ui, box_style, |ui| {
-                    ui.add(egui::Label::new(theme::pixel_text(&line.who, 10.0, name_col)).wrap());
-                    ui.add_space(2.0);
-                    render_glossary_text(
-                        ui,
-                        &line.text,
-                        &chunk.terms,
-                        &mut matched_terms,
-                        20.0,
-                        color::CREAM,
-                    );
+                    let avail_w = ui.available_width().max(140.0);
+                    let portrait_sz = 36.0_f32;
+                    let gap = 8.0_f32;
+                    let text_w = (avail_w - portrait_sz - gap).max(100.0);
+
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        let (p_rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(portrait_sz), egui::Sense::hover());
+                        if ui.is_rect_visible(p_rect) {
+                            let painter = ui.painter();
+                            painter.rect_filled(
+                                p_rect,
+                                0.0,
+                                if is_mentor {
+                                    color::PANEL_DARK
+                                } else {
+                                    color::DUNGEON
+                                },
+                            );
+                            painter.rect_stroke(
+                                p_rect,
+                                0.0,
+                                Stroke::new(2.0, name_col),
+                                StrokeKind::Inside,
+                            );
+                            let sprite_rect = p_rect.shrink(3.0);
+                            let bob = SpriteMotion::IdleBob {
+                                phase: (line_idx as f32) * 1.15,
+                            };
+                            if is_mentor {
+                                sprites::draw_animated(
+                                    painter,
+                                    sprite_rect,
+                                    &sprites::AVATAR,
+                                    color::GOLD,
+                                    bob,
+                                    f,
+                                );
+                            } else {
+                                sprites::draw_avatar_animated(
+                                    painter,
+                                    sprite_rect,
+                                    &avatar_id,
+                                    bob,
+                                    f,
+                                );
+                            }
+                        }
+
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(text_w, 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_min_width(text_w);
+                                ui.set_max_width(text_w);
+                                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                                ui.add(
+                                    egui::Label::new(theme::pixel_text(&line.who, 10.0, name_col))
+                                        .wrap(),
+                                );
+                                ui.add_space(2.0);
+                                render_glossary_text(
+                                    ui,
+                                    &line.text,
+                                    &chunk.terms,
+                                    &mut matched_terms,
+                                    20.0,
+                                    color::CREAM,
+                                );
+                            },
+                        );
+                    });
                 });
                 ui.add_space(4.0);
             }
@@ -2324,6 +2470,17 @@ fn show_practice(
     matched_terms: &mut Vec<LessonTerm>,
 ) {
     sprites::icon_pixel_label(ui, UiIcon::Sword, "LATIHAN", 11.0, color::GOLD);
+    let f = motion::frame_ctx(ui.ctx());
+    let combo = app.motion.combo_count();
+    if combo >= 2 {
+        ui.add_space(4.0);
+        let now = current_motion_time(ui.ctx(), f);
+        let pop_scale = app.motion.combo_pop_scale(now);
+        ui.vertical_centered(|ui| {
+            motion::paint_combo_pill(ui, combo, pop_scale, f);
+        });
+        ui.add_space(2.0);
+    }
     ui.add(
         egui::Label::new(theme::vt_text(
             "Selesaikan semua latihan (benar atau lihat jawaban setelah 2× salah) agar chunk tuntas.",
@@ -2455,10 +2612,12 @@ fn show_practice(
                                 solved = true;
                                 record_attempt(app, &lesson.chunk_id, id, true, false, &all_ids);
                                 app.play_sfx(SfxKind::Attack);
+                                trigger_practice_correct(app);
                             } else {
                                 wrong_picks.push(i);
                                 wrong_tries = wrong_tries.saturating_add(1);
                                 app.play_sfx(SfxKind::PlayerHit);
+                                trigger_practice_fail(app);
                             }
                         }
                         ui.add_space(4.0);
@@ -2631,9 +2790,11 @@ fn show_practice(
                                         &all_ids,
                                     );
                                     app.play_sfx(SfxKind::Attack);
+                                    trigger_practice_correct(app);
                                 } else {
                                     wrong_tries = wrong_tries.saturating_add(1);
                                     app.play_sfx(SfxKind::PlayerHit);
+                                    trigger_practice_fail(app);
                                 }
                             } else {
                                 invalid_hint = true;
@@ -2934,9 +3095,11 @@ fn show_practice(
                                     &all_ids,
                                 );
                                 app.play_sfx(SfxKind::Attack);
+                                trigger_practice_correct(app);
                             } else {
                                 wrong_tries = wrong_tries.saturating_add(1);
                                 app.play_sfx(SfxKind::PlayerHit);
+                                trigger_practice_fail(app);
                             }
                             result = Some(eval);
                         }
@@ -3230,9 +3393,11 @@ fn show_practice(
                                     &all_ids,
                                 );
                                 app.play_sfx(SfxKind::Attack);
+                                trigger_practice_correct(app);
                             } else {
                                 wrong_tries = wrong_tries.saturating_add(1);
                                 app.play_sfx(SfxKind::PlayerHit);
+                                trigger_practice_fail(app);
                             }
                             result = Some(eval);
                         }
@@ -3346,9 +3511,11 @@ fn show_practice(
                         SliderLabOutcome::Passed => {
                             record_attempt(app, &lesson.chunk_id, id, true, false, &all_ids);
                             app.play_sfx(SfxKind::Attack);
+                            trigger_practice_correct(app);
                         }
                         SliderLabOutcome::FailedAttempt => {
                             app.play_sfx(SfxKind::PlayerHit);
+                            trigger_practice_fail(app);
                         }
                         SliderLabOutcome::Revealed => {
                             record_attempt(app, &lesson.chunk_id, id, false, true, &all_ids);
@@ -3375,9 +3542,11 @@ fn show_practice(
                             EngineOutcome::Passed => {
                                 record_attempt(app, &lesson.chunk_id, id, true, false, &all_ids);
                                 app.play_sfx(SfxKind::Attack);
+                                trigger_practice_correct(app);
                             }
                             EngineOutcome::FailedAttempt => {
                                 app.play_sfx(SfxKind::PlayerHit);
+                                trigger_practice_fail(app);
                             }
                             EngineOutcome::Revealed => {
                                 record_attempt(app, &lesson.chunk_id, id, false, true, &all_ids);
@@ -3509,7 +3678,35 @@ fn show_finish(
     ui.add_space(4.0);
 
     if lesson.completed || already_done_saved {
+        let f = motion::frame_ctx(ui.ctx());
+        let avatar_id = app.state.avatar_id.clone();
         theme::pixel_box(ui, PixelBox::Green, |ui| {
+            let badge_w = ui.available_width().max(140.0);
+            let (hero_banner, _) =
+                ui.allocate_exact_size(Vec2::new(badge_w, 66.0), egui::Sense::hover());
+            if ui.is_rect_visible(hero_banner) {
+                let painter = ui.painter();
+                painter.rect_filled(hero_banner, 0.0, color::PANEL_DARK);
+                painter.rect_stroke(
+                    hero_banner,
+                    0.0,
+                    Stroke::new(2.0, color::GOLD),
+                    StrokeKind::Inside,
+                );
+                motion::paint_celebration_stars(painter, hero_banner, f);
+                let avatar_rect = Rect::from_center_size(
+                    Pos2::new(hero_banner.center().x, hero_banner.center().y + 2.0),
+                    Vec2::splat(46.0),
+                );
+                sprites::draw_avatar_animated(
+                    painter,
+                    avatar_rect,
+                    &avatar_id,
+                    SpriteMotion::CelebrateHop { phase: 0.0 },
+                    f,
+                );
+            }
+            ui.add_space(6.0);
             sprites::icon_label(
                 ui,
                 UiIcon::Check,
@@ -3542,6 +3739,7 @@ fn show_finish(
                     review_items: chunk.review_items.clone(),
                 });
                 app.play_sfx(SfxKind::Victory);
+                trigger_chunk_completed_vfx(app);
                 lesson.completed = true;
             }
         });
@@ -3582,6 +3780,7 @@ fn show_finish(
             {
                 lesson.page = LessonUi::practice_page_index(chunk);
                 lesson.scroll_to_top_frames = 2;
+                mark_page_changed(ui.ctx(), lesson);
                 app.play_sfx(SfxKind::Click);
             }
         });
@@ -3789,6 +3988,7 @@ fn show_lesson_nav(
                 lesson.page -= 1;
                 lesson.active_glossary = None;
                 lesson.scroll_to_top_frames = 2;
+                mark_page_changed(ui.ctx(), lesson);
                 app.play_sfx(SfxKind::Click);
             }
         } else {
@@ -3832,6 +4032,7 @@ fn show_lesson_nav(
                 lesson.page += 1;
                 lesson.active_glossary = None;
                 lesson.scroll_to_top_frames = 2;
+                mark_page_changed(ui.ctx(), lesson);
                 app.play_sfx(SfxKind::Click);
             }
         } else if !already_done && ready_to_complete {
@@ -3850,6 +4051,7 @@ fn show_lesson_nav(
                     review_items: chunk.review_items.clone(),
                 });
                 app.play_sfx(SfxKind::Victory);
+                trigger_chunk_completed_vfx(app);
                 lesson.completed = true;
             }
         } else if compact_footer_button(
@@ -4442,5 +4644,110 @@ mod tests {
         // Kembalikan default Comfortable agar tidak memengaruhi test paralel lain.
         let reset_ctx = Context::default();
         theme::install_theme_with_font(&reset_ctx, ReadingFont::Comfortable);
+    }
+
+    #[test]
+    fn lesson_motion_progress_dialogue_combo_completion_and_minimal_mode() {
+        use dungeon_core::state::PerformanceMode;
+
+        let ctx = Context::default();
+        theme::install_theme(&ctx);
+
+        let mut app = App::new();
+        app.set_safe_insets(32.0, 24.0);
+        let chunk = get_lesson_chunk_by_id("t1c1").expect("t1c1 exists");
+        let mut lesson = LessonUi::open_with_rng("t1c1", &mut app.rng);
+        assert!(
+            lesson.page_changed_at.is_none(),
+            "first frame must start cleanly settled"
+        );
+
+        let run_frame = |ctx: &Context, app: &mut App, lesson: &mut LessonUi, t: f64, w: f32, h: f32| {
+            let input = egui::RawInput {
+                time: Some(t),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                app.motion.begin_frame(
+                    ui.ctx(),
+                    1,
+                    app.state.reduce_motion,
+                    app.state.performance_mode,
+                );
+                assert!(show_lesson(app, ui.ctx(), lesson));
+                app.motion.drain_queued(ui.ctx());
+                motion::flush_schedule(ui.ctx());
+            });
+            out.textures_delta.clear();
+            out
+        };
+
+        // 1. Page 2 ADEGAN (Rune + Player Avatar portraits) at 360x780 & 360x640, Balanced
+        lesson.page = 2;
+        for (w, h) in [(360.0_f32, 780.0_f32), (360.0_f32, 640.0_f32)] {
+            let out = run_frame(&ctx, &mut app, &mut lesson, 1.0, w, h);
+            assert_no_horizontal_text_overflow(&out.shapes, w, "lesson dialogue balanced");
+        }
+
+        // 2. Page glide transition: mark_page_changed -> glides for 0.15s -> settles to None
+        mark_page_changed(&ctx, &mut lesson);
+        assert!(lesson.page_changed_at.is_some());
+        let out_mid = run_frame(&ctx, &mut app, &mut lesson, 1.05, 360.0, 780.0);
+        assert_no_horizontal_text_overflow(&out_mid.shapes, 360.0, "lesson page glide mid");
+        assert!(lesson.page_changed_at.is_some());
+        let _out_done = run_frame(&ctx, &mut app, &mut lesson, 1.30, 360.0, 780.0);
+        assert!(
+            lesson.page_changed_at.is_none(),
+            "page glide must settle cleanly after 0.15s"
+        );
+
+        // 3. Practice combo pill & VFX triggers (correct x2 -> combo 2 -> fail -> combo 0)
+        lesson.page = LessonUi::practice_page_index(chunk);
+        trigger_practice_correct(&mut app);
+        trigger_practice_correct(&mut app);
+        assert_eq!(app.motion.combo_count(), 2);
+        assert!(app.motion.particle_count() > 0);
+        assert!(app.motion.popup_count() > 0);
+        for (w, h) in [(320.0_f32, 640.0_f32), (360.0_f32, 780.0_f32)] {
+            let out = run_frame(&ctx, &mut app, &mut lesson, 1.40, w, h);
+            assert_no_horizontal_text_overflow(&out.shapes, w, "lesson practice combo pill");
+        }
+        trigger_practice_fail(&mut app);
+        assert_eq!(app.motion.combo_count(), 0);
+        assert!(app.motion.has_active_effects());
+
+        // 4. Chunk completion celebration (confetti + popup + stars + Hero CelebrateHop)
+        lesson.page = LessonUi::page_count(chunk) - 1;
+        lesson.completed = true;
+        trigger_chunk_completed_vfx(&mut app);
+        assert!(app.motion.particle_count() > 0);
+        for (w, h) in [(320.0_f32, 640.0_f32), (360.0_f32, 780.0_f32)] {
+            let out = run_frame(&ctx, &mut app, &mut lesson, 1.50, w, h);
+            assert_no_horizontal_text_overflow(&out.shapes, w, "lesson completion badge");
+        }
+
+        // 5. Minimal mode: zero active glide & zero idle ambient repaint once scroll_to_top settles
+        app.state.reduce_motion = true;
+        app.state.performance_mode = PerformanceMode::Low;
+        lesson.page = 2;
+        let out_min1 = run_frame(&ctx, &mut app, &mut lesson, 2.0, 360.0, 780.0);
+        assert_no_horizontal_text_overflow(&out_min1.shapes, 360.0, "lesson minimal dialogue");
+        mark_page_changed(&ctx, &mut lesson);
+        assert!(
+            lesson.page_changed_at.is_none(),
+            "Minimal mode must not start page glide"
+        );
+        // Selesaikan 2 frame scroll_to_top_frames + penyesuaian tinggi footer modal.
+        let _ = run_frame(&ctx, &mut app, &mut lesson, 2.1, 360.0, 780.0);
+        let _ = run_frame(&ctx, &mut app, &mut lesson, 2.2, 360.0, 780.0);
+        let out_min_idle = run_frame(&ctx, &mut app, &mut lesson, 2.3, 360.0, 780.0);
+        if let Some(vp) = out_min_idle.viewport_output.get(&egui::ViewportId::ROOT) {
+            assert_eq!(
+                vp.repaint_delay,
+                std::time::Duration::MAX,
+                "Minimal mode must not schedule idle ambient repaints"
+            );
+        }
     }
 }
