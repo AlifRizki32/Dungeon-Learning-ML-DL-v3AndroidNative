@@ -390,7 +390,7 @@ fn show_display_section(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(6.0);
 
-        // Toggle Kurangi Gerakan.
+        // Toggle Kurangi Gerakan (Reduce Motion).
         let rm_active = app.state.reduce_motion;
         if theme::pixel_icon_button_full_width(
             ui,
@@ -416,15 +416,24 @@ fn show_display_section(app: &mut App, ui: &mut Ui) {
             app.apply(Action::ToggleReduceMotion);
             app.play_sfx(SfxKind::Click);
         }
+        ui.add_space(4.0);
+        ui.add(
+            egui::Label::new(theme::vt_text(
+                "Saat aktif, seluruh animasi ambien, getaran layar, dan partikel dimatikan otomatis (0% CPU saat diam).",
+                18.0,
+                color::MUTED,
+            ))
+            .wrap(),
+        );
 
         ui.add_space(8.0);
         ui.separator();
         ui.add_space(6.0);
 
-        // Mode Performa Visual (Auto / Low / High) — 3 chip sejajar >= 48 dp.
+        // Mode Performa Visual & Animasi (Auto / Low / High) — 3 chip sejajar >= 48 dp.
         ui.add(
             egui::Label::new(theme::vt_text(
-                "Mode Performa Visual (Portal 3D & Baterai):",
+                "Mode Performa Visual & Animasi (Baterai & Portal 3D):",
                 19.5,
                 color::CREAM,
             ))
@@ -453,16 +462,58 @@ fn show_display_section(app: &mut App, ui: &mut Ui) {
         ui.add_space(4.0);
         let perf_hint = match app.state.performance_mode {
             PerformanceMode::Auto => {
-                "Auto: menyesuaikan kualitas grafis Portal 3D dan efek visual secara otomatis mengikuti perangkat."
+                "Auto: Animasi piksel 16-bit seimbang (efek interaktif 60 FPS + obor/sprite ambien hemat baterai 16 FPS)."
             }
             PerformanceMode::Low => {
-                "Low (Hemat Baterai): memangkas detail berat Portal 3D agar hemat daya dan tetap lancar di perangkat ringan."
+                "Low: Hemat baterai / minim gerak (matikan animasi ambien & partikel, tetap 0% CPU saat diam)."
             }
             PerformanceMode::High => {
-                "High (Kualitas Penuh): menampilkan detail penuh Portal 3D dan efek visual tanpa penurunan resolusi."
+                "High: Animasi penuh 60 FPS dengan partikel konfeti, obor & kilau piksel maksimal."
             }
         };
         ui.add(egui::Label::new(theme::vt_text(perf_hint, 18.0, color::MUTED)).wrap());
+
+        if app.state.reduce_motion && app.state.performance_mode != PerformanceMode::Low {
+            ui.add_space(4.0);
+            ui.add(
+                egui::Label::new(theme::vt_text(
+                    "Catatan: Kurangi Gerakan sedang aktif — profil animasi diturunkan otomatis ke mode minimal.",
+                    18.0,
+                    color::GOLD,
+                ))
+                .wrap(),
+            );
+        }
+
+        ui.add_space(8.0);
+        let motion_minimized =
+            app.state.reduce_motion || app.state.performance_mode == PerformanceMode::Low;
+        let (test_bg, test_fg) = if motion_minimized {
+            (color::DUNGEON, color::MUTED)
+        } else {
+            (color::PURPLE_BOX_BG, color::GOLD)
+        };
+        if theme::pixel_icon_button_full_width(
+            ui,
+            UiIcon::Sparkle,
+            "Tes Efek Animasi",
+            test_bg,
+            test_fg,
+        )
+        .clicked()
+        {
+            if motion_minimized {
+                app.play_sfx(SfxKind::Click);
+                app.show_toast(
+                    "Animasi sedang diminimalkan (Kurangi Gerakan / Mode Low aktif). Ubah ke Auto atau High untuk melihat efek piksel.",
+                );
+            } else {
+                app.motion.trigger_confetti_shower();
+                app.motion
+                    .trigger_popup("EFEK PIKSEL AKTIF!", color::GOLD, None);
+                app.audio.play_sfx(SfxKind::Victory);
+            }
+        }
     });
 }
 
@@ -1159,6 +1210,60 @@ mod tests {
         assert_eq!(app.state.player_name, "Alif Ksatria");
         assert_eq!(app.state.avatar_id, "knight");
         assert_eq!(app.state.xp, 420);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_motion_modes_render_cleanly_at_compact_heights_and_widths() {
+        let (mut app, dir) = make_test_app("motion_modes");
+
+        for (mode, reduce_motion) in [
+            (PerformanceMode::Auto, false),
+            (PerformanceMode::Low, false),
+            (PerformanceMode::High, false),
+            (PerformanceMode::Auto, true),
+            (PerformanceMode::High, true),
+        ] {
+            app.apply(Action::SetPerformanceMode(mode));
+            app.state.reduce_motion = reduce_motion;
+
+            let expected = crate::ui::motion::MotionQuality::resolve(reduce_motion, mode);
+            if reduce_motion || mode == PerformanceMode::Low {
+                assert!(expected.is_minimal());
+            } else {
+                assert!(!expected.is_minimal());
+            }
+
+            for (w, h) in [(320.0_f32, 640.0_f32), (360.0, 640.0), (360.0, 780.0)] {
+                let ctx = egui::Context::default();
+                theme::install_theme_with_font(&ctx, app.reading_font);
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(w, h),
+                    )),
+                    ..Default::default()
+                };
+                let mut max_right = 0.0_f32;
+                let mut out = ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt(("settings_motion_test", w as i32, h as i32))
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                show_settings(&mut app, ui);
+                                max_right = ui.min_rect().right();
+                            });
+                    });
+                });
+                out.textures_delta.clear();
+                assert!(
+                    max_right <= w + 0.5,
+                    "settings motion card overflowed {w}x{h} (mode={mode:?}, rm={reduce_motion}): {max_right}"
+                );
+            }
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }
