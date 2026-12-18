@@ -1,148 +1,285 @@
 {
-  "reviewStatus": "needs-human-review",
+  "reviewStatus": "reviewed-wave2",
   "floor": 6,
   "stepsAreSuggestions": true,
   "intro": "Menyelesaikan peta ini membuatmu kompeten, belum master. Level master butuh tahun-tahun tambahan, dan ukurannya adalah seberapa sering kamu membangun, merusak, dan memperbaiki sistem nyata.",
-  "specializationNote": "Untuk minat AI dan IoT, time series dan TinyML paling nyambung.",
+  "specializationNote": "Panduan pemula memilih jalur: Computer Vision (gambar/kamera, butuh GPU sedang), NLP & LLM (teks/RAG/agen AI, cocok untuk aplikasi bahasa), Time Series & Data Sensor (prediksi sinyal berkala), Reinforcement Learning (agen belajar dari reward/simulasi), dan TinyML (model super-ringan di mikrokontroler seperti ESP32 — paling nyambung bersama Time Series untuk minat AI + IoT; sementara jalur MLOps/AI Engineering menghubungkan seluruh bidang itu ke layanan produksi nyata).",
   "specializations": [
-    "Computer vision",
-    "NLP",
-    "Time series dan data sensor",
-    "Reinforcement learning",
+    "Computer Vision",
+    "NLP & LLM",
+    "Time Series & Data Sensor",
+    "Reinforcement Learning",
     "TinyML"
   ],
   "quests": [
     {
       "id": "m1",
       "title": "Perdalam teori",
-      "summary": "Pelajari machine learning probabilistik, optimisasi, teori informasi, dan statistical learning theory.",
+      "summary": "Pelajari machine learning probabilistik, optimisasi, teori informasi, dan statistical learning theory secara aktif — tutup buku, jelaskan dengan kata sendiri, lalu uji lewat kode kecil.",
       "xp": 150,
       "relic": "Kitab Teori",
-      "evidenceHint": "Daftar bab yang selesai dan ringkasan satu halaman per topik",
+      "evidenceHint": "Daftar bab yang selesai, kode eksperimen kecil, dan ringkasan satu halaman per topik",
       "steps": [
-        { "id": "m1s1", "text": "Pilih satu buku rujukan utama dan tulis alasanmu memilihnya" },
-        { "id": "m1s2", "text": "Pilih bab untuk masing-masing dari empat topik: machine learning probabilistik, optimisasi, teori informasi, dan statistical learning theory" },
-        { "id": "m1s3", "text": "Kerjakan latihan atau lab dari buku, bukan hanya membaca" },
-        { "id": "m1s4", "text": "Tulis ringkasan satu halaman per topik dengan kata-katamu sendiri" },
-        { "id": "m1s5", "text": "Jelaskan satu konsep teori dari ingatan tanpa melihat catatan, lalu periksa bagian yang keliru" }
+        { "id": "m1s1", "text": "Pilih satu buku rujukan utama sesuai levelmu dan tulis alasan memilihnya" },
+        { "id": "m1s2", "text": "Pilih bab kunci untuk empat pilar: ML probabilistik, optimisasi, teori informasi, dan statistical learning theory" },
+        { "id": "m1s3", "text": "Kerjakan latihan atau eksperimen kode kecil dari tiap bab, bukan sekadar membaca pasif" },
+        { "id": "m1s4", "text": "Tulis ringkasan satu halaman per topik dengan kata-katamu sendiri beserta satu contoh konkret" },
+        { "id": "m1s5", "text": "Lakukan tes ingatan tanpa catatan selama 10 menit, tandai titik tersendat, lalu pelajari ulang" }
       ],
       "references": [
-        { "label": "Deep Learning (Goodfellow, Bengio, Courville), dibaca gratis online", "url": "https://www.deeplearningbook.org" },
-        { "label": "Bishop dan Bishop: Deep Learning, Foundations and Concepts (Springer), pendamping Pattern Recognition and Machine Learning", "url": "https://link.springer.com/book/10.1007/978-3-031-45468-4" },
-        { "label": "An Introduction to Statistical Learning with Python (ISLP)", "url": "https://statlearning.com" },
-        { "label": "Pattern Recognition and Machine Learning (Bishop) dan Hands-On Machine Learning (Géron): cari langsung, tautan belum diverifikasi", "url": null }
+        {
+          "label": "[Pemula / Visual] An Introduction to Statistical Learning with Python (ISLP, buku resmi gratis)",
+          "url": "https://www.statlearning.com/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] Distill.pub (artikel visual interaktif untuk intuisi teori ML/DL)",
+          "url": "https://distill.pub/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Deep Learning (Goodfellow, Bengio, Courville, gratis online)",
+          "url": "https://www.deeplearningbook.org/",
+          "level": "lanjutan"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Bishop & Bishop: Deep Learning, Foundations and Concepts (Springer)",
+          "url": "https://link.springer.com/book/10.1007/978-3-031-45468-4",
+          "level": "lanjutan"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Mathematics for Machine Learning (Deisenroth dkk., PDF resmi gratis)",
+          "url": "https://mml-book.github.io/",
+          "level": "lanjutan"
+        }
       ]
     },
     {
       "id": "m2",
-      "title": "Pakai kursus dan kanal yang sudah dikenal",
-      "summary": "Kursus: Machine Learning Specialization (Andrew Ng), fast.ai, dan materi Stanford CS229, CS231n, CS224n. YouTube: StatQuest untuk statistik dan ML dasar, 3Blue1Brown untuk intuisi aljabar linear dan neural network.",
+      "title": "Kursus dan kanal",
+      "summary": "Fokus menuntaskan satu kursus terstruktur lebih dulu (fast.ai, MIT 6.S191, Hugging Face Learn Hub, atau Stanford CS229/CS231n/CS224n) dan padukan dengan visualisasi intuisi, selalu diukur dari tugas nyata yang selesai.",
       "xp": 150,
       "relic": "Gulungan Kursus",
-      "evidenceHint": "Daftar tugas kursus yang selesai dan tiga hal yang kamu terapkan",
+      "evidenceHint": "Daftar tugas lab kursus yang selesai dan tiga teknik yang kamu terapkan ke proyek sendiri",
       "steps": [
-        { "id": "m2s1", "text": "Pilih satu kursus utama dan jadwalkan tiap minggu" },
-        { "id": "m2s2", "text": "Kerjakan tugas dan latihan kursus, bukan hanya menonton" },
-        { "id": "m2s3", "text": "Pasangkan dengan satu kanal intuisi (StatQuest atau 3Blue1Brown) untuk konsep yang masih kabur" },
-        { "id": "m2s4", "text": "Terapkan tiga hal dari kursus ke proyekmu sendiri dan catat hasilnya" }
+        { "id": "m2s1", "text": "Pilih satu kursus utama saja, kunci jadwal mingguan dengan buffer 20%, dan parkir sisanya di daftar 'nanti'" },
+        { "id": "m2s2", "text": "Kerjakan seluruh tugas dan eksperimen kode sendiri tanpa hanya menekan 'Run All'" },
+        { "id": "m2s3", "text": "Pasangkan dengan materi visual (3Blue1Brown atau Distill.pub) untuk konsep yang masih kabur" },
+        { "id": "m2s4", "text": "Terapkan minimal tiga ide dari kursus ke proyek pribadimu dan dokumentasikan hasilnya" }
       ],
       "references": [
-        { "label": "fast.ai: Practical Deep Learning for Coders (gratis)", "url": "https://course.fast.ai/" },
-        { "label": "Stanford CS231n (situs kuliah)", "url": "http://cs231n.stanford.edu/" },
-        { "label": "Stanford CS224n (situs kuliah)", "url": "http://web.stanford.edu/class/cs224n/" },
-        { "label": "Machine Learning Specialization, CS229, StatQuest, 3Blue1Brown: cari langsung dan cek materinya", "url": null }
+        {
+          "label": "[Pemula / Visual] fast.ai: Practical Deep Learning for Coders (kursus gratis top-down)",
+          "url": "https://course.fast.ai/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] MIT 6.S191: Introduction to Deep Learning (video & lab gratis)",
+          "url": "https://introtodeeplearning.com/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] Hugging Face Learn Hub (kursus interaktif NLP, LLM, Agents & RL gratis)",
+          "url": "https://huggingface.co/learn",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] 3Blue1Brown: Neural Networks & Linear Algebra (visualisasi intuisi)",
+          "url": "https://www.3blue1brown.com/topics/neural-networks",
+          "level": "pemula"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Stanford CS229: Machine Learning (catatan & materi kuliah resmi)",
+          "url": "https://cs229.stanford.edu/",
+          "level": "lanjutan"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Stanford CS231n (Computer Vision) & CS224n (NLP)",
+          "url": "https://cs231n.stanford.edu/",
+          "level": "lanjutan"
+        }
       ]
     },
     {
       "id": "m3",
       "title": "Baca dan replikasi paper klasik",
-      "summary": "Mulai dari paper klasik: Adam, Dropout, ResNet, dan 'Attention Is All You Need'. Implementasikan ulang hasilnya sendiri, jangan hanya membaca.",
+      "summary": "Bedah empat paper fondasi (Adam, Dropout, ResNet, dan 'Attention Is All You Need') dengan metode membaca bertahap, lalu implementasikan ulang intinya sendiri dan tulis laporan replikasi yang jujur.",
       "xp": 150,
       "relic": "Prasasti Paper",
-      "evidenceHint": "Tautan repositori replikasi dan laporan perbandingan dengan klaim paper",
+      "evidenceHint": "Tautan repositori replikasi kode dan laporan perbandingan jujur terhadap klaim paper",
       "steps": [
-        { "id": "m3s1", "text": "Adam: tulis algoritmenya dalam pseudocode, implementasikan di NumPy, lalu bandingkan dengan SGD pada satu fungsi sederhana" },
-        { "id": "m3s2", "text": "Dropout: implementasikan pada MLP kecil dan bandingkan kurva latih dan uji dengan dan tanpa dropout" },
-        { "id": "m3s3", "text": "ResNet: implementasikan satu blok residual dan bandingkan dengan blok biasa pada tugas kecil" },
+        { "id": "m3s1", "text": "Adam: tulis Algoritma 1 dalam pseudocode, implementasikan di NumPy lengkap dengan bias correction, dan bandingkan dengan SGD" },
+        { "id": "m3s2", "text": "Dropout: implementasikan pada MLP kecil, pastikan mode train() vs eval() benar, dan ukur penyusutan jurang latih-uji" },
+        { "id": "m3s3", "text": "ResNet: bangun satu blok residual F(x) + x dan bandingkan stabilitas pelatihan melawan blok biasa pada tugas kecil" },
         { "id": "m3s4", "text": "Attention Is All You Need: implementasikan scaled dot-product attention dan pastikan tiap baris bobot berjumlah 1" },
-        { "id": "m3s5", "text": "Tulis laporan jujur: apa yang cocok dengan klaim paper, apa yang berbeda, dan dugaan penyebabnya" }
+        { "id": "m3s5", "text": "Tulis laporan replikasi jujur: rata-rata multi-seed, selisih dari klaim paper, dan analisis dugaan penyebabnya" }
       ],
       "references": [
-        { "label": "Adam: A Method for Stochastic Optimization (Kingma dan Ba, arXiv)", "url": "https://arxiv.org/abs/1412.6980" },
-        { "label": "Dropout: A Simple Way to Prevent Neural Networks from Overfitting (JMLR 2014)", "url": "https://www.jmlr.org/papers/v15/srivastava14a.html" },
-        { "label": "Deep Residual Learning for Image Recognition (He dkk., arXiv)", "url": "https://arxiv.org/abs/1512.03385" },
-        { "label": "Attention Is All You Need (Vaswani dkk., arXiv)", "url": "https://arxiv.org/abs/1706.03762" }
+        {
+          "label": "[Pemula / Visual] Distill.pub (bedah visual mekanisme paper modern seperti Attention & Optimisasi)",
+          "url": "https://distill.pub/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Adam: A Method for Stochastic Optimization (Kingma & Ba, arXiv)",
+          "url": "https://arxiv.org/abs/1412.6980",
+          "level": "lanjutan"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Dropout: A Simple Way to Prevent Neural Networks from Overfitting (JMLR 2014)",
+          "url": "https://www.jmlr.org/papers/v15/srivastava14a.html",
+          "level": "lanjutan"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Deep Residual Learning for Image Recognition (He dkk., arXiv)",
+          "url": "https://arxiv.org/abs/1512.03385",
+          "level": "lanjutan"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Attention Is All You Need (Vaswani dkk., arXiv)",
+          "url": "https://arxiv.org/abs/1706.03762",
+          "level": "lanjutan"
+        }
       ]
     },
     {
       "id": "m4",
       "title": "Bangun portofolio",
-      "summary": "Minimal 3 proyek end-to-end, satu di antaranya embedded/IoT. Catat keputusan teknis, kegagalan, dan alasan perbaikannya.",
+      "summary": "Rakit minimal 3 proyek end-to-end (minimal 1 di perangkat embedded/IoT atau simulator Wokwi) dengan README tajam, Model Card, catatan keputusan teknis (ADR), dan catatan kegagalan yang jujur.",
       "xp": 150,
       "relic": "Lencana Portofolio",
-      "evidenceHint": "Tautan tiga repositori proyek dan catatan keputusan serta kegagalan",
+      "evidenceHint": "Tautan tiga repositori proyek end-to-end lengkap dengan README, ADR, dan catatan kegagalan",
       "steps": [
-        { "id": "m4s1", "text": "Proyek 1: end-to-end dengan repositori Git, README, dan hasil yang bisa didemokan" },
-        { "id": "m4s2", "text": "Proyek 2: end-to-end dengan baseline, analisis kesalahan, dan hasil yang bisa diulang" },
-        { "id": "m4s3", "text": "Proyek 3: embedded/IoT yang berjalan di perangkat" },
-        { "id": "m4s4", "text": "Untuk tiap proyek, tulis catatan keputusan teknis (mengapa memilih A dan bukan B)" },
-        { "id": "m4s5", "text": "Untuk tiap proyek, tulis catatan kegagalan dan alasan perbaikannya" }
+        { "id": "m4s1", "text": "Proyek 1: end-to-end dengan repositori Git bersih, README 5 bagian, dan demo yang bisa dijalankan orang lain" },
+        { "id": "m4s2", "text": "Proyek 2: end-to-end dengan baseline pembanding, error analysis, multi-seed, dan Model Card singkat" },
+        { "id": "m4s3", "text": "Proyek 3: embedded/IoT (di ESP32 nyata atau simulator Wokwi) yang menjalankan inferensi stabil" },
+        { "id": "m4s4", "text": "Untuk tiap proyek, tulis catatan keputusan teknis (ADR): keputusan, alasan, dan alternatif yang ditolak" },
+        { "id": "m4s5", "text": "Untuk tiap proyek, tulis catatan kegagalan (kejadian, penyebab, perbaikan, pelajaran) secara terbuka" }
       ],
       "references": [
-        { "label": "Pro Git (untuk riwayat dan dokumentasi proyek)", "url": "https://git-scm.com/book/en/v2" },
-        { "label": "TinyML (Warden dan Situnayake), O'Reilly (untuk proyek embedded)", "url": "https://oreilly.com/library/view/tinyml/9781492052036" }
+        {
+          "label": "[Pemula / Visual] Pro Git (struktur repositori, branching & dokumentasi bersih)",
+          "url": "https://git-scm.com/book/en/v2",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] Wokwi ESP32 Simulator (prototipe portofolio IoT & Edge AI gratis)",
+          "url": "https://wokwi.com/esp32",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] Hugging Face Model Cards (standar dokumentasi portofolio ML)",
+          "url": "https://huggingface.co/docs/hub/en/model-cards",
+          "level": "pemula"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Google PAIR Guidebook (desain sistem AI berpusat pada pengguna)",
+          "url": "https://pair.withgoogle.com/guidebook/",
+          "level": "lanjutan"
+        }
       ]
     },
     {
       "id": "m5",
       "title": "Uji diri dengan tekanan nyata",
-      "summary": "Ikut kompetisi (Kaggle atau lomba kampus) dan kontribusi ke proyek open source, misalnya perbaikan dokumentasi atau bug kecil.",
+      "summary": "Uji ketangguhan rekayasa di luar zona nyaman: kirim submission kompetisi terukur (Kaggle atau lomba kampus) dengan disiplin time-box, serta kirim kontribusi Pull Request pertama ke proyek open source.",
       "xp": 150,
       "relic": "Medali Tekanan",
-      "evidenceHint": "Tautan submission atau hasil kompetisi dan tautan kontribusi open source",
+      "evidenceHint": "Tautan submission kompetisi + log eksperimen dan tautan Pull Request open source pertamamu",
       "steps": [
-        { "id": "m5s1", "text": "Ikut satu kompetisi pemula di Kaggle (misalnya Titanic: Machine Learning from Disaster) dan kirim satu submission" },
-        { "id": "m5s2", "text": "Ikut satu kompetisi atau lomba kampus dengan tenggat nyata" },
-        { "id": "m5s3", "text": "Kirim satu kontribusi open source kecil, misalnya perbaikan dokumentasi atau bug kecil" },
-        { "id": "m5s4", "text": "Tulis refleksi: apa yang goyah saat di bawah tekanan dan apa yang kamu ubah sesudahnya" }
+        { "id": "m5s1", "text": "Ikut satu kompetisi pemula (misalnya Kaggle Titanic), kirim baseline dulu, lalu iterasi satu perubahan per eksperimen" },
+        { "id": "m5s2", "text": "Ikut satu hackathon atau lomba kampus bertenggat pendek memakai aturan kotak waktu (time-box)" },
+        { "id": "m5s3", "text": "Kirim satu kontribusi open source terfokus (perbaikan dokumentasi, contoh kode, atau bug kecil) lewat Pull Request" },
+        { "id": "m5s4", "text": "Tulis post-mortem jujur: bagian mana yang goyah di bawah tekanan waktu dan perbaikan proses berikutnya" }
       ],
       "references": [
-        { "label": "Kaggle: Titanic - Machine Learning from Disaster (kompetisi pemula)", "url": "https://www.kaggle.com/c/titanic" },
-        { "label": "Panduan kontribusi open source: cari langsung di proyek yang kamu pakai (tautan belum diverifikasi)", "url": null }
+        {
+          "label": "[Pemula / Visual] Kaggle: Titanic — Machine Learning from Disaster (kompetisi latihan pemula)",
+          "url": "https://www.kaggle.com/c/titanic",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] First Contributions (panduan praktis langkah demi langkah PR open source)",
+          "url": "https://firstcontributions.github.io/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] Open Source Guides — How to Contribute (etika & alur kolaborasi GitHub)",
+          "url": "https://opensource.guide/how-to-contribute/",
+          "level": "pemula"
+        }
       ]
     },
     {
       "id": "m6",
       "title": "Pilih satu spesialisasi",
-      "summary": "Pilih satu spesialisasi setelah fondasi kuat: computer vision, NLP, time series dan data sensor, reinforcement learning, atau TinyML.",
+      "summary": "Bandingkan 5 ranah utama plus lintas-jalur MLOps/AI Engineering — Computer Vision (citra & kamera), NLP/LLM (bahasa, RAG & agen), Time Series & Sensor, Reinforcement Learning (keputusan berurutan & kontrol), serta Edge/TinyML (mikrokontroler hemat daya) — lalu kunci satu proyek spesialisasi 3 bulan.",
       "xp": 150,
       "relic": "Kompas Spesialis",
-      "evidenceHint": "Alasan pilihan dan rencana proyek spesialisasi",
+      "evidenceHint": "Tabel perbandingan berbobot, alasan pemilihan spesialisasi, dan proposal 1 halaman proyek 3 bulan",
       "steps": [
-        { "id": "m6s1", "text": "Baca gambaran kelima pilihan: computer vision, NLP, time series dan data sensor, reinforcement learning, TinyML" },
-        { "id": "m6s2", "text": "Tulis alasan pilihanmu berdasarkan minat dan proyek yang sudah kamu kerjakan" },
-        { "id": "m6s3", "text": "Pilih satu spesialisasi di aplikasi ini (tersimpan di perangkatmu)" },
-        { "id": "m6s4", "text": "Tetapkan satu proyek spesialisasi dengan batas lingkup tertulis" }
+        { "id": "m6s1", "text": "Bandingkan tiap spesialisasi (CV, NLP/LLM, Time Series & Sensor, RL, TinyML, serta peran MLOps/AI Engineering) dari data, alat, dan proyek hariannya" },
+        { "id": "m6s2", "text": "Susun tabel keputusan berbobot berdasarkan minat pribadi, proyek yang sudah ada, dan perangkat yang tersedia" },
+        { "id": "m6s3", "text": "Pilih satu spesialisasi utamamu di aplikasi ini (tersimpan otomatis di perangkatmu)" },
+        { "id": "m6s4", "text": "Tetapkan satu proyek spesialisasi 3 bulan dengan hipotesis teruji, MVP, dan daftar 'TIDAK dikerjakan'" }
       ],
       "references": [
-        { "label": "Belum ada referensi terverifikasi untuk gambaran tiap bidang. Cari dari sumber yang kamu percaya.", "url": null }
+        {
+          "label": "[Pemula / Visual] Hugging Face Learn Hub (jalur praktis NLP/LLM, CV, RL & Audio gratis)",
+          "url": "https://huggingface.co/learn",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] fast.ai: Practical Deep Learning for Coders (eksplorasi CV, NLP & Tabular)",
+          "url": "https://course.fast.ai/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] Wokwi ESP32 Simulator (eksplorasi langsung jalur Edge AI & TinyML)",
+          "url": "https://wokwi.com/esp32",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] MIT 6.S191 (gambaran lintas bidang DL modern: CV, NLP, RL & Generative)",
+          "url": "https://introtodeeplearning.com/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Stanford CS229 (fondasi mendalam lintas spesialisasi ML)",
+          "url": "https://cs229.stanford.edu/",
+          "level": "lanjutan"
+        }
       ]
     },
     {
       "id": "m7",
       "title": "Ajarkan ke orang lain",
-      "summary": "Tulis blog, buat video singkat, atau jelaskan ke teman. Bagian yang sulit dijelaskan adalah bagian yang belum benar-benar dipahami.",
+      "summary": "Bagikan pemahaman lewat tulisan blog teknis, video pendek, atau sesi belajar bersama teman. Titik di mana penjelasanmu tersendat adalah kompas paling jujur menuju celah pemahamanmu.",
       "xp": 150,
       "relic": "Obor Pengajar",
-      "evidenceHint": "Tautan atau catatan penjelasan yang kamu buat dan bagian yang kamu perbaiki",
+      "evidenceHint": "Tautan artikel/video penjelasan yang kamu buat beserta catatan titik tersendat yang sudah diperbaiki",
       "steps": [
-        { "id": "m7s1", "text": "Pilih satu konsep yang menurutmu sulit dijelaskan" },
-        { "id": "m7s2", "text": "Tulis blog, rekam video singkat, atau jelaskan langsung ke temanmu" },
-        { "id": "m7s3", "text": "Minta satu orang mengajukan pertanyaan dan catat bagian yang membuatmu tersendat" },
-        { "id": "m7s4", "text": "Pelajari ulang bagian yang tersendat, lalu perbaiki penjelasanmu" }
+        { "id": "m7s1", "text": "Pilih satu konsep yang masih terasa sedikit licin atau sering ditanyakan pemula" },
+        { "id": "m7s2", "text": "Susun penjelasan terstruktur (situasi → contoh angka kecil → kesimpulan → rumus → jebakan umum)" },
+        { "id": "m7s3", "text": "Presentasikan ke teman atau terbitkan sebagai tulisan/video, lalu catat pertanyaan yang membuatmu tersendat" },
+        { "id": "m7s4", "text": "Pelajari ulang bagian yang tersendat sampai jernih, lalu revisi penjelasanmu menjadi versi lebih tajam" }
       ],
       "references": [
-        { "label": "Tidak ada referensi khusus. Sumber terbaiknya adalah pertanyaan dari orang yang kamu ajar.", "url": null }
+        {
+          "label": "[Pemula / Visual] Distill.pub (contoh emas menjelaskan konsep ML rumit secara jernih & visual)",
+          "url": "https://distill.pub/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] 3Blue1Brown (inspirasi menyusun narasi intuisi sebelum simbol rumus)",
+          "url": "https://www.3blue1brown.com/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] Google PAIR Guidebook — Explainability (cara menjelaskan kerja AI ke audiens)",
+          "url": "https://pair.withgoogle.com/guidebook/",
+          "level": "pemula"
+        }
       ]
     }
   ],

@@ -1,9 +1,10 @@
-//! Model serde untuk konten spellbook & Menara Master v2
-//! (`src/data/floor*.content.json`, dipakai ulang apa adanya).
+//! Model serde untuk konten spellbook, Menara Master, dan Lantai 7 DLC v2.1.0
+//! (`src/data/floor*.content.json` & `src/data/dlc.content.json`, disalin
+//! byte-per-byte apa adanya).
 //!
-//! File JSON disalin byte-per-byte dari v2 ke `assets/`; struct di sini hanya
-//! memodelkan skemanya. `reviewStatus` (`needs-human-review`) ikut terbawa
-//! apa adanya, sesuai spec Bagian 3.
+//! File JSON disalin byte-per-byte dari v2.1.0 ke `assets/`; struct di sini
+//! hanya memodelkan skemanya. `reviewStatus` ikut terbawa apa adanya sesuai
+//! spec Bagian 3.
 
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
@@ -15,6 +16,14 @@ pub enum Difficulty {
     Mudah,
     Sedang,
     Sulit,
+}
+
+/// Tingkat bacaan tautan referensi belajar gratis (`pemula` / `lanjutan`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReferenceLevel {
+    Pemula,
+    Lanjutan,
 }
 
 /// Satu mantra (spell) per topik.
@@ -35,11 +44,15 @@ pub struct Scroll {
     pub common_mistake: String,
 }
 
-/// Satu referensi belajar (URL boleh kosong).
+/// Satu referensi belajar gratis (URL tetap `Option<String>` untuk kompatibilitas,
+/// meski di v2.1.0 seluruh 148 referensi memiliki URL non-null terverifikasi).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContentReference {
     pub label: String,
+    #[serde(default)]
     pub url: Option<String>,
+    #[serde(default)]
+    pub level: Option<ReferenceLevel>,
 }
 
 /// Satu soal kuis spellbook.
@@ -54,18 +67,19 @@ pub struct QuizQuestion {
     pub explanation: String,
 }
 
-/// Konten satu topik di file konten lantai (Lantai 1-5).
+/// Konten satu topik di file konten lantai (Lantai 1–5 inti dan Lantai 7 DLC).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TopicContent {
     #[serde(rename = "topicId")]
     pub topic_id: u32,
-    /// Nama relik Guild Quest — hanya ada di Lantai 5.
+    /// Nama relik Guild Quest — ada di Lantai 5.
     #[serde(default)]
     pub relic: Option<String>,
-    /// Petunjuk bukti Guild Quest — hanya ada di Lantai 5.
+    /// Petunjuk bukti — ada di Lantai 5 (Guild Quest) dan Lantai 7 (DLC).
     #[serde(rename = "evidenceHint", default)]
     pub evidence_hint: Option<String>,
-    /// Mini-lab numerik — hanya ada di beberapa topik Lantai 3-4.
+    /// Mini-lab numerik/interaktif (`neuron`, `softmax`, `quant`, `latency`,
+    /// `llmSampling`, `lora`, `rlGrid`).
     #[serde(rename = "miniLab", default)]
     pub mini_lab: Option<String>,
     pub spell: Spell,
@@ -74,7 +88,8 @@ pub struct TopicContent {
     pub quiz: Vec<QuizQuestion>,
 }
 
-/// Satu varian soal fase boss (A/B).
+/// Satu varian soal fase boss (A/B). Di v2.1.0 varian juga dapat menyematkan
+/// `interactiveChallenge` (menggunakan ulang `LessonPracticeActivity`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BossVariant {
     /// Override spellId varian (mis. "Gema Lantai 1"); bila kosong,
@@ -82,10 +97,15 @@ pub struct BossVariant {
     #[serde(rename = "spellId", default)]
     pub spell_id: Option<String>,
     pub scenario: String,
+    #[serde(default)]
     pub options: Vec<String>,
-    #[serde(rename = "correctIndex")]
+    #[serde(rename = "correctIndex", default)]
     pub correct_index: usize,
+    #[serde(default)]
     pub explanation: String,
+    /// Tantangan interaktif opsional boss (slider/bug/pipeline/scenario/sandbox).
+    #[serde(rename = "interactiveChallenge", default)]
+    pub interactive_challenge: Option<Box<crate::lessons::LessonPracticeActivity>>,
 }
 
 /// Satu fase pertarungan boss.
@@ -109,7 +129,7 @@ pub struct BossContent {
     pub phases: Vec<BossPhase>,
 }
 
-/// File konten satu lantai (Lantai 1-5).
+/// File konten satu lantai (Lantai 1–5 inti dan Lantai 7 DLC).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FloorContentFile {
     #[serde(rename = "reviewStatus")]
@@ -191,9 +211,22 @@ static FLOOR_CONTENTS: [OnceLock<FloorContentFile>; 5] = [
 ];
 
 static FLOOR6_CONTENT: OnceLock<Floor6ContentFile> = OnceLock::new();
+static DLC_CONTENT: OnceLock<FloorContentFile> = OnceLock::new();
 
-/// Memuat konten satu lantai (1-5) dari aset bundel; `None` untuk lantai lain.
+/// Memuat konten Lantai 7 DLC ("Sayap GenAI & Agen") dari aset bundel.
+pub fn dlc_content() -> &'static FloorContentFile {
+    DLC_CONTENT.get_or_init(|| {
+        serde_json::from_str(include_str!("../assets/dlc.content.json"))
+            .expect("assets/dlc.content.json rusak: tidak bisa di-parse")
+    })
+}
+
+/// Memuat konten satu lantai (1–5 inti atau 7 DLC) dari aset bundel;
+/// `None` untuk lantai lain (termasuk 6, yang memakai `floor6_content()`).
 pub fn floor_content(floor_id: u32) -> Option<&'static FloorContentFile> {
+    if floor_id == 7 {
+        return Some(dlc_content());
+    }
     if !(1..=5).contains(&floor_id) {
         return None;
     }
@@ -220,7 +253,14 @@ pub fn floor6_content() -> &'static Floor6ContentFile {
     })
 }
 
-/// Semua file konten Lantai 1-5, urutan lantai.
+/// Semua file konten Lantai 1–5 inti, urutan lantai.
 pub fn all_floor_contents() -> Vec<&'static FloorContentFile> {
     (1..=5).filter_map(floor_content).collect()
+}
+
+/// Semua file konten Lantai 1–5 inti ditambah Lantai 7 DLC (6 file konten).
+pub fn all_floor_contents_with_dlc() -> Vec<&'static FloorContentFile> {
+    let mut all = all_floor_contents();
+    all.push(dlc_content());
+    all
 }

@@ -1,16 +1,36 @@
-//! Model serde untuk roadmap v2 (`src/data/roadmap.js`).
+//! Model serde untuk roadmap v2.1.0 (`src/data/roadmap.ts`).
 //!
-//! `roadmap.js` adalah modul JavaScript, bukan JSON. Isinya dikonversi SEKALI
-//! secara mekanis menjadi `assets/roadmap.json` (Node: import + JSON.stringify,
+//! `roadmap.ts` adalah modul TypeScript, bukan JSON. Isinya dikonversi secara
+//! mekanis menjadi `assets/roadmap.json` (Node: import + `JSON.stringify`,
 //! tanpa perubahan isi) lalu dimuat di sini dengan serde. Konten tidak ditulis
-//! ulang; status kurikulum `needs-human-review` ikut apa adanya (di file
-//! konten/pelajaran, bukan di roadmap).
+//! ulang; seluruh teks v2.1.0 dipertahankan verbatim.
 //!
-//! Turunan (`ALL_TOPICS`, `ALL_RELICS`, `ALL_BADGES`) dihitung di Rust seperti
-//! di v2 (`FLOORS.flatMap(...)`), bukan disalin sebagai data.
+//! Turunan (`ALL_TOPICS`, `ALL_FLOORS_WITH_DLC`, relik, badge) dihitung di Rust
+//! seperti di v2.1.0 (`FLOORS.flatMap(...)`), bukan disalin sebagai data.
+//! `DLC_FLOOR` (Lantai 7: Sayap GenAI & Agen) sengaja dipisah dari `FLOORS`
+//! agar total 5 lantai inti / 28 topik inti / 79–104 minggu mentah / 66–88
+//! minggu efektif tidak pernah menggelembung.
 
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
+
+/// ID kanonis 7 quest Menara Master (Lantai 6).
+pub const CANONICAL_TOWER_QUEST_IDS: [&str; 7] = ["m1", "m2", "m3", "m4", "m5", "m6", "m7"];
+
+/// Menormalkan ID quest Menara Master legacy (`master-1..7`, `tower-1..7`)
+/// maupun kanonis (`m1..m7`) menjadi ID kanonis `"m1"`..`"m7"`.
+pub fn normalize_tower_quest_id(raw_id: &str) -> Option<&'static str> {
+    match raw_id.trim().to_ascii_lowercase().as_str() {
+        "m1" | "master-1" | "tower-1" => Some("m1"),
+        "m2" | "master-2" | "tower-2" => Some("m2"),
+        "m3" | "master-3" | "tower-3" => Some("m3"),
+        "m4" | "master-4" | "tower-4" => Some("m4"),
+        "m5" | "master-5" | "tower-5" => Some("m5"),
+        "m6" | "master-6" | "tower-6" => Some("m6"),
+        "m7" | "master-7" | "tower-7" => Some("m7"),
+        _ => None,
+    }
+}
 
 /// Rentang minggu estimasi sebuah topik/lantai.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -53,6 +73,9 @@ pub struct TopicItem {
     pub parallel: bool,
     #[serde(rename = "parallelNote", default)]
     pub parallel_note: Option<String>,
+    /// Lantai rujukan paralel untuk Guild Quest Lantai 5 (`topic-21..28`).
+    #[serde(rename = "recommendedFloor", default)]
+    pub recommended_floor: Option<u32>,
     #[serde(rename = "monsterName")]
     pub monster_name: String,
     pub flavor: String,
@@ -75,7 +98,7 @@ pub struct BossItem {
     pub relic: RelicItem,
 }
 
-/// Satu lantai (fase) roadmap.
+/// Satu lantai (fase) roadmap (Lantai 1–5 inti atau Lantai 7 DLC opsional).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FloorItem {
     pub id: u32,
@@ -95,24 +118,28 @@ pub struct FloorItem {
     pub theme_color: String,
     #[serde(rename = "isGuildHall")]
     pub is_guild_hall: bool,
+    /// `true` untuk lantai DLC opsional (Lantai 7: Sayap GenAI & Agen).
+    #[serde(default)]
+    pub optional: bool,
     #[serde(rename = "parallelTag", default)]
     pub parallel_tag: Option<String>,
     pub boss: BossItem,
     pub topics: Vec<TopicItem>,
 }
 
-/// Satu quest Road to Master (Lantai 6, versi roadmap).
+/// Satu quest Road to Master (Lantai 6, versi roadmap; ID kanonis `m1..m7`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TowerQuest {
     pub id: String,
     pub number: u32,
     pub title: String,
     pub description: String,
+    pub relic: String,
     pub references: Vec<String>,
     pub xp: u32,
 }
 
-/// Lantai 6: Menara Master (versi roadmap; konten lengkap ada di content.rs).
+/// Lantai 6: Menara Master (versi roadmap; konten lengkap ada di `content.rs`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TowerFloor {
     pub id: u32,
@@ -136,7 +163,7 @@ pub struct Avatar {
     pub color: String,
 }
 
-/// Asumsi estimasi waktu roadmap (teks apa adanya dari v2).
+/// Asumsi estimasi waktu roadmap (teks apa adanya dari v2.1.0).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoadmapAssumptions {
     #[serde(rename = "summaryShort")]
@@ -170,7 +197,7 @@ pub struct EffectiveTotal {
     pub label: String,
 }
 
-/// Akar `assets/roadmap.json` (konversi mekanis `roadmap.js`).
+/// Akar `assets/roadmap.json` (konversi mekanis `roadmap.ts` v2.1.0).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Roadmap {
     #[serde(rename = "ROADMAP_ASSUMPTIONS")]
@@ -179,6 +206,8 @@ pub struct Roadmap {
     pub avatars: Vec<Avatar>,
     #[serde(rename = "FLOORS")]
     pub floors: Vec<FloorItem>,
+    #[serde(rename = "DLC_FLOOR")]
+    pub dlc_floor: FloorItem,
     #[serde(rename = "TOWER_FLOOR")]
     pub tower_floor: TowerFloor,
 }
@@ -196,48 +225,99 @@ pub fn roadmap() -> &'static Roadmap {
     })
 }
 
-/// Semua lantai 1-5.
+/// Semua 5 lantai inti (Lantai 1–5; TIDAK termasuk Lantai 7 DLC agar rumus
+/// inti 66–88 minggu efektif & 28 topik inti tetap utuh).
 pub fn floors() -> &'static [FloorItem] {
     &roadmap().floors
 }
 
-/// Lantai berdasarkan id (1-5), `None` bila tidak ada.
-pub fn floor(floor_id: u32) -> Option<&'static FloorItem> {
-    floors().iter().find(|f| f.id == floor_id)
+/// Lantai 7 DLC opsional ("Sayap GenAI & Agen", Topik 29–34 + Boss 7).
+pub fn dlc_floor() -> &'static FloorItem {
+    &roadmap().dlc_floor
 }
 
-/// Semua 28 topik, urutan sama seperti v2 (`FLOORS.flatMap(f => f.topics)`).
+/// Seluruh lantai dungeon termasuk Lantai 7 DLC opsional (Lantai 1–5 + 7).
+pub fn all_floors_with_dlc() -> Vec<&'static FloorItem> {
+    let mut all: Vec<&'static FloorItem> = floors().iter().collect();
+    all.push(dlc_floor());
+    all
+}
+
+/// Lantai berdasarkan id (1–5 inti atau 7 DLC), `None` untuk selain itu (termasuk 6).
+pub fn floor(floor_id: u32) -> Option<&'static FloorItem> {
+    if let Some(core) = floors().iter().find(|f| f.id == floor_id) {
+        return Some(core);
+    }
+    let dlc = dlc_floor();
+    if dlc.id == floor_id {
+        Some(dlc)
+    } else {
+        None
+    }
+}
+
+/// Semua 28 topik inti (Lantai 1–5), urutan sama seperti `ALL_TOPICS` v2.1.0.
 pub fn all_topics() -> Vec<&'static TopicItem> {
     floors().iter().flat_map(|f| f.topics.iter()).collect()
 }
 
-/// Topik berdasarkan id roadmap (`"topic-1"` .. `"topic-28"`).
+/// Semua 34 topik termasuk Lantai 7 DLC (28 inti + 6 DLC), urutan sama seperti
+/// `ALL_TOPICS_WITH_DLC` v2.1.0.
+pub fn all_topics_with_dlc() -> Vec<&'static TopicItem> {
+    all_floors_with_dlc()
+        .into_iter()
+        .flat_map(|f| f.topics.iter())
+        .collect()
+}
+
+/// Topik berdasarkan id roadmap (`"topic-1"` .. `"topic-34"`).
 pub fn topic_by_id(topic_id: &str) -> Option<&'static TopicItem> {
-    floors()
-        .iter()
+    all_floors_with_dlc()
+        .into_iter()
         .flat_map(|f| f.topics.iter())
         .find(|t| t.id == topic_id)
 }
 
-/// Topik berdasarkan nomor (1-28).
+/// Topik berdasarkan nomor (1–34).
 pub fn topic_by_number(number: u32) -> Option<&'static TopicItem> {
     topic_by_id(&format!("topic-{number}"))
 }
 
-/// Lantai untuk nomor topik (1-6 -> 1, 7-11 -> 2, 12-17 -> 3, 18-20 -> 4,
-/// 21-28 -> 5). Di luar itu kembali 1, sama seperti `getFloorForTopicNumber` v2.
-pub fn floor_for_topic_number(number: u32) -> u32 {
+/// Lantai untuk nomor topik (1–6 -> 1, 7–11 -> 2, 12–17 -> 3, 18–20 -> 4,
+/// 21–28 -> 5, 29–34 -> 7), `None` bila di luar rentang.
+pub fn try_floor_for_topic_number(number: u32) -> Option<u32> {
     match number {
-        1..=6 => 1,
-        7..=11 => 2,
-        12..=17 => 3,
-        18..=20 => 4,
-        21..=28 => 5,
-        _ => 1,
+        1..=6 => Some(1),
+        7..=11 => Some(2),
+        12..=17 => Some(3),
+        18..=20 => Some(4),
+        21..=28 => Some(5),
+        29..=34 => Some(7),
+        _ => None,
     }
 }
 
-/// Semua relik: 5 relik boss + 8 relik Guild Quest (Lantai 5).
+/// Lantai untuk nomor topik (1–6 -> 1, 7–11 -> 2, 12–17 -> 3, 18–20 -> 4,
+/// 21–28 -> 5, 29–34 -> 7). Di luar itu kembali 1, sama seperti
+/// `getFloorForTopicNumber` v2.1.0.
+pub fn floor_for_topic_number(number: u32) -> u32 {
+    try_floor_for_topic_number(number).unwrap_or(1)
+}
+
+/// ID 5 boss inti (`boss-1`..`boss-5`).
+pub fn core_boss_ids() -> Vec<&'static str> {
+    floors().iter().map(|f| f.boss.id.as_str()).collect()
+}
+
+/// ID 6 boss termasuk DLC (`boss-1`..`boss-5`, `boss-7`).
+pub fn all_boss_ids_with_dlc() -> Vec<&'static str> {
+    all_floors_with_dlc()
+        .into_iter()
+        .map(|f| f.boss.id.as_str())
+        .collect()
+}
+
+/// Semua 13 relik inti: 5 relik boss inti + 8 relik Guild Quest (Lantai 5).
 pub fn all_relics() -> Vec<&'static RelicItem> {
     let mut relics: Vec<&'static RelicItem> =
         floors().iter().map(|f| &f.boss.relic).collect();
@@ -247,7 +327,31 @@ pub fn all_relics() -> Vec<&'static RelicItem> {
     relics
 }
 
-/// Semua 5 badge boss lantai.
+/// Relik Lantai 7 DLC (`relic-boss-7`).
+pub fn dlc_relics() -> Vec<&'static RelicItem> {
+    vec![&dlc_floor().boss.relic]
+}
+
+/// Semua 14 relik roadmap termasuk Lantai 7 DLC (13 inti + 1 DLC).
+pub fn all_relics_with_dlc() -> Vec<&'static RelicItem> {
+    let mut relics = all_relics();
+    relics.extend(dlc_relics());
+    relics
+}
+
+/// Semua 5 badge boss lantai inti (`badge-f1`..`badge-f5`).
 pub fn all_badges() -> Vec<&'static BadgeItem> {
     floors().iter().map(|f| &f.boss.badge).collect()
+}
+
+/// Badge Lantai 7 DLC (`badge-f7`).
+pub fn dlc_badges() -> Vec<&'static BadgeItem> {
+    vec![&dlc_floor().boss.badge]
+}
+
+/// Semua 6 badge boss termasuk Lantai 7 DLC (`badge-f1`..`badge-f5`, `badge-f7`).
+pub fn all_badges_with_dlc() -> Vec<&'static BadgeItem> {
+    let mut badges = all_badges();
+    badges.extend(dlc_badges());
+    badges
 }

@@ -1,149 +1,602 @@
 {
-  "reviewStatus": "needs-human-review",
+  "reviewStatus": "reviewed",
   "floor": 4,
   "lessonVersion": 3,
-  "guide": { "name": "Rune", "role": "Pemandu dungeon" },
+  "guide": {
+    "name": "Rune",
+    "role": "Pemandu dungeon"
+  },
   "topics": [
     {
       "topicId": 18,
       "chunks": [
         {
           "chunkId": "t18c1",
-          "title": "Mencatat eksperimen",
-          "goal": "Setelah ini kamu bisa mencatat sebuah eksperimen agar hasilnya bisa diulang.",
+          "title": "Experiment Tracking & reproduksi",
+          "goal": "Setelah ini kamu bisa mencatat eksperimen secara lengkap agar hasil model selalu bisa diulang.",
           "terms": [
-            { "term": "run", "plain": "satu kali percobaan melatih model dengan satu set pengaturan" },
-            { "term": "reproduksi", "plain": "mengulang percobaan dan mendapat hasil yang sama" }
+            {
+              "term": "run",
+              "plain": "satu kali percobaan melatih model dengan satu set pengaturan"
+            },
+            {
+              "term": "reproduksi",
+              "plain": "mengulang percobaan dan mendapat hasil yang sama"
+            }
           ],
           "scene": [
-            { "who": "Rune", "text": "Kamu melatih model tiga kali dengan learning rate berbeda." },
-            { "who": "Rune", "text": "Dua bulan kemudian, kamu lupa pengaturan mana yang menghasilkan skor terbaik." },
-            { "who": "Kamu", "text": "Bagaimana agar tidak lupa?" }
+            {
+              "who": "Rune",
+              "text": "Kamu melatih model tiga kali dengan learning rate berbeda, lalu dua bulan kemudian hasilnya harus diulang."
+            },
+            {
+              "who": "Rune",
+              "text": "Di Bengkel Mecha-Bot, kita memakai Experiment Tracking (seperti MLflow) supaya setiap run tercatat rapi untuk reproduksi!"
+            }
           ],
-          "guess": { "question": "Dari tiga run (F1 0,82; 0,85; 0,80), run mana yang terbaik?", "options": ["Run dengan F1 0,85", "Run dengan F1 0,82", "Run dengan F1 0,80", "Tidak bisa dibandingkan"], "correctIndex": 0, "reveal": "Betul. Tapi tanpa catatan, kamu tidak tahu pengaturannya." },
-          "visual": { "type": "bars", "items": [ { "id": "runA", "label": "Run A: lr 0,01", "value": 0.82 }, { "id": "runB", "label": "Run B: lr 0,001", "value": 0.85 }, { "id": "runC", "label": "Run C: lr 0,0001", "value": 0.8 } ] },
+          "guess": {
+            "question": "Dari tiga run (F1 validasi 0,82; 0,85; 0,80), run manakah yang paling layak ditandai kandidat terbaik?",
+            "options": [
+              "Run A (F1 0,82)",
+              "Run B (F1 0,85)",
+              "Run C (F1 0,80)",
+              "Tidak bisa dibandingkan"
+            ],
+            "correctIndex": 1,
+            "reveal": "Benar! Run B menang di validasi, tetapi tanpa catatan kode, data, seed, dan parameter, kamu tak bisa mengulangnya lagi nanti."
+          },
+          "visual": {
+            "type": "bars",
+            "items": [
+              {
+                "id": "runA",
+                "label": "Run A: lr 0,01",
+                "value": 0.82
+              },
+              {
+                "id": "runB",
+                "label": "Run B: lr 0,001",
+                "value": 0.85
+              },
+              {
+                "id": "runC",
+                "label": "Run C: lr 0,0001",
+                "value": 0.8
+              }
+            ]
+          },
           "steps": [
-            { "text": "Satu run adalah satu percobaan. Catat empat hal: versi kode, versi data, parameter, dan metrik.", "highlight": [] },
-            { "text": "Run A: kode a1b2, data v3, learning rate 0,01, F1 0,82.", "highlight": ["runA"] },
-            { "text": "Run B: kode a1b2, data v3, learning rate 0,001, F1 0,85.", "highlight": ["runB"] },
-            { "text": "Run C: kode a1b2, data v3, learning rate 0,0001, F1 0,80.", "highlight": ["runC"] },
-            { "text": "Run B terbaik. Selisihnya dengan run A: 0,85 − 0,82 = 0,03.", "highlight": ["runA", "runB"] },
-            { "text": "Karena semuanya tercatat, enam bulan kemudian kamu bisa mengulang run B persis seperti dulu.", "highlight": ["runB"] },
-            { "text": "Jadi mencatat kode, data, parameter, dan metrik membuat hasil bisa direproduksi.", "highlight": [] }
+            {
+              "text": "Satu run adalah satu percobaan. Catat versi kode, versi data, parameter, seed, dan metrik.",
+              "highlight": []
+            },
+            {
+              "text": "Run A: commit a1b2, data v3, lr 0,01, seed 42, F1 validasi 0,82.",
+              "highlight": [
+                "runA"
+              ]
+            },
+            {
+              "text": "Run B: commit a1b2, data v3, lr 0,001, seed 42, F1 validasi 0,85.",
+              "highlight": [
+                "runB"
+              ]
+            },
+            {
+              "text": "Run C: commit a1b2, data v3, lr 0,0001, seed 42, F1 validasi 0,80.",
+              "highlight": [
+                "runC"
+              ]
+            },
+            {
+              "text": "Run B terbaik: selisihnya dengan Run A adalah 0,85 − 0,82 = 0,03.",
+              "highlight": [
+                "runA",
+                "runB"
+              ]
+            },
+            {
+              "text": "Catatan Experiment Tracking seperti ini menjamin reproduksi hasil yang persis sama bulan depan.",
+              "highlight": [
+                "runB"
+              ]
+            }
           ],
           "practice": [
-            { "id": "t18c1p1", "type": "fillNumber", "question": "Tiga run punya F1 0,78; 0,84; 0,81. Berapa F1 terbaik?", "answer": 0.84, "tolerance": 0.001, "unit": "", "why": "Nilai terbesar adalah 0,84." },
-            { "id": "t18c1p2", "type": "fillNumber", "question": "Run X punya F1 0,70 dan run Y punya F1 0,76. Berapa selisihnya?", "answer": 0.06, "tolerance": 0.001, "unit": "", "why": "0,76 − 0,70 = 0,06." },
-            { "id": "t18c1p3", "type": "choice", "question": "Apa yang sebaiknya dicatat untuk tiap run agar hasilnya bisa diulang?", "options": ["Versi kode, versi data, parameter, dan metrik", "Hanya file model", "Hanya skor akhir", "Hanya tanggal"], "correctIndex": 0, "why": "Hasil bergantung pada kombinasi kode, data, dan parameter." }
+            {
+              "id": "t18c1p1",
+              "type": "pipelineBuilder",
+              "prompt": "Rakit alur Experiment Tracking yang sehat agar setiap percobaan pelatihan siap untuk reproduksi!",
+              "question": "Susun urutan langkah Experiment Tracking yang dapat diulang!",
+              "blocks": [
+                "Simpan artefak model + scaler terbaik ke registry",
+                "Catat commit kode, versi data, seed, dan hyperparameter",
+                "Latih model lalu catat metrik pada data validasi",
+                "Kunci versi dataset bersih sebelum memulai run"
+              ],
+              "correctOrder": [
+                3,
+                1,
+                2,
+                0
+              ],
+              "diagnostics": {
+                "pos-0": "Kunci versi dataset lebih dulu sebelum mencatat parameter dan melatih model.",
+                "pos-2": "Latih dan ukur metrik validasi dulu sebelum mempromosikan artefak terbaik ke registry."
+              },
+              "hint": "Bekukan versi data, tulis catatan konfigurasi run, jalankan latihan & validasi, lalu simpan artefaknya.",
+              "why": "Alur data terkunci → catat kode/seed/parameter → latih & ukur validasi → simpan model+scaler menjamin eksperimen selalu dapat direproduksi."
+            },
+            {
+              "id": "t18c1p2",
+              "type": "fillNumber",
+              "question": "Run X mencatat F1 validasi 0,70 dan Run Y mencatat 0,76. Berapa selisih F1 keduanya?",
+              "answer": 0.06,
+              "tolerance": 0.001,
+              "unit": "",
+              "hint": "Kurangi F1 Run Y dengan F1 Run X.",
+              "why": "0,76 − 0,70 = 0,06."
+            },
+            {
+              "id": "t18c1p3",
+              "type": "spotTheBug",
+              "prompt": "Jebakan Mimik Experiment Tracking! Skrip MLflow ini memilih kandidat terbaik dengan mengintip data yang terlarang. Klik baris bug-nya!",
+              "question": "Klik baris yang membocorkan data uji ke pemilihan run terbaik!",
+              "language": "python",
+              "codeLines": [
+                "with mlflow.start_run():",
+                "    mlflow.log_params({'lr': 0.001, 'seed': 42})",
+                "    model.fit(X_train, y_train)",
+                "    score = f1_score(y_test, model.predict(X_test))",
+                "    mlflow.log_metric('pilih_terbaik', score)"
+              ],
+              "bugLineIndex": 3,
+              "fixedLine": "    score = f1_score(y_val, model.predict(X_val))",
+              "hint": "Periksa split dataset mana yang dipakai untuk menghitung skor pemilihan kandidat run terbaik!",
+              "why": "Baris 4 memakai X_test dan y_test untuk memilih run terbaik sehingga membocorkan data uji. Gunakan X_val dan y_val untuk membandingkan run!"
+            }
           ],
-          "formula": { "lines": ["catat tiap run: versi kode + versi data + parameter + metrik + artefak model"], "readAloud": "Untuk tiap percobaan, catat kodenya, datanya, pengaturannya, dan hasilnya." },
-          "commonMistake": "Hanya menyimpan file model tanpa mencatat versi data, kode, dan parameter yang menghasilkannya.",
-          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa file model saja tidak cukup?",
-          "reviewItems": [ { "id": "t18c1r1", "front": "Apa yang dicatat tiap run?", "back": "Versi kode, versi data, parameter, dan metrik (plus artefak model)." } ]
+          "formula": {
+            "lines": [
+              "Experiment Tracking tiap run: kode + data + hyperparameter + seed + metrik validasi + artefak"
+            ],
+            "readAloud": "Untuk tiap percobaan, catat kodenya, datanya, pengaturannya, seed, dan hasil validasinya."
+          },
+          "commonMistake": "Hanya menyimpan file bobot tanpa mencatat versi data, kode, seed, dan hyperparameter.",
+          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa file bobot saja tidak cukup untuk reproduksi?",
+          "reviewItems": [
+            {
+              "id": "t18c1r1",
+              "front": "Apa yang dicatat tiap run di Experiment Tracking?",
+              "back": "Versi kode, versi data, hyperparameter, seed, metrik validasi, dan artefak model."
+            }
+          ]
         },
         {
           "chunkId": "t18c2",
-          "title": "Membungkus model jadi layanan",
-          "goal": "Setelah ini kamu bisa menjelaskan alur sebuah layanan prediksi dan menghitung kapasitasnya.",
+          "title": "Membungkus model jadi layanan API",
+          "goal": "Setelah ini kamu bisa menjelaskan alur layanan prediksi bervalidasi dan menghitung kapasitasnya.",
           "terms": [
-            { "term": "API", "plain": "pintu yang memungkinkan program lain memanggil modelmu" },
-            { "term": "validasi", "plain": "memeriksa masukan sebelum dipakai model" }
+            {
+              "term": "API",
+              "plain": "pintu yang memungkinkan program lain memanggil modelmu"
+            },
+            {
+              "term": "validasi",
+              "plain": "memeriksa masukan sebelum dipakai model"
+            }
           ],
           "scene": [
-            { "who": "Rune", "text": "Modelmu bagus di notebook. Tapi program lain tidak bisa membuka notebook-mu." },
-            { "who": "Kamu", "text": "Jadi kita beri model sebuah pintu?" },
-            { "who": "Rune", "text": "Betul. Dan penjaga pintu yang memeriksa tiap tamu." }
+            {
+              "who": "Rune",
+              "text": "Modelmu hebat di notebook, tetapi perangkat IoT dan aplikasi lain tidak bisa membuka notebook-mu."
+            },
+            {
+              "who": "Rune",
+              "text": "Kita bungkus model bersama scaler-nya di balik pintu API plus penjaga validasi masukan!"
+            }
           ],
-          "guess": { "question": "Sensor mengirim suhu 900 (jelas salah). Apa yang sebaiknya dilakukan layanan?", "options": ["Menolak dengan pesan galat karena nilainya di luar rentang wajar", "Tetap memprediksi", "Mematikan model", "Mengubah 900 menjadi 0"], "correctIndex": 0, "reveal": "Mari kita lihat alurnya." },
-          "visual": { "type": "codeBlock", "lines": ["# kode contoh yang disederhanakan, bukan kode siap pakai", "def predict(request):", "    suhu = request['suhu']", "    getar = request['getar']", "    if not (0 <= suhu <= 150):", "        return {'galat': 'suhu di luar rentang'}", "    skor = model.predict([suhu, getar])", "    return {'skor': skor}"] },
+          "guess": {
+            "question": "Sensor rusak mengirim suhu 900°C (jauh di luar rentang wajar 0–150°C). Langkah terbaik layanan API?",
+            "options": [
+              "Tetap memprediksi seolah normal",
+              "Mematikan server selamanya",
+              "Menolak dengan pesan galat validasi",
+              "Mengganti diam-diam jadi nol"
+            ],
+            "correctIndex": 2,
+            "reveal": "Benar! Menolak masukan cacat dengan pesan galat jelas mencegah prediksi menyesatkan yang memicu aksi mesin keliru."
+          },
+          "visual": {
+            "type": "codeBlock",
+            "language": "python",
+            "lines": [
+              "# contoh ringkas endpoint layanan prediksi",
+              "def predict(request):",
+              "    suhu = request['suhu']",
+              "    getar = request['getar']",
+              "    if not (0 <= suhu <= 150):",
+              "        return {'galat': 'suhu di luar rentang'}",
+              "    skor = pipeline.predict([[suhu, getar]])",
+              "    return {'skor': float(skor[0])}"
+            ]
+          },
           "steps": [
-            { "text": "Layanan menerima permintaan berisi fitur: suhu dan getar.", "highlight": ["l3", "l4"] },
-            { "text": "Pertama validasi. Suhu wajar 0 sampai 150. Jika di luar itu, kembalikan galat.", "highlight": ["l5", "l6"] },
-            { "text": "Jika masukan valid, model menghitung skor.", "highlight": ["l7"] },
-            { "text": "Layanan mengirim jawaban berisi skor.", "highlight": ["l8"] },
-            { "text": "Kapasitas: jika satu permintaan butuh 50 ms, satu pekerja melayani 1.000 ÷ 50 = 20 permintaan per detik.", "highlight": [] },
-            { "text": "Dengan 3 pekerja yang berjalan bersamaan: 3 × 20 = 60 permintaan per detik (perkiraan disederhanakan).", "highlight": [] },
-            { "text": "Jadi layanan = pintu yang memeriksa masukan, memanggil model, dan mengirim jawaban.", "highlight": [] }
+            {
+              "text": "Layanan API menerima permintaan berisi fitur terstruktur: suhu dan getar.",
+              "highlight": [
+                "l3",
+                "l4"
+              ]
+            },
+            {
+              "text": "Langkah pertama adalah validasi: suhu di luar 0–150 langsung ditolak dengan galat jelas.",
+              "highlight": [
+                "l5",
+                "l6"
+              ]
+            },
+            {
+              "text": "Jika lolos, pipeline (scaler + model) menghitung skor tanpa training-serving skew.",
+              "highlight": [
+                "l7"
+              ]
+            },
+            {
+              "text": "Layanan lalu mengembalikan jawaban JSON rapi berisi skor prediksi.",
+              "highlight": [
+                "l8"
+              ]
+            },
+            {
+              "text": "Kapasitas: bila 1 permintaan butuh 50 ms, 1 pekerja melayani 1.000 ÷ 50 = 20 permintaan/detik.",
+              "highlight": []
+            },
+            {
+              "text": "Dengan 3 pekerja sekuensial paralel, kapasitas kasarnya 3 × 20 = 60 permintaan/detik.",
+              "highlight": []
+            }
           ],
           "practice": [
-            { "id": "t18c2p1", "type": "fillNumber", "question": "Satu permintaan butuh 40 ms. Berapa permintaan per detik untuk satu pekerja?", "answer": 25, "tolerance": 0, "unit": "", "why": "1.000 ÷ 40 = 25." },
-            { "id": "t18c2p2", "type": "fillNumber", "question": "Satu pekerja melayani 20 permintaan per detik. Berapa total untuk 4 pekerja bersamaan?", "answer": 80, "tolerance": 0, "unit": "", "why": "4 × 20 = 80 (perkiraan disederhanakan)." },
-            { "id": "t18c2p3", "type": "choice", "question": "Mengapa model dibungkus sebagai layanan dengan skema masukan yang jelas?", "options": ["Agar aplikasi lain bisa memanggil model lewat antarmuka yang jelas dengan masukan yang divalidasi", "Agar model tidak perlu dilatih", "Agar akurasi pasti naik", "Agar data tidak perlu dibersihkan"], "correctIndex": 0, "why": "API memisahkan pemanggil dari detail model dan memudahkan validasi." }
+            {
+              "id": "t18c2p1",
+              "type": "fillNumber",
+              "question": "Satu permintaan membutuhkan 40 ms. Berapa permintaan per detik untuk satu pekerja sekuensial?",
+              "answer": 25,
+              "tolerance": 0,
+              "unit": "req/s",
+              "hint": "Ingat 1 detik = 1.000 ms; bagi 1.000 dengan waktu satu permintaan.",
+              "why": "1.000 ÷ 40 = 25 permintaan per detik."
+            },
+            {
+              "id": "t18c2p2",
+              "type": "fillNumber",
+              "question": "Satu pekerja melayani 20 permintaan per detik. Berapa total perkiraan untuk 4 pekerja bersamaan?",
+              "answer": 80,
+              "tolerance": 0,
+              "unit": "req/s",
+              "hint": "Kalikan kapasitas satu pekerja dengan banyaknya pekerja yang berjalan paralel.",
+              "why": "4 × 20 = 80 permintaan per detik (perkiraan disederhanakan)."
+            },
+            {
+              "id": "t18c2p3",
+              "type": "choice",
+              "question": "Mengapa model sebaiknya dibungkus sebagai API dengan skema validasi masukan yang ketat?",
+              "options": [
+                "Agar pemanggil memakai antarmuka rapi dan input cacat tertahan",
+                "Agar model tidak perlu dilatih lagi di notebook",
+                "Agar akurasi bengkel otomatis menjadi 100%",
+                "Agar langkah pembersihan data dan scaler tidak perlu lagi disimpan di produksi"
+              ],
+              "correctIndex": 0,
+              "hint": "Pikirkan peran API sebagai pintu komunikasi standar sekaligus penjaga gerbang dari data sensor rusak.",
+              "why": "API memisahkan pemanggil dari detail internal model dan memastikan masukan divalidasi sebelum masuk ke pipeline."
+            }
           ],
-          "formula": { "lines": ["permintaan per detik per pekerja ≈ 1.000 ÷ waktu per permintaan (ms)"], "readAloud": "Seribu dibagi waktu satu permintaan dalam milidetik." },
-          "commonMistake": "Langsung memanggil model tanpa memvalidasi masukan.",
-          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa masukan perlu divalidasi sebelum masuk ke model?",
-          "reviewItems": [ { "id": "t18c2r1", "front": "Alur layanan prediksi?", "back": "Terima permintaan, validasi masukan, model menghitung, kirim jawaban." } ]
+          "formula": {
+            "lines": [
+              "throughput per pekerja ≈ 1.000 ÷ waktu per permintaan (ms)",
+              "alur API: terima → validasi skema → pipeline(scaler+model) → respons"
+            ],
+            "readAloud": "Seribu dibagi waktu satu permintaan dalam milidetik untuk throughput satu pekerja."
+          },
+          "commonMistake": "Langsung melempar angka mentah ke model tanpa validasi rentang maupun tanpa scaler data latih.",
+          "realTask": "Misi Bengkel Nyata (15 menit): Bungkus satu model scikit-learn + StandardScaler memakai Pipeline ke fungsi/endpoint FastAPI lokal yang menolak input suhu di luar rentang wajar dengan kode HTTP 422!",
+          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa masukan sensor harus divalidasi di gerbang API?",
+          "reviewItems": [
+            {
+              "id": "t18c2r1",
+              "front": "Alur sehat layanan prediksi API?",
+              "back": "Terima permintaan, validasi masukan, jalankan pipeline (scaler + model), kirim respons."
+            }
+          ]
         },
         {
           "chunkId": "t18c3",
           "title": "Memantau galat dan pergeseran data",
-          "goal": "Setelah ini kamu bisa menghitung tingkat galat dan pergeseran data (drift).",
+          "goal": "Setelah ini kamu bisa menghitung tingkat galat dan pergeseran data (data drift) dalam satuan SD.",
           "terms": [
-            { "term": "data drift", "plain": "data di produksi berubah dari data yang dipakai melatih" },
-            { "term": "ambang alarm", "plain": "batas yang kamu tetapkan; melewatinya memicu peringatan" }
+            {
+              "term": "data drift",
+              "plain": "distribusi data di produksi bergeser dari data yang dipakai melatih"
+            },
+            {
+              "term": "ambang alarm",
+              "plain": "batas yang kamu tetapkan; melewatinya memicu peringatan otomatis"
+            }
           ],
           "scene": [
-            { "who": "Rune", "text": "Layanan sudah berjalan. Tapi dunia terus berubah." },
-            { "who": "Rune", "text": "Sensor diganti, musim berubah, pabrik pindah. Datamu ikut bergeser." }
+            {
+              "who": "Rune",
+              "text": "Layanan sudah hidup dan hijau, tetapi dunia nyata terus bergeser diam-diam."
+            },
+            {
+              "who": "Rune",
+              "text": "Sensor diganti, musim berubah, mesin menua—tanpa ambang alarm data drift, modelmu memburuk tanpa ketahuan!"
+            }
           ],
-          "guess": { "question": "Data latih: suhu rata-rata 40 dengan SD 5. Di produksi, rata-rata menjadi 52. Berapa SD pergeserannya?", "options": ["2,4", "12", "1,3", "0,2"], "correctIndex": 0, "reveal": "Kita hitung." },
-          "visual": { "type": "bars", "items": [ { "id": "latih", "label": "Rata-rata data latih", "value": 40 }, { "id": "produksi", "label": "Rata-rata di produksi", "value": 52 } ] },
+          "guess": {
+            "question": "Data latih: suhu rata-rata 40 dengan SD 5. Di produksi, rata-rata naik ke 52. Berapa SD pergeserannya?",
+            "options": [
+              "2,4 SD",
+              "12 SD",
+              "1,3 SD",
+              "0,2 SD"
+            ],
+            "correctIndex": 0,
+            "reveal": "Benar! Selisih 52 − 40 = 12, dibagi SD latih 5 menghasilkan pergeseran 2,4 SD."
+          },
+          "visual": {
+            "type": "bars",
+            "items": [
+              {
+                "id": "latih",
+                "label": "Rata-rata data latih",
+                "value": 40
+              },
+              {
+                "id": "produksi",
+                "label": "Rata-rata di produksi",
+                "value": 52
+              }
+            ]
+          },
           "steps": [
-            { "text": "Selisih rata-rata: 52 − 40 = 12.", "highlight": ["latih", "produksi"] },
-            { "text": "Bandingkan dengan SD data latih (5): 12 ÷ 5 = 2,4.", "highlight": [] },
-            { "text": "Artinya rata-rata produksi bergeser 2,4 SD dari data latih.", "highlight": [] },
-            { "text": "Tetapkan ambang peringatanmu sendiri. Contoh: beri peringatan jika pergeseran lebih dari 2 SD. Di sini 2,4 > 2, jadi ada peringatan.", "highlight": [] },
-            { "text": "Tingkat galat: dari 1.200 permintaan, 36 gagal. 36 ÷ 1.200 = 3%.", "highlight": [] },
-            { "text": "Alarm menyala jika galat lebih dari 2%. Karena 3% > 2%, alarm menyala.", "highlight": [] },
-            { "text": "Jika yang gagal 24, galatnya tepat 2%. Itu tidak lebih dari 2%, jadi alarm tidak menyala.", "highlight": [] }
+            {
+              "text": "Hitung selisih rata-rata produksi terhadap data latih: 52 − 40 = 12.",
+              "highlight": [
+                "latih",
+                "produksi"
+              ]
+            },
+            {
+              "text": "Bagi selisih itu dengan SD data latih (5): 12 ÷ 5 = 2,4 SD.",
+              "highlight": []
+            },
+            {
+              "text": "Artinya distribusi suhu produksi mengalami data drift sejauh 2,4 SD.",
+              "highlight": [
+                "produksi"
+              ]
+            },
+            {
+              "text": "Jika ambang alarm ditetapkan pada lebih dari 2 SD, maka 2,4 > 2 memicu peringatan.",
+              "highlight": []
+            },
+            {
+              "text": "Cek juga tingkat galat: dari 1.200 permintaan, 36 gagal → 36 ÷ 1.200 = 3%.",
+              "highlight": []
+            },
+            {
+              "text": "Dengan ambang alarm galat > 2%, angka 3% menyalakan alarm, sedangkan tepat 2% belum.",
+              "highlight": []
+            }
           ],
           "practice": [
-            { "id": "t18c3p1", "type": "fillNumber", "question": "Data latih: rata-rata 10, SD 4. Produksi: rata-rata 18. Berapa SD pergeserannya?", "answer": 2, "tolerance": 0.001, "unit": "SD", "why": "(18 − 10) ÷ 4 = 2." },
-            { "id": "t18c3p2", "type": "fillNumber", "question": "Dari 1.500 permintaan, 45 gagal. Berapa tingkat galat dalam persen?", "answer": 3, "tolerance": 0.001, "unit": "%", "why": "45 ÷ 1.500 = 0,03 = 3%." },
-            { "id": "t18c3p3", "type": "choice", "question": "Dari 1.000 permintaan, 20 gagal. Alarm menyala jika galat lebih dari 2%. Hasilnya?", "options": ["Alarm tidak menyala: tepat 2% belum melewati ambang", "Alarm menyala", "Layanan pasti rusak", "Tidak bisa dihitung"], "correctIndex": 0, "why": "20 ÷ 1.000 = 2%. Ambangnya 'lebih dari 2%', jadi belum terlewati." }
+            {
+              "id": "t18c3p1",
+              "type": "fillNumber",
+              "question": "Data latih: rata-rata 10, SD 4. Di produksi rata-rata jadi 18. Berapa SD pergeserannya?",
+              "answer": 2,
+              "tolerance": 0.001,
+              "unit": "SD",
+              "hint": "Cari selisih antara rata-rata produksi dan rata-rata latih, lalu bagi dengan SD latih.",
+              "why": "(18 − 10) ÷ 4 = 8 ÷ 4 = 2 SD."
+            },
+            {
+              "id": "t18c3p2",
+              "type": "fillNumber",
+              "question": "Dari 1.500 permintaan API, 45 permintaan gagal. Berapa persen tingkat galatnya?",
+              "answer": 3,
+              "tolerance": 0.001,
+              "unit": "%",
+              "hint": "Bagi jumlah permintaan gagal dengan total permintaan, lalu kalikan 100%.",
+              "why": "45 ÷ 1.500 = 0,03 = 3%."
+            },
+            {
+              "id": "t18c3p3",
+              "type": "choice",
+              "question": "Dari 1.000 permintaan, 20 gagal. Aturan ambang alarm adalah 'menyala jika galat > 2%'. Apa hasilnya?",
+              "options": [
+                "Alarm menyala karena 20 gagal terlalu banyak",
+                "Belum menyala karena tepat 2% belum melewati batas > 2%",
+                "Layanan otomatis rollback ke versi lama dulu",
+                "Tingkat galat tidak dapat dihitung tanpa mengetahui rata-rata suhu produksi"
+              ],
+              "correctIndex": 1,
+              "hint": "Hitung 20 ÷ 1.000 dulu, lalu bandingkan dengan syarat 'lebih besar dari (>)' 2%.",
+              "why": "20 ÷ 1.000 = tepat 2%. Karena aturan ambang alarm adalah lebih besar dari 2%, alarm belum terpicu."
+            }
           ],
-          "formula": { "lines": ["pergeseran (SD) = (rata-rata produksi − rata-rata latih) ÷ SD latih", "tingkat galat = gagal ÷ total × 100"], "readAloud": "Selisih rata-rata dibagi simpangan baku data latih. Galat adalah yang gagal dibagi total, dikali seratus." },
-          "commonMistake": "Hanya memantau server hidup atau mati dan tidak memantau kualitas data dan hasil.",
-          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa data drift bisa membuat model memburuk diam-diam?",
+          "formula": {
+            "lines": [
+              "pergeseran (SD) = (rata-rata produksi − rata-rata latih) ÷ SD latih",
+              "tingkat galat (%) = gagal ÷ total × 100"
+            ],
+            "readAloud": "Selisih rata-rata dibagi simpangan baku data latih. Galat adalah yang gagal dibagi total dikali seratus."
+          },
+          "commonMistake": "Hanya memantau apakah server hidup dan lupa memantau data drift serta kualitas keluaran.",
+          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa data drift bisa merusak prediksi diam-diam?",
           "reviewItems": [
-            { "id": "t18c3r1", "front": "Apa itu data drift?", "back": "Distribusi data di produksi bergeser dari data latih." },
-            { "id": "t18c3r2", "front": "Rumus tingkat galat?", "back": "gagal ÷ total × 100" }
+            {
+              "id": "t18c3r1",
+              "front": "Apa itu data drift?",
+              "back": "Distribusi fitur masukan di produksi bergeser dari distribusi data latih."
+            },
+            {
+              "id": "t18c3r2",
+              "front": "Rumus tingkat galat (%)?",
+              "back": "gagal ÷ total × 100"
+            }
           ]
         },
         {
           "chunkId": "t18c4",
           "title": "Rilis aman dan rollback",
-          "goal": "Setelah ini kamu bisa memutuskan kapan mengembalikan versi model sebelumnya.",
+          "goal": "Setelah ini kamu bisa memakai registry model untuk memutuskan rollback cepat saat rilis bermasalah.",
           "terms": [
-            { "term": "registry model", "plain": "tempat menyimpan semua versi model beserta catatannya" },
-            { "term": "rollback", "plain": "mengembalikan versi sebelumnya yang masih tersimpan" }
+            {
+              "term": "registry model",
+              "plain": "lemari arsip yang menyimpan semua versi model beserta catatan metriknya"
+            },
+            {
+              "term": "rollback",
+              "plain": "mengembalikan layanan ke versi stabil sebelumnya yang tersimpan"
+            }
           ],
           "scene": [
-            { "who": "Rune", "text": "Versi 8 dirilis kemarin. Pagi ini galat produksi naik." },
-            { "who": "Kamu", "text": "Aku harus melatih ulang dari nol?" },
-            { "who": "Rune", "text": "Tidak. Versi 7 masih tersimpan." }
+            {
+              "who": "Rune",
+              "text": "Versi 8 baru dirilis kemarin malam. Pagi ini alarm menyala: galat produksi melompat tiga kali lipat!"
+            },
+            {
+              "who": "Kamu",
+              "text": "Haruskah aku melatih ulang dari nol dulu sementara pengguna terus kena error?"
+            },
+            {
+              "who": "Rune",
+              "text": "Jangan! Versi 7 masih rapi di registry model—pulihkan dulu lewat rollback, baru selidiki!"
+            }
           ],
-          "guess": { "question": "Galat v7 adalah 2% dan galat v8 adalah 6% dengan ambang 3%. Langkah tercepat?", "options": ["Kembalikan layanan ke v7", "Biarkan v8", "Hapus semua versi", "Latih ulang dari nol dulu"], "correctIndex": 0, "reveal": "Mari kita ikuti urutannya." },
-          "visual": { "type": "bars", "items": [ { "id": "v7", "label": "Galat v7 (%)", "value": 2 }, { "id": "v8", "label": "Galat v8 (%)", "value": 6 }, { "id": "batas", "label": "Ambang alarm (%)", "value": 3 } ] },
+          "guess": {
+            "question": "Galat v7 adalah 2%, sedangkan v8 yang baru dirilis melonjak ke 6% (ambang 3%). Langkah tercepat?",
+            "options": [
+              "Biarkan v8 sambil menyelidiki berjam-jam",
+              "Rollback layanan kembali ke v7",
+              "Hapus semua versi lama dari arsip",
+              "Naikkan ambang alarm jadi 10%"
+            ],
+            "correctIndex": 1,
+            "reveal": "Benar! Memulihkan layanan ke v7 menghentikan kerusakan bagi pengguna dalam hitungan detik, lalu v8 dibedah dengan tenang."
+          },
+          "visual": {
+            "type": "bars",
+            "items": [
+              {
+                "id": "v7",
+                "label": "Galat v7 (%)",
+                "value": 2
+              },
+              {
+                "id": "v8",
+                "label": "Galat v8 (%)",
+                "value": 6
+              },
+              {
+                "id": "batas",
+                "label": "Ambang alarm (%)",
+                "value": 3
+              }
+            ]
+          },
           "steps": [
-            { "text": "Registry menyimpan v6, v7, dan v8 beserta catatan metriknya.", "highlight": [] },
-            { "text": "Galat v7 adalah 2% dan galat v8 adalah 6%. Naik 6 − 2 = 4 poin, atau 6 ÷ 2 = 3 kali lipat.", "highlight": ["v7", "v8"] },
-            { "text": "Ambang alarm 3%. Karena 6% > 3%, v8 melewati ambang.", "highlight": ["v8", "batas"] },
-            { "text": "Langkah 1: kembalikan layanan ke v7 (rollback).", "highlight": [] },
-            { "text": "Langkah 2: pastikan galat turun kembali.", "highlight": [] },
-            { "text": "Langkah 3: baru selidiki v8: data, drift, atau bug. Lalu perbaiki dan rilis v9.", "highlight": [] },
-            { "text": "Jadi pulihkan dulu, selidiki kemudian, karena versi lama yang tersimpan memberi jalan kembali yang cepat.", "highlight": [] }
+            {
+              "text": "Registry model menyimpan artefak v6, v7, dan v8 lengkap bersama catatan metriknya.",
+              "highlight": []
+            },
+            {
+              "text": "Galat v7 hanya 2%, sedangkan v8 melonjak ke 6% (naik 4 poin atau 3 kali lipat).",
+              "highlight": [
+                "v7",
+                "v8"
+              ]
+            },
+            {
+              "text": "Ambang alarm adalah 3%. Karena 6% > 3%, v8 melanggar batas aman.",
+              "highlight": [
+                "v8",
+                "batas"
+              ]
+            },
+            {
+              "text": "Langkah 1: segera rollback layanan ke v7 yang sudah terbukti stabil.",
+              "highlight": [
+                "v7"
+              ]
+            },
+            {
+              "text": "Langkah 2: verifikasi di dasbor pemantauan bahwa tingkat galat turun kembali ke 2%.",
+              "highlight": []
+            },
+            {
+              "text": "Langkah 3: baru selidiki bug atau drift di v8 secara offline, perbaiki, lalu rilis v9.",
+              "highlight": []
+            }
           ],
           "practice": [
-            { "id": "t18c4p1", "type": "fillNumber", "question": "Galat v7 adalah 1% dan galat v8 adalah 4%. Berapa kali lipat kenaikannya?", "answer": 4, "tolerance": 0, "unit": "kali", "why": "4 ÷ 1 = 4." },
-            { "id": "t18c4p2", "type": "choice", "question": "Ambang alarm 5%. Galat versi baru 7%. Keputusannya?", "options": ["Rollback ke versi sebelumnya lalu selidiki", "Biarkan saja", "Naikkan ambang menjadi 8%", "Hapus versi lama"], "correctIndex": 0, "why": "7% melewati ambang 5%. Pulihkan dulu agar layanan aman." },
-            { "id": "t18c4p3", "type": "order", "question": "Urutkan langkah menangani rilis yang bermasalah.", "items": ["Alarm menyala: galat melewati ambang", "Kembalikan layanan ke versi sebelumnya", "Pastikan galat turun kembali", "Selidiki penyebab di versi baru"], "why": "Pulihkan layanan dulu, lalu cari penyebabnya." }
+            {
+              "id": "t18c4p1",
+              "type": "fillNumber",
+              "question": "Galat v7 adalah 1% dan galat v8 adalah 4%. Berapa kali lipat kenaikannya?",
+              "answer": 4,
+              "tolerance": 0,
+              "unit": "kali",
+              "hint": "Bagi tingkat galat versi baru dengan tingkat galat versi lama.",
+              "why": "4% ÷ 1% = 4 kali lipat."
+            },
+            {
+              "id": "t18c4p2",
+              "type": "choice",
+              "question": "Ambang alarm disetel 5% dan rilis baru memicu galat 7%. Keputusan operasional paling tepat?",
+              "options": [
+                "Biarkan versi baru sambil tunggu turun",
+                "Naikkan ambang alarm menjadi 10%",
+                "Rollback ke versi stabil sebelumnya, lalu selidiki",
+                "Hapus seluruh versi lama dari registry model agar tidak membingungkan tim"
+              ],
+              "correctIndex": 2,
+              "hint": "Utamakan keselamatan pengguna terlebih dahulu sebelum melakukan penyelidikan teknis.",
+              "why": "Galat 7% melewati batas 5%; segera rollback untuk memulihkan layanan, baru bedah penyebabnya."
+            },
+            {
+              "id": "t18c4p3",
+              "type": "order",
+              "question": "Urutkan prosedur menangani rilis model yang bermasalah di produksi.",
+              "items": [
+                "Alarm menyala: galat melewati ambang aman",
+                "Rollback layanan ke versi sebelumnya di registry model",
+                "Pastikan grafik galat turun kembali normal",
+                "Selidiki penyebab di versi baru secara terisolasi"
+              ],
+              "hint": "Ingat prinsip emas produksi: deteksi → pulihkan dulu → pastikan aman → baru investigasi.",
+              "why": "Pulihkan layanan ke versi stabil lebih dulu agar pengguna terlindungi, baru cari akar masalahnya."
+            }
           ],
-          "formula": { "lines": ["jika galat > ambang setelah rilis → rollback ke versi sebelumnya yang tersimpan → selidiki"], "readAloud": "Bila galat melewati ambang setelah rilis, kembalikan versi sebelumnya, baru selidiki penyebabnya." },
-          "commonMistake": "Mempertahankan versi baru sambil menyelidiki, padahal pengguna terus terkena galat.",
-          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa kita pulihkan dulu sebelum menyelidiki?",
-          "reviewItems": [ { "id": "t18c4r1", "front": "Apa itu rollback?", "back": "Mengembalikan versi model sebelumnya yang masih tersimpan, lalu menyelidiki masalahnya." } ]
+          "formula": {
+            "lines": [
+              "jika galat > ambang setelah rilis → rollback lewat registry model → verifikasi → selidiki"
+            ],
+            "readAloud": "Bila galat melewati ambang setelah rilis, lakukan rollback ke versi stabil, lalu selidiki."
+          },
+          "commonMistake": "Membiarkan versi rusak tetap aktif di produksi selama berjam-jam sambil mencari bug.",
+          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa kita wajib pulihkan dulu sebelum menyelidiki bug?",
+          "reviewItems": [
+            {
+              "id": "t18c4r1",
+              "front": "Apa itu rollback dan peran registry model?",
+              "back": "Mengembalikan versi model stabil sebelumnya yang tersimpan di registry model sebelum menyelidiki bug versi baru."
+            }
+          ]
         }
       ]
     },
@@ -155,168 +608,770 @@
           "title": "Ukuran model dalam byte",
           "goal": "Setelah ini kamu bisa menghitung ukuran bobot model dari jumlah parameternya.",
           "terms": [
-            { "term": "parameter", "plain": "angka yang dipelajari model" },
-            { "term": "byte", "plain": "satuan ukuran data; 1 KB = 1.000 byte dalam pelajaran ini" },
-            { "term": "float32", "plain": "angka desimal yang memakai 4 byte" }
+            {
+              "term": "parameter",
+              "plain": "angka bobot dan bias yang dipelajari model"
+            },
+            {
+              "term": "byte",
+              "plain": "satuan ukuran data; 1 KB = 1.000 byte dalam pelajaran ini"
+            },
+            {
+              "term": "float32",
+              "plain": "angka desimal 32-bit yang memakai 4 byte"
+            }
           ],
           "scene": [
-            { "who": "Rune", "text": "Mikrokontroler seperti ransel kecil. Ruangnya sangat terbatas." },
-            { "who": "Rune", "text": "Sebelum memasukkan model, kita ukur dulu berapa besarnya." }
+            {
+              "who": "Rune",
+              "text": "Mikrokontroler seperti ransel petualang mungil—ruangnya hanya ratusan kilobyte!"
+            },
+            {
+              "who": "Rune",
+              "text": "Sebelum melatih model besar, hitung dulu berapa byte ukuran bobotnya."
+            }
           ],
-          "guess": { "question": "Model punya 10.000 parameter float32. Berapa byte ukuran bobotnya?", "options": ["40.000", "10.000", "20.000", "80.000"], "correctIndex": 0, "reveal": "Kita hitung." },
-          "visual": { "type": "bars", "items": [ { "id": "mA", "label": "Model A (KB)", "value": 20 }, { "id": "mB", "label": "Model B (KB)", "value": 80 }, { "id": "mC", "label": "Model C (KB)", "value": 400 } ] },
+          "guess": {
+            "question": "Model punya 10.000 parameter dalam format float32 (4 byte). Berapa byte ukuran bobotnya?",
+            "options": [
+              "10.000 byte",
+              "20.000 byte",
+              "40.000 byte",
+              "80.000 byte"
+            ],
+            "correctIndex": 2,
+            "reveal": "Benar! Setiap parameter float32 memakan 4 byte, sehingga 10.000 × 4 = 40.000 byte (40 KB)."
+          },
+          "visual": {
+            "type": "bars",
+            "items": [
+              {
+                "id": "mA",
+                "label": "Model A: 5k param (KB)",
+                "value": 20
+              },
+              {
+                "id": "mB",
+                "label": "Model B: 20k param (KB)",
+                "value": 80
+              },
+              {
+                "id": "mC",
+                "label": "Model C: 100k param (KB)",
+                "value": 400
+              }
+            ]
+          },
           "steps": [
-            { "text": "Tiap parameter float32 memakai 4 byte.", "highlight": [] },
-            { "text": "Ukuran = jumlah parameter × 4 byte.", "highlight": [] },
-            { "text": "Model A: 5.000 × 4 = 20.000 byte = 20 KB.", "highlight": ["mA"] },
-            { "text": "Model B: 20.000 × 4 = 80.000 byte = 80 KB.", "highlight": ["mB"] },
-            { "text": "Model C: 100.000 × 4 = 400.000 byte = 400 KB.", "highlight": ["mC"] },
-            { "text": "Jika ruang model di perangkat contoh adalah 256 KB, Model A dan B muat, tetapi Model C tidak.", "highlight": ["mA", "mB", "mC"] },
-            { "text": "Jadi hitung ukuran sebelum berusaha memasukkan model ke perangkat.", "highlight": [] }
+            {
+              "text": "Setiap parameter float32 membutuhkan 4 byte penyimpanan.",
+              "highlight": []
+            },
+            {
+              "text": "Rumusnya: ukuran (byte) = jumlah parameter × 4 byte.",
+              "highlight": []
+            },
+            {
+              "text": "Model A: 5.000 × 4 = 20.000 byte = 20 KB.",
+              "highlight": [
+                "mA"
+              ]
+            },
+            {
+              "text": "Model B: 20.000 × 4 = 80.000 byte = 80 KB.",
+              "highlight": [
+                "mB"
+              ]
+            },
+            {
+              "text": "Model C: 100.000 × 4 = 400.000 byte = 400 KB.",
+              "highlight": [
+                "mC"
+              ]
+            },
+            {
+              "text": "Pada flash contoh 256 KB, Model A dan B muat, sedangkan Model C meluber.",
+              "highlight": [
+                "mA",
+                "mB",
+                "mC"
+              ]
+            }
           ],
           "practice": [
-            { "id": "t19c1p1", "type": "fillNumber", "question": "Model punya 30.000 parameter float32. Berapa byte ukuran bobotnya?", "answer": 120000, "tolerance": 0, "unit": "byte", "why": "30.000 × 4 = 120.000." },
-            { "id": "t19c1p2", "type": "fillNumber", "question": "Ukuran bobot 250.000 byte. Berapa KB (1 KB = 1.000 byte)?", "answer": 250, "tolerance": 0, "unit": "KB", "why": "250.000 ÷ 1.000 = 250." },
-            { "id": "t19c1p3", "type": "choice", "question": "Ruang model di perangkat adalah 100 KB. Model float32 mana yang muat?", "options": ["20.000 parameter (80 KB)", "30.000 parameter (120 KB)", "50.000 parameter (200 KB)", "100.000 parameter (400 KB)"], "correctIndex": 0, "why": "Hanya 80 KB yang kurang dari 100 KB." }
+            {
+              "id": "t19c1p1",
+              "type": "fillNumber",
+              "question": "Model punya 30.000 parameter float32. Berapa byte ukuran bobotnya?",
+              "answer": 120000,
+              "tolerance": 0,
+              "unit": "byte",
+              "hint": "Kalikan jumlah parameter dengan 4 byte per parameter float32.",
+              "why": "30.000 × 4 = 120.000 byte."
+            },
+            {
+              "id": "t19c1p2",
+              "type": "fillNumber",
+              "question": "Ukuran bobot 250.000 byte. Berapa KB (gunakan 1 KB = 1.000 byte)?",
+              "answer": 250,
+              "tolerance": 0,
+              "unit": "KB",
+              "hint": "Bagi jumlah byte dengan 1.000 untuk mengubah ke KB.",
+              "why": "250.000 ÷ 1.000 = 250 KB."
+            },
+            {
+              "id": "t19c1p3",
+              "type": "choice",
+              "question": "Ruang flash tersisa di mikrokontroler adalah 100 KB. Model float32 manakah yang muat?",
+              "options": [
+                "30.000 param (120 KB)",
+                "20.000 parameter (80 KB)",
+                "50.000 param (200 KB)",
+                "100.000 parameter (ukuran 400 KB)"
+              ],
+              "correctIndex": 1,
+              "hint": "Kalikan jumlah parameter dengan 4 byte lalu ubah ke KB; pilih yang tidak melebihi 100 KB.",
+              "why": "20.000 × 4 byte = 80 KB, satu-satunya yang ≤ 100 KB."
+            }
           ],
-          "formula": { "lines": ["ukuran (byte) = jumlah parameter × byte per parameter", "float32 = 4 byte per parameter"], "readAloud": "Ukuran sama dengan jumlah parameter dikali byte per parameter." },
-          "commonMistake": "Mengira ukuran model sama dengan jumlah parameternya, lupa mengalikan dengan byte per parameter.",
-          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa kita menghitung ukuran model sebelum memasukkannya ke perangkat?",
-          "reviewItems": [ { "id": "t19c1r1", "front": "Rumus ukuran bobot model?", "back": "jumlah parameter × byte per parameter (float32 = 4 byte)" } ]
+          "formula": {
+            "lines": [
+              "ukuran (byte) = jumlah parameter × byte per parameter",
+              "float32 = 4 byte · 1 KB = 1.000 byte"
+            ],
+            "readAloud": "Ukuran sama dengan jumlah parameter dikali byte per parameter."
+          },
+          "commonMistake": "Menyamakan jumlah parameter dengan ukuran byte dan lupa mengalikan 4 untuk float32.",
+          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa kita menghitung ukuran byte model sebelum memasangnya ke chip?",
+          "reviewItems": [
+            {
+              "id": "t19c1r1",
+              "front": "Rumus ukuran bobot model float32?",
+              "back": "Jumlah parameter × 4 byte."
+            }
+          ]
         },
         {
           "chunkId": "t19c2",
-          "title": "Kuantisasi int8: dari 4 byte jadi 1 byte",
-          "goal": "Setelah ini kamu bisa menghitung ukuran setelah kuantisasi dan menjelaskan kehilangan ketelitiannya.",
+          "title": "Kuantisasi int8: Palet Piksel 4 byte jadi 1 byte",
+          "goal": "Setelah ini kamu bisa menghitung ukuran int8, skala pemetaan, dan memahami konversi LiteRT INT8.",
           "terms": [
-            { "term": "kuantisasi", "plain": "menyimpan angka dengan lebih sedikit bit" },
-            { "term": "int8", "plain": "bilangan bulat 8 bit, memakai 1 byte" },
-            { "term": "skala", "plain": "angka pengali untuk mengubah bilangan bulat kembali ke perkiraan desimal" }
+            {
+              "term": "kuantisasi",
+              "plain": "menyimpan bobot dengan lebih sedikit bit seperti palet warna pixel-art"
+            },
+            {
+              "term": "int8",
+              "plain": "bilangan bulat 8-bit (−128 sampai 127), hanya memakai 1 byte"
+            },
+            {
+              "term": "skala",
+              "plain": "pengali untuk memetakan bilangan bulat int8 kembali ke perkiraan desimal"
+            }
           ],
           "scene": [
-            { "who": "Rune", "text": "Menulis angka dengan banyak digit memakan tempat." },
-            { "who": "Rune", "text": "Kuantisasi menulisnya dengan lebih sedikit digit, dengan ketelitian yang sedikit berkurang." }
+            {
+              "who": "Rune",
+              "text": "Bayangkan melukis sprite dungeon! Lukisan 32-bit punya jutaan warna halus tetapi file-nya raksasa."
+            },
+            {
+              "who": "Rune",
+              "text": "Game retro 8-bit memetakan warna ke palet 256 warna (int8): file menyusut 4×, bentuk sprite tetap tajam—itulah kuantisasi!"
+            }
           ],
-          "guess": { "question": "50.000 parameter diubah dari float32 ke int8. Berapa byte sekarang?", "options": ["50.000", "200.000", "100.000", "25.000"], "correctIndex": 0, "reveal": "Kita hitung dan lihat bagaimana angkanya dipetakan." },
-          "visual": { "type": "bars", "items": [ { "id": "f32", "label": "float32 (byte)", "value": 200000 }, { "id": "i8", "label": "int8 (byte)", "value": 50000 } ] },
+          "guess": {
+            "question": "Model 50.000 parameter dikuantisasi dari float32 (4 byte) ke int8 (1 byte). Ukuran bobotnya menyusut dari 200.000 byte menjadi...",
+            "options": [
+              "50.000 byte",
+              "100.000 byte",
+              "200.000 byte",
+              "25.000 byte"
+            ],
+            "correctIndex": 0,
+            "reveal": "Benar! Dari 4 byte turun menjadi 1 byte per parameter memangkas ukuran bobot tepat 4×: 50.000 × 1 = 50.000 byte (50 KB)."
+          },
+          "visual": {
+            "type": "codeBlock",
+            "language": "python",
+            "lines": [
+              "# Konversi Post-Training Quantization INT8 di LiteRT / TFLite",
+              "import tensorflow as tf",
+              "converter = tf.lite.TFLiteConverter.from_keras_model(model)",
+              "converter.optimizations = [tf.lite.Optimize.DEFAULT]",
+              "converter.representative_dataset = rep_dataset_gen",
+              "converter.target_spec.supported_ops = [",
+              "    tf.lite.OpsSet.TFLITE_BUILTINS_INT8",
+              "]",
+              "model_int8 = converter.convert()   # bobot 4x lebih kecil!"
+            ]
+          },
           "steps": [
-            { "text": "float32 memakai 4 byte dan int8 memakai 1 byte. Untuk 50.000 parameter: 200.000 byte menjadi 50.000 byte.", "highlight": ["f32", "i8"] },
-            { "text": "Ukuran jadi 4 kali lebih kecil.", "highlight": ["i8"] },
-            { "text": "Cara memetakan (versi disederhanakan): skala = nilai mutlak terbesar ÷ 127. Misalnya terbesar 2,54, maka skala = 2,54 ÷ 127 = 0,02.", "highlight": [] },
-            { "text": "Bobot 1,00 menjadi 1,00 ÷ 0,02 = 50. Saat dipakai, dibaca 50 × 0,02 = 1,00. Tepat.", "highlight": [] },
-            { "text": "Bobot 0,013 menjadi 0,013 ÷ 0,02 = 0,65, dibulatkan ke 1. Dibaca 1 × 0,02 = 0,02. Galatnya 0,007.", "highlight": [] },
-            { "text": "Selisih kecil per bobot, tetapi jika banyak, hasil model bisa sedikit berubah. Karena itu akurasi harus dicek lagi.", "highlight": [] }
+            {
+              "text": "Seperti palet warna pixel-art, kuantisasi int8 memetakan angka desimal ke 256 tingkat bulat (1 byte).",
+              "highlight": []
+            },
+            {
+              "text": "50.000 parameter float32 (200 KB) menyusut 4× menjadi 50 KB dalam format int8.",
+              "highlight": [
+                "l9"
+              ]
+            },
+            {
+              "text": "Skala simetris: skala = max(|w|) ÷ 127. Jika max 2,54 → skala = 0,02.",
+              "highlight": []
+            },
+            {
+              "text": "Bobot 1,00 → 1,00 ÷ 0,02 = 50 (tepat). Bobot 0,013 → 0,65 dibulatkan 1 → dibaca 0,02 (galat 0,007).",
+              "highlight": []
+            },
+            {
+              "text": "Di LiteRT/TFLite, aktifkan Optimize.DEFAULT dan berikan representative_dataset kalibrasi.",
+              "highlight": [
+                "l4",
+                "l5"
+              ]
+            },
+            {
+              "text": "Lalu kunci operasi ke TFLITE_BUILTINS_INT8 sebelum memanggil converter.convert().",
+              "highlight": [
+                "l6",
+                "l7",
+                "l9"
+              ]
+            },
+            {
+              "text": "Karena pembulatan menimbulkan selisih kecil, selalu uji ulang akurasi model_int8!",
+              "highlight": []
+            }
           ],
           "practice": [
-            { "id": "t19c2p1", "type": "fillNumber", "question": "Model 80.000 parameter dikuantisasi ke int8. Berapa byte ukurannya?", "answer": 80000, "tolerance": 0, "unit": "byte", "why": "80.000 × 1 = 80.000." },
-            { "id": "t19c2p2", "type": "fillNumber", "question": "Nilai mutlak terbesar 1,27. Berapa skala = 1,27 ÷ 127?", "answer": 0.01, "tolerance": 0.0001, "unit": "", "why": "1,27 ÷ 127 = 0,01." },
-            { "id": "t19c2p3", "type": "fillNumber", "question": "Dengan skala 0,01, berapa bilangan bulat untuk bobot 0,50?", "answer": 50, "tolerance": 0, "unit": "", "why": "0,50 ÷ 0,01 = 50." }
+            {
+              "id": "t19c2p1",
+              "type": "fillNumber",
+              "question": "Model 80.000 parameter dikuantisasi ke int8 (1 byte). Berapa byte ukuran bobotnya?",
+              "answer": 80000,
+              "tolerance": 0,
+              "unit": "byte",
+              "hint": "Setiap parameter int8 memakan tepat 1 byte.",
+              "why": "80.000 × 1 = 80.000 byte (80 KB)."
+            },
+            {
+              "id": "t19c2p2",
+              "type": "fillNumber",
+              "question": "Nilai mutlak bobot terbesar adalah 1,27. Berapa skala = 1,27 ÷ 127?",
+              "answer": 0.01,
+              "tolerance": 0.0001,
+              "unit": "",
+              "hint": "Perhatikan bahwa 1,27 adalah 127 yang digeser dua angka desimal ke kiri.",
+              "why": "1,27 ÷ 127 = 0,01."
+            },
+            {
+              "id": "t19c2p3",
+              "type": "fillNumber",
+              "question": "Dengan skala 0,01, berapa bilangan bulat int8 untuk bobot 0,50?",
+              "answer": 50,
+              "tolerance": 0,
+              "unit": "",
+              "hint": "Bagi nilai bobot dengan skala 0,01 lalu bulatkan.",
+              "why": "0,50 ÷ 0,01 = 50."
+            },
+            {
+              "id": "t19c2p4",
+              "type": "sliderChallenge",
+              "prompt": "Lab Palet Kuantisasi: geser bit presisi dari 32-bit ke 8-bit INT8, amati palet pixel-art tetap terbaca sementara ukuran model menyusut 4×!",
+              "question": "Kompres model di Lab Kuantisasi hingga muat di memori flash!",
+              "labId": "quant",
+              "params": {
+                "targetBits": 8
+              },
+              "targetLabel": "Turunkan presisi ke INT8 agar ukuran model ≤ kapasitas flash",
+              "hint": "Geser format bit dari FP32 (4 byte) menuju INT8 (1 byte) dan perhatikan indikator muat di flash.",
+              "why": "Kuantisasi INT8 memotong ukuran bobot 4× dan mempercepat inferensi integer dengan sedikit galat pembulatan."
+            }
           ],
-          "formula": { "lines": ["skala = nilai mutlak terbesar ÷ 127", "bobot int = pembulatan (bobot ÷ skala)", "bobot ≈ bobot int × skala"], "readAloud": "Bagi bobot dengan skala lalu bulatkan. Untuk memakainya, kalikan kembali dengan skala." },
-          "commonMistake": "Mengira kuantisasi tidak mengubah hasil model sama sekali. Ada kehilangan ketelitian.",
-          "summaryPrompt": "Jelaskan dengan kata-katamu: dari mana datangnya selisih kecil 0,007 pada bobot 0,013?",
+          "formula": {
+            "lines": [
+              "skala = max(|w|) ÷ 127; w_int = round(w ÷ skala)",
+              "w ≈ w_int × skala · hemat 4× (float32 → int8)"
+            ],
+            "readAloud": "Bagi bobot dengan skala lalu bulatkan. Untuk memakainya, kalikan kembali dengan skala."
+          },
+          "commonMistake": "Mengira kuantisasi tanpa biaya ketelitian sama sekali; selalu cek ulang akurasi pasca-kuantisasi.",
+          "realTask": "Misi Bengkel Nyata (15 menit): Konversi satu model klasifikasi kecil ke file LiteRT (.tflite) FP32 dan INT8 di Python/Colab, bandingkan ukuran KB keduanya, lalu ukur selisih akurasi pada 50 contoh validasi!",
+          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa kuantisasi int8 mirip palet warna pixel-art 8-bit?",
           "reviewItems": [
-            { "id": "t19c2r1", "front": "Berapa kali lebih kecil ukuran bobot int8 dibanding float32?", "back": "Sekitar 4 kali (4 byte menjadi 1 byte)." },
-            { "id": "t19c2r2", "front": "Mengapa akurasi dicek lagi setelah kuantisasi?", "back": "Pembulatan menimbulkan selisih kecil yang bisa mengubah hasil." }
+            {
+              "id": "t19c2r1",
+              "front": "Berapa kali lipat penghematan ukuran int8 dibanding float32?",
+              "back": "Sekitar 4 kali lebih kecil (4 byte menjadi 1 byte)."
+            },
+            {
+              "id": "t19c2r2",
+              "front": "Mengapa akurasi wajib dicek lagi pasca-kuantisasi?",
+              "back": "Pembulatan ke bilangan bulat int8 menimbulkan selisih kecil yang bisa menggeser prediksi."
+            }
           ]
         },
         {
           "chunkId": "t19c3",
           "title": "Representative dataset dan cek akurasi",
-          "goal": "Setelah ini kamu bisa menjelaskan fungsi representative dataset dan menilai penurunan akurasi.",
+          "goal": "Setelah ini kamu bisa menjelaskan fungsi representative dataset dan menilai galat pemotongan (clipping).",
           "terms": [
-            { "term": "aktivasi", "plain": "nilai yang dihasilkan tiap lapisan saat model bekerja" },
-            { "term": "representative dataset", "plain": "contoh data tipikal untuk memperkirakan rentang nilai aktivasi" },
-            { "term": "quantization-aware training", "plain": "melatih model sambil memperhitungkan efek kuantisasi" }
+            {
+              "term": "aktivasi",
+              "plain": "nilai keluaran sementara tiap lapisan saat model bekerja"
+            },
+            {
+              "term": "representative dataset",
+              "plain": "contoh data tipikal untuk memperkirakan rentang nilai aktivasi"
+            },
+            {
+              "term": "quantization-aware training",
+              "plain": "melatih model sambil mensimulasikan pembulatan kuantisasi"
+            }
           ],
           "scene": [
-            { "who": "Rune", "text": "Bobot tetap, jadi mudah dipetakan." },
-            { "who": "Rune", "text": "Tapi aktivasi berubah tiap data masuk. Kita harus tahu seberapa besar kira-kira nilainya." }
+            {
+              "who": "Rune",
+              "text": "Bobot model nilainya tetap, jadi rentangnya langsung ketahuan."
+            },
+            {
+              "who": "Rune",
+              "text": "Tetapi aktivasi berubah-ubah tergantung data masuk—konverter butuh representative dataset untuk menaksir batas atas dan bawahnya!"
+            }
           ],
-          "guess": { "question": "Rentang aktivasi diperkirakan 0 sampai 6. Pada data baru muncul nilai 9. Apa yang terjadi?", "options": ["Nilai dipotong ke batas atas (6)", "Nilai tetap 9", "Model berhenti", "Nilai menjadi 0"], "correctIndex": 0, "reveal": "Kita lihat penjelasannya." },
+          "guess": {
+            "question": "Rentang aktivasi diperkirakan 0 sampai 6. Di lapangan muncul nilai aktivasi 9. Apa yang terjadi?",
+            "options": [
+              "Nilai tetap tersimpan 9",
+              "Nilai dipotong ke batas atas 6",
+              "Mikrokontroler langsung rusak",
+              "Nilai otomatis menjadi 0"
+            ],
+            "correctIndex": 1,
+            "reveal": "Benar! Nilai yang melampaui rentang kalibrasi dipotong (clipped) ke batas atas 6, menimbulkan galat 9 − 6 = 3."
+          },
+          "visual": {
+            "type": "bars",
+            "items": [
+              {
+                "id": "batas",
+                "label": "Batas atas kalibrasi",
+                "value": 6
+              },
+              {
+                "id": "aman",
+                "label": "Aktivasi normal (aman)",
+                "value": 4
+              },
+              {
+                "id": "asli",
+                "label": "Aktivasi ekstrem asli",
+                "value": 9
+              },
+              {
+                "id": "potong",
+                "label": "Hasil terpotong (clipped)",
+                "value": 6
+              }
+            ]
+          },
           "steps": [
-            { "text": "Untuk memetakan aktivasi ke int8, konverter perlu tahu rentang nilainya.", "highlight": [] },
-            { "text": "Karena itu kita beri representative dataset: contoh data tipikal dan beragam.", "highlight": [] },
-            { "text": "Anggap rentang yang diperkirakan adalah 0 sampai 6.", "highlight": [] },
-            { "text": "Nilai 4 aman. Nilai 9 melewati batas, jadi dipotong ke 6. Galatnya 9 − 6 = 3 (versi disederhanakan).", "highlight": [] },
-            { "text": "Jika contohmu kurang beragam, rentang meleset dan lebih banyak nilai terpotong.", "highlight": [] },
-            { "text": "Cek akurasi: float32 92%, int8 88%. Turun 4 poin.", "highlight": [] },
-            { "text": "Bila penurunan melewati batas yang kamu tetapkan, coba contoh data yang lebih beragam atau quantization-aware training.", "highlight": [] }
+            {
+              "text": "Untuk memetakan aktivasi ke int8, konverter perlu tahu rentang nilai tipikalnya.",
+              "highlight": []
+            },
+            {
+              "text": "Kita berikan representative dataset: ratusan contoh beragam yang mewakili kondisi lapangan.",
+              "highlight": []
+            },
+            {
+              "text": "Misal kalibrasi menetapkan batas atas 6. Nilai normal 4 masuk aman tanpa potong.",
+              "highlight": [
+                "batas",
+                "aman"
+              ]
+            },
+            {
+              "text": "Bila muncul puncak 9, nilainya terpotong ke 6 sehingga muncul galat 9 − 6 = 3.",
+              "highlight": [
+                "asli",
+                "potong"
+              ]
+            },
+            {
+              "text": "Contoh kalibrasi yang sempit membuat banyak nilai lapangan terpotong dan merusak akurasi.",
+              "highlight": []
+            },
+            {
+              "text": "Jika akurasi turun melewati toleransi (misal 92% → 88%), perkaya contoh atau pakai quantization-aware training.",
+              "highlight": []
+            }
           ],
           "practice": [
-            { "id": "t19c3p1", "type": "fillNumber", "question": "Akurasi float32 94% dan akurasi int8 91%. Berapa poin penurunannya?", "answer": 3, "tolerance": 0, "unit": "poin", "why": "94 − 91 = 3." },
-            { "id": "t19c3p2", "type": "fillNumber", "question": "Rentang yang diperkirakan sampai 6. Nilai 10 muncul dan dipotong ke 6. Berapa galatnya?", "answer": 4, "tolerance": 0, "unit": "", "why": "10 − 6 = 4." },
-            { "id": "t19c3p3", "type": "choice", "question": "Representative dataset yang baik berisi...", "options": ["Contoh data nyata yang beragam, mirip data di perangkat", "Satu contoh saja", "Data acak yang tidak berkaitan", "Seluruh data uji akhir"], "correctIndex": 0, "why": "Agar rentang aktivasi yang diperkirakan sesuai dengan data sungguhan." }
+            {
+              "id": "t19c3p1",
+              "type": "fillNumber",
+              "question": "Akurasi float32 adalah 94% dan akurasi int8 adalah 91%. Berapa poin penurunannya?",
+              "answer": 3,
+              "tolerance": 0,
+              "unit": "poin",
+              "hint": "Kurangi akurasi sebelum kuantisasi dengan akurasi sesudah kuantisasi.",
+              "why": "94 − 91 = 3 poin."
+            },
+            {
+              "id": "t19c3p2",
+              "type": "fillNumber",
+              "question": "Batas atas rentang aktivasi adalah 6. Nilai 10 muncul dan terpotong ke 6. Berapa galatnya?",
+              "answer": 4,
+              "tolerance": 0,
+              "unit": "",
+              "hint": "Hitung selisih antara nilai asli dan nilai hasil pemotongan.",
+              "why": "10 − 6 = 4."
+            },
+            {
+              "id": "t19c3p3",
+              "type": "choice",
+              "question": "Kriteria paling tepat untuk menyusun representative dataset saat kalibrasi LiteRT INT8 adalah...",
+              "options": [
+                "Satu contoh saja diulang seratus kali",
+                "Sampel nyata yang beragam mewakili kondisi perangkat",
+                "Angka acak tanpa kaitan dengan sensor",
+                "Seluruh himpunan data uji akhir agar metrik laporan akhir terlihat lebih tinggi"
+              ],
+              "correctIndex": 1,
+              "hint": "Konverter perlu melihat variasi ekstrem yang benar-benar akan ditemui di lapangan (tanpa menyentuh data uji).",
+              "why": "Contoh nyata yang beragam dari data latih/kalibrasi menghasilkan estimasi rentang aktivasi akurat tanpa membocorkan data uji."
+            }
           ],
-          "formula": { "lines": ["penurunan akurasi (poin) = akurasi float32 − akurasi int8", "jika penurunan melewati batas: perbaiki representative dataset atau coba QAT"], "readAloud": "Penurunan akurasi sama dengan akurasi sebelum dikurangi akurasi sesudah kuantisasi." },
-          "commonMistake": "Memakai satu atau dua contoh saja sebagai representative dataset.",
-          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa rentang aktivasi perlu diperkirakan dari data tipikal?",
-          "reviewItems": [ { "id": "t19c3r1", "front": "Fungsi representative dataset?", "back": "Memperkirakan rentang nilai aktivasi agar bisa dikuantisasi ke int8." } ]
+          "formula": {
+            "lines": [
+              "penurunan akurasi (poin) = akurasi float32 − akurasi int8",
+              "jika turun terlalu besar: perkaya representative dataset atau pakai QAT"
+            ],
+            "readAloud": "Penurunan akurasi sama dengan akurasi sebelum dikurangi akurasi sesudah kuantisasi."
+          },
+          "commonMistake": "Hanya memberi 1–2 contoh seragam sebagai representative dataset atau memakai data uji untuk kalibrasi.",
+          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa representative dataset harus beragam seperti kondisi nyata?",
+          "reviewItems": [
+            {
+              "id": "t19c3r1",
+              "front": "Fungsi representative dataset pada kuantisasi?",
+              "back": "Memperkirakan rentang nilai aktivasi dari sampel nyata beragam agar pemetaan ke int8 akurat."
+            }
+          ]
         },
         {
           "chunkId": "t19c4",
           "title": "Pruning: membuang bobot kecil",
-          "goal": "Setelah ini kamu bisa memangkas bobot kecil dan menghitung tingkat sparsity.",
+          "goal": "Setelah ini kamu bisa memangkas bobot kecil, menghitung sparsity, dan memahami efek format penyimpanan.",
           "terms": [
-            { "term": "pruning", "plain": "menjadikan nol bobot yang kecil atau kurang penting" },
-            { "term": "sparsity", "plain": "persentase bobot yang bernilai nol" }
+            {
+              "term": "pruning",
+              "plain": "menjadikan nol atau membuang bobot yang kecil dan kurang penting"
+            },
+            {
+              "term": "sparsity",
+              "plain": "persentase bobot yang bernilai nol"
+            }
           ],
           "scene": [
-            { "who": "Rune", "text": "Di sebuah pohon, ranting-ranting kecil kadang dipangkas agar pohon lebih ringkas." },
-            { "who": "Rune", "text": "Bobot yang nilainya hampir nol sumbangannya kecil. Kita bisa membuangnya." }
+            {
+              "who": "Rune",
+              "text": "Tukang kebun memangkas ranting kering agar pohon lebih ringkas dan kuat."
+            },
+            {
+              "who": "Rune",
+              "text": "Pruning memangkas bobot nyaris nol di jaringan, lalu kita ukur berapa persen sparsity-nya."
+            }
           ],
-          "guess": { "question": "Dari 6 bobot, 3 diubah menjadi nol. Berapa persen sparsity-nya?", "options": ["50%", "30%", "60%", "3%"], "correctIndex": 0, "reveal": "Kita lihat caranya." },
-          "visual": { "type": "matrixGrid", "matrices": [ { "id": "A", "rows": [[0.8, -0.05, 0.3], [0.01, -0.9, 0.02]] }, { "id": "B", "rows": [[0.8, 0, 0.3], [0, -0.9, 0]] } ] },
+          "guess": {
+            "question": "Dari 6 bobot model, 3 bobot kecil dipangkas menjadi nol. Berapa persen sparsity-nya?",
+            "options": [
+              "30%",
+              "60%",
+              "50%",
+              "3%"
+            ],
+            "correctIndex": 2,
+            "reveal": "Benar! Separuh dari seluruh bobot (3 ÷ 6 = 0,5) bernilai nol, sehingga sparsity = 50%."
+          },
+          "visual": {
+            "type": "matrixGrid",
+            "matrices": [
+              {
+                "id": "A",
+                "rows": [
+                  [
+                    0.8,
+                    -0.05,
+                    0.3
+                  ],
+                  [
+                    0.01,
+                    -0.9,
+                    0.02
+                  ]
+                ]
+              },
+              {
+                "id": "B",
+                "rows": [
+                  [
+                    0.8,
+                    0,
+                    0.3
+                  ],
+                  [
+                    0,
+                    -0.9,
+                    0
+                  ]
+                ]
+              }
+            ]
+          },
           "steps": [
-            { "text": "Bobot awal (matriks A): 0,8; −0,05; 0,3; 0,01; −0,9; 0,02.", "highlight": [] },
-            { "text": "Aturan pangkas: jika nilai mutlak bobot kurang dari 0,1, jadikan 0.", "highlight": [] },
-            { "text": "Yang kurang dari 0,1: −0,05, 0,01, dan 0,02. Ketiganya menjadi 0 (matriks B).", "highlight": ["A:r1c2", "A:r2c1", "A:r2c3", "B:r1c2", "B:r2c1", "B:r2c3"] },
-            { "text": "Sparsity = 3 ÷ 6 = 0,5 = 50%.", "highlight": [] },
-            { "text": "Catatan: file model baru mengecil jika disimpan atau dikompres dengan cara yang memanfaatkan angka nol.", "highlight": [] },
-            { "text": "Setelah pruning, akurasi harus dicek lagi, karena membuang bobot bisa memengaruhi hasil.", "highlight": [] }
+            {
+              "text": "Bobot awal pada matriks A: 0,8; −0,05; 0,3; 0,01; −0,9; 0,02.",
+              "highlight": []
+            },
+            {
+              "text": "Aturan pruning: setiap bobot dengan nilai mutlak di bawah 0,1 dijadikan 0.",
+              "highlight": []
+            },
+            {
+              "text": "Nilai −0,05, 0,01, dan 0,02 dinolkan sehingga terbentuk matriks B.",
+              "highlight": [
+                "A:r1c2",
+                "A:r2c1",
+                "A:r2c3",
+                "B:r1c2",
+                "B:r2c1",
+                "B:r2c3"
+              ]
+            },
+            {
+              "text": "Sparsity = jumlah nol ÷ total bobot = 3 ÷ 6 = 50%.",
+              "highlight": []
+            },
+            {
+              "text": "Catatan penting: angka nol yang tersebar (unstructured) hanya mengecilkan file jika memakai kompresi/format sparse.",
+              "highlight": []
+            },
+            {
+              "text": "Sebaliknya, menghapus seluruh kanal/filter (structured pruning) langsung mengecilkan tensor dan waktu hitung.",
+              "highlight": []
+            }
           ],
           "practice": [
-            { "id": "t19c4p1", "type": "fillNumber", "question": "Bobot [0,5; 0,04; −0,02; 0,9; 0,03]. Pangkas yang nilai mutlaknya kurang dari 0,1. Berapa bobot yang menjadi nol?", "answer": 3, "tolerance": 0, "unit": "", "why": "0,04, −0,02, dan 0,03 kurang dari 0,1." },
-            { "id": "t19c4p2", "type": "fillNumber", "question": "Dari soal itu, berapa persen sparsity-nya?", "answer": 60, "tolerance": 0, "unit": "%", "why": "3 ÷ 5 = 0,6 = 60%." },
-            { "id": "t19c4p3", "type": "choice", "question": "Mengapa akurasi dicek lagi setelah pruning?", "options": ["Karena membuang bobot bisa memengaruhi hasil model", "Karena pruning menambah bobot", "Karena pruning mengubah data uji", "Tidak perlu dicek"], "correctIndex": 0, "why": "Bobot kecil pun punya sumbangan, jadi dampaknya harus diukur." }
+            {
+              "id": "t19c4p1",
+              "type": "fillNumber",
+              "question": "Bobot [0,5; 0,04; −0,02; 0,9; 0,03]. Pangkas yang nilai mutlaknya < 0,1. Berapa bobot menjadi nol?",
+              "answer": 3,
+              "tolerance": 0,
+              "unit": "",
+              "hint": "Cek satu per satu angka mana yang jaraknya ke nol kurang dari 0,1 (abaikan tanda minus).",
+              "why": "0,04, −0,02, dan 0,03 semuanya memiliki nilai mutlak < 0,1, total 3 bobot."
+            },
+            {
+              "id": "t19c4p2",
+              "type": "fillNumber",
+              "question": "Dari soal di atas (3 dari 5 bobot bernilai nol), berapa persen sparsity-nya?",
+              "answer": 60,
+              "tolerance": 0,
+              "unit": "%",
+              "hint": "Bagi jumlah bobot nol dengan total 5 bobot lalu kalikan 100%.",
+              "why": "3 ÷ 5 = 0,6 = 60%."
+            },
+            {
+              "id": "t19c4p3",
+              "type": "choice",
+              "question": "Kamu menolkan 50% bobot secara tersebar acak (unstructured pruning) lalu menyimpan matriks mentah biasa tanpa kompresi sparse. Efek pada ukuran file mentah?",
+              "options": [
+                "Ukuran file otomatis menyusut seperempat",
+                "Ukuran file tetap sama karena angka nol masih disimpan",
+                "Format otomatis berubah dari float32 ke int8",
+                "Kecepatan inferensi langsung melesat sepuluh kali lipat di semua mikrokontroler"
+              ],
+              "correctIndex": 1,
+              "hint": "Di dalam array biasa, angka 0,0 dalam float32 tetap memakan berapa byte ruang penyimpanan?",
+              "why": "Pada matriks dense biasa, 0,0 tetap disimpan sebagai 4 byte float32; ukuran baru turun jika dikompresi/format sparse atau memakai structured pruning (buang kanal)."
+            }
           ],
-          "formula": { "lines": ["sparsity = jumlah bobot nol ÷ jumlah semua bobot × 100"], "readAloud": "Sparsity adalah bobot yang nol dibagi semua bobot, dikali seratus." },
-          "commonMistake": "Mengira pruning otomatis mengecilkan file tanpa memakai cara penyimpanan yang memanfaatkan angka nol.",
-          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa bobot yang kecil boleh dipangkas?",
-          "reviewItems": [ { "id": "t19c4r1", "front": "Apa itu pruning?", "back": "Menolkan atau membuang bobot yang kurang penting agar model lebih ringkas." } ]
+          "formula": {
+            "lines": [
+              "sparsity (%) = jumlah bobot nol ÷ total bobot × 100",
+              "structured pruning (buang filter) langsung mengecilkan ukuran & operasi"
+            ],
+            "readAloud": "Sparsity adalah jumlah bobot nol dibagi semua bobot, dikali seratus persen."
+          },
+          "commonMistake": "Mengira menolkan bobot tersebar otomatis mengecilkan file tanpa format sparse atau structured pruning.",
+          "summaryPrompt": "Jelaskan dengan kata-katamu: apa beda pruning tersebar (unstructured) dan pruning kanal (structured)?",
+          "reviewItems": [
+            {
+              "id": "t19c4r1",
+              "front": "Apa itu pruning dan sparsity?",
+              "back": "Pruning menolkan/membuang bobot kecil; sparsity adalah persentase bobot yang bernilai nol."
+            }
+          ]
         },
         {
           "chunkId": "t19c5",
           "title": "Anggaran memori: flash dan RAM",
-          "goal": "Setelah ini kamu bisa memeriksa apakah sebuah model muat di perangkat.",
+          "goal": "Setelah ini kamu bisa memeriksa kelayakan memori flash dan RAM mikrokontroler secara bersamaan.",
           "miniLab": "quant",
           "terms": [
-            { "term": "flash", "plain": "tempat penyimpanan tetap untuk program dan model" },
-            { "term": "RAM", "plain": "memori kerja saat program berjalan" },
-            { "term": "tensor arena", "plain": "ruang RAM sementara untuk menghitung model" }
+            {
+              "term": "flash",
+              "plain": "tempat penyimpanan tetap untuk program dan bobot model"
+            },
+            {
+              "term": "RAM",
+              "plain": "memori kerja cepat saat program sedang menghitung"
+            },
+            {
+              "term": "tensor arena",
+              "plain": "ruang RAM sementara yang menampung aktivasi saat inferensi"
+            }
           ],
           "scene": [
-            { "who": "Rune", "text": "Perangkat punya dua laci." },
-            { "who": "Rune", "text": "Laci tetap (flash) menyimpan modelnya. Laci kerja (RAM) dipakai saat model menghitung." }
+            {
+              "who": "Rune",
+              "text": "Mikrokontroler punya dua laci berbeda yang tidak boleh tertukar."
+            },
+            {
+              "who": "Rune",
+              "text": "Laci tetap (flash) menyimpan file modelnya, sedangkan laci kerja (RAM) menampung tensor arena saat inferensi!"
+            }
           ],
-          "guess": { "question": "Model 150 KB (di flash), tensor arena 80 KB (di RAM). Perangkat: flash 512 KB, RAM 128 KB. Muat?", "options": ["Muat", "Tidak muat di flash", "Tidak muat di RAM", "Tidak bisa dipastikan"], "correctIndex": 0, "reveal": "Kita periksa keduanya." },
+          "guess": {
+            "question": "Model 150 KB (flash) dan tensor arena 80 KB (RAM) dipasang di MCU dengan flash 512 KB, RAM 128 KB. Muat?",
+            "options": [
+              "Muat di keduanya",
+              "Tidak muat di flash",
+              "Tidak muat di RAM",
+              "Tidak bisa dicek"
+            ],
+            "correctIndex": 0,
+            "reveal": "Benar! 150 KB ≤ 512 KB (flash aman) DAN 80 KB ≤ 128 KB (RAM aman dengan sisa 48 KB)."
+          },
+          "visual": {
+            "type": "bars",
+            "items": [
+              {
+                "id": "flashMax",
+                "label": "Kapasitas Flash MCU (KB)",
+                "value": 512
+              },
+              {
+                "id": "model",
+                "label": "Ukuran Model di Flash (KB)",
+                "value": 150
+              },
+              {
+                "id": "ramMax",
+                "label": "Kapasitas RAM MCU (KB)",
+                "value": 128
+              },
+              {
+                "id": "arena",
+                "label": "Tensor Arena di RAM (KB)",
+                "value": 80
+              }
+            ]
+          },
           "steps": [
-            { "text": "Asumsi pelajaran ini (disederhanakan): model disimpan di flash, dan tensor arena di RAM. Angka perangkat hanya contoh.", "highlight": [] },
-            { "text": "Periksa flash: 150 KB ≤ 512 KB. Muat.", "highlight": [] },
-            { "text": "Periksa RAM: 80 KB ≤ 128 KB. Muat.", "highlight": [] },
-            { "text": "Sisa RAM untuk program lain: 128 − 80 = 48 KB. Ini belum memperhitungkan kebutuhan lain.", "highlight": [] },
-            { "text": "Jika arena 200 KB, 200 > 128, jadi tidak muat di RAM meski modelnya kecil.", "highlight": [] },
-            { "text": "Jadi dua syarat harus terpenuhi sekaligus: model muat di flash dan arena muat di RAM.", "highlight": [] }
+            {
+              "text": "Aturan dasar LiteRT Micro: bobot tetap masuk ke flash, tensor arena masuk ke RAM.",
+              "highlight": []
+            },
+            {
+              "text": "Cek laci flash: model 150 KB ≤ kapasitas 512 KB → muat.",
+              "highlight": [
+                "flashMax",
+                "model"
+              ]
+            },
+            {
+              "text": "Cek laci RAM: tensor arena 80 KB ≤ kapasitas 128 KB → muat.",
+              "highlight": [
+                "ramMax",
+                "arena"
+              ]
+            },
+            {
+              "text": "Sisa RAM untuk kode sensor dan sistem: 128 − 80 = 48 KB.",
+              "highlight": [
+                "ramMax",
+                "arena"
+              ]
+            },
+            {
+              "text": "Jika tensor arena 200 KB (> 128 KB), model tetap gagal jalan walau filenya kecil!",
+              "highlight": []
+            },
+            {
+              "text": "Jadi kedua syarat wajib lulus serentak: model ≤ flash DAN tensor arena ≤ RAM.",
+              "highlight": []
+            }
           ],
           "practice": [
-            { "id": "t19c5p1", "type": "fillNumber", "question": "RAM 256 KB, tensor arena 200 KB. Berapa KB RAM yang tersisa?", "answer": 56, "tolerance": 0, "unit": "KB", "why": "256 − 200 = 56." },
-            { "id": "t19c5p2", "type": "choice", "question": "Model 300 KB, arena 200 KB. Flash 512 KB, RAM 256 KB. Muat?", "options": ["Muat di flash dan di RAM", "Tidak muat di flash", "Tidak muat di RAM", "Tidak muat di keduanya"], "correctIndex": 0, "why": "300 ≤ 512 dan 200 ≤ 256." },
-            { "id": "t19c5p3", "type": "choice", "question": "Model 600 KB dan flash 512 KB. Hasilnya?", "options": ["Tidak muat di flash", "Muat", "Muat jika RAM besar", "Tidak bisa dihitung"], "correctIndex": 0, "why": "600 KB melebihi 512 KB di flash." }
+            {
+              "id": "t19c5p1",
+              "type": "fillNumber",
+              "question": "Perangkat punya RAM 256 KB dan tensor arena memakai 200 KB. Berapa KB RAM yang tersisa?",
+              "answer": 56,
+              "tolerance": 0,
+              "unit": "KB",
+              "hint": "Kurangi total kapasitas RAM dengan kebutuhan tensor arena.",
+              "why": "256 − 200 = 56 KB tersisa untuk program lain."
+            },
+            {
+              "id": "t19c5p2",
+              "type": "choice",
+              "question": "Model 300 KB dan tensor arena 200 KB akan dipasang pada MCU dengan flash 512 KB dan RAM 256 KB. Statusnya?",
+              "options": [
+                "Tidak muat di flash",
+                "Muat di flash dan di RAM",
+                "Tidak muat di RAM",
+                "Gagal di keduanya karena arena harus masuk ke flash"
+              ],
+              "correctIndex": 1,
+              "hint": "Bandingkan model dengan flash secara terpisah, lalu bandingkan arena dengan RAM secara terpisah.",
+              "why": "300 KB ≤ 512 KB (flash aman) dan 200 KB ≤ 256 KB (RAM aman)."
+            },
+            {
+              "id": "t19c5p3",
+              "type": "choice",
+              "question": "File model int8 berukuran 600 KB pada MCU dengan flash 512 KB dan RAM 1.024 KB. Apa kesimpulannya?",
+              "options": [
+                "Muat bila bobot dipindah ke RAM saja",
+                "Muat otomatis",
+                "Tidak muat di flash",
+                "Tidak bisa ditentukan tanpa melihat kecepatan prosesor"
+              ],
+              "correctIndex": 2,
+              "hint": "Bandingkan ukuran file model 600 KB terhadap kapasitas memori flash 512 KB.",
+              "why": "600 KB melampaui kapasitas flash 512 KB; model perlu dikecilkan lagi (pruning/arsitektur lebih ramping)."
+            }
           ],
-          "formula": { "lines": ["muat jika: ukuran model ≤ flash DAN tensor arena ≤ RAM"], "readAloud": "Muat jika ukuran model tidak melebihi flash dan arena tidak melebihi RAM." },
-          "commonMistake": "Hanya memeriksa ukuran model dan lupa menghitung RAM untuk tensor arena.",
-          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa model kecil tetap bisa tidak muat?",
-          "reviewItems": [ { "id": "t19c5r1", "front": "Dua syarat model muat di perangkat?", "back": "Ukuran model ≤ flash dan tensor arena ≤ RAM." } ]
+          "formula": {
+            "lines": [
+              "muat jika: ukuran model ≤ flash DAN tensor arena ≤ RAM"
+            ],
+            "readAloud": "Model muat hanya jika bobotnya muat di flash dan tensor arenanya muat di RAM."
+          },
+          "commonMistake": "Hanya mengecek ukuran model di flash lalu kaget kehabisan RAM karena tensor arena kebesaran.",
+          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa model 50 KB tetap bisa gagal jalan di MCU ber-RAM 32 KB?",
+          "reviewItems": [
+            {
+              "id": "t19c5r1",
+              "front": "Dua syarat memori agar model TinyML berjalan?",
+              "back": "Ukuran bobot ≤ flash DAN tensor arena (aktivasi kerja) ≤ RAM."
+            }
+          ]
         }
       ]
     },
@@ -326,132 +1381,586 @@
         {
           "chunkId": "t20c1",
           "title": "Alur end-to-end dan baseline",
-          "goal": "Setelah ini kamu bisa menyusun alur proyek AI di perangkat dan membandingkan model dengan baseline.",
+          "goal": "Setelah ini kamu bisa menyusun alur proyek end-to-end dan membedakan poin persentase dari persen relatif.",
           "terms": [
-            { "term": "end-to-end", "plain": "dari awal sampai akhir, misalnya dari sensor sampai model berjalan di perangkat" },
-            { "term": "poin persentase", "plain": "selisih dua persen, misalnya 86% dikurangi 80% = 6 poin" }
+            {
+              "term": "end-to-end",
+              "plain": "pipa lengkap dari awal sampai akhir, dari pembacaan sensor sampai aksi perangkat"
+            },
+            {
+              "term": "poin persentase",
+              "plain": "selisih langsung dua angka persen, misalnya 86% − 80% = 6 poin persentase"
+            }
           ],
           "scene": [
-            { "who": "Rune", "text": "Proyek akhirmu menyatukan semuanya: sensor, data, model, dan perangkat." },
-            { "who": "Kamu", "text": "Dari mana mulainya?" },
-            { "who": "Rune", "text": "Dari data dan baseline sederhana, bukan dari model terbesar." }
+            {
+              "who": "Rune",
+              "text": "Proyek end-to-end menyatukan seluruh jurusmu: sensor, data, model, kuantisasi, dan perangkat!"
+            },
+            {
+              "who": "Rune",
+              "text": "Mulailah selalu dari pipa baseline sederhana, lalu laporkan kenaikannya secara jujur dalam poin persentase maupun persen relatif."
+            }
           ],
-          "guess": { "question": "Baseline 80% dan model 86%. Naik berapa poin?", "options": ["6 poin", "86 poin", "7,5 poin", "80 poin"], "correctIndex": 0, "reveal": "Kita lihat dua cara mengukurnya." },
-          "visual": { "type": "bars", "items": [ { "id": "base", "label": "Akurasi baseline (%)", "value": 80 }, { "id": "model", "label": "Akurasi model (%)", "value": 86 } ] },
+          "guess": {
+            "question": "Akurasi baseline adalah 80% dan model barumu mencapai 86%. Kenaikannya dalam poin persentase adalah...",
+            "options": [
+              "7,5 poin",
+              "6 poin",
+              "86 poin",
+              "20 poin"
+            ],
+            "correctIndex": 1,
+            "reveal": "Benar! Selisih langsung 86% − 80% = 6 poin persentase (sementara galatnya turun 30% relatif dari 20% ke 14%)."
+          },
+          "visual": {
+            "type": "bars",
+            "items": [
+              {
+                "id": "base",
+                "label": "Akurasi baseline (%)",
+                "value": 80
+              },
+              {
+                "id": "model",
+                "label": "Akurasi model (%)",
+                "value": 86
+              }
+            ]
+          },
           "steps": [
-            { "text": "Urutan alur: kumpulkan data sensor, buat baseline, latih model, kuantisasi, pasang ke perangkat, lalu ukur di perangkat.", "highlight": [] },
-            { "text": "Baseline akurasi 80%, model 86%. Selisihnya 86 − 80 = 6 poin.", "highlight": ["base", "model"] },
-            { "text": "Cara kedua: lihat galatnya. Galat baseline = 20%, galat model = 14%.", "highlight": [] },
-            { "text": "Penurunan galat relatif = (20 − 14) ÷ 20 = 0,3 = 30%.", "highlight": [] },
-            { "text": "Keduanya benar, tetapi artinya berbeda: 6 poin akurasi, atau 30% lebih sedikit galat.", "highlight": [] },
-            { "text": "Jadi sebut dengan jelas satuannya agar tidak membingungkan pembaca.", "highlight": [] }
+            {
+              "text": "Urutan proyek end-to-end: data sensor → baseline → latih & kuantisasi → pasang & ukur di perangkat.",
+              "highlight": []
+            },
+            {
+              "text": "Akurasi baseline 80% dan model 86%: selisihnya 86 − 80 = 6 poin persentase.",
+              "highlight": [
+                "base",
+                "model"
+              ]
+            },
+            {
+              "text": "Cara kedua lewat galat: galat baseline 20% turun menjadi galat model 14%.",
+              "highlight": []
+            },
+            {
+              "text": "Penurunan galat relatif = (20 − 14) ÷ 20 = 0,30 = 30%.",
+              "highlight": []
+            },
+            {
+              "text": "Keduanya benar namun artinya beda: naik 6 poin persentase, atau galat berkurang 30% relatif.",
+              "highlight": []
+            },
+            {
+              "text": "Sebutkan selalu satuannya dengan tegas agar tim dan juri tidak salah paham.",
+              "highlight": []
+            }
           ],
           "practice": [
-            { "id": "t20c1p1", "type": "fillNumber", "question": "Galat baseline 25% dan galat model 20%. Berapa poin selisihnya?", "answer": 5, "tolerance": 0, "unit": "poin", "why": "25 − 20 = 5." },
-            { "id": "t20c1p2", "type": "fillNumber", "question": "Dengan galat yang sama, berapa persen penurunan galat relatifnya?", "answer": 20, "tolerance": 0.01, "unit": "%", "why": "(25 − 20) ÷ 25 = 0,2 = 20%." },
-            { "id": "t20c1p3", "type": "order", "question": "Urutkan alur proyek.", "items": ["Kumpulkan data sensor", "Buat baseline sederhana", "Latih model dan kuantisasi", "Pasang ke perangkat dan ukur di sana"], "why": "Data, baseline, model, lalu pengukuran di perangkat sesungguhnya." }
+            {
+              "id": "t20c1p1",
+              "type": "fillNumber",
+              "question": "Galat baseline 25% dan galat model 20%. Berapa poin persentase selisihnya?",
+              "answer": 5,
+              "tolerance": 0,
+              "unit": "poin",
+              "hint": "Cukup hitung selisih langsung antara 25 dan 20.",
+              "why": "25 − 20 = 5 poin persentase."
+            },
+            {
+              "id": "t20c1p2",
+              "type": "fillNumber",
+              "question": "Dengan galat baseline 25% turun ke 20%, berapa persen penurunan galat relatifnya?",
+              "answer": 20,
+              "tolerance": 0.01,
+              "unit": "%",
+              "hint": "Bagi selisih 5 dengan nilai awal baseline 25, lalu kalikan 100%.",
+              "why": "(25 − 20) ÷ 25 = 5 ÷ 25 = 0,2 = 20%."
+            },
+            {
+              "id": "t20c1p3",
+              "type": "order",
+              "question": "Urutkan langkah membangun proyek AI + IoT end-to-end yang sehat.",
+              "items": [
+                "Kumpulkan data sensor representatif",
+                "Bangun pipa baseline sederhana ujung-ke-ujung",
+                "Latih model lebih baik lalu kuantisasi",
+                "Pasang ke perangkat dan ukur langsung di sana"
+              ],
+              "hint": "Pastikan pipa bekerja dulu dengan baseline sederhana sebelum melatih dan mengompresi model rumit.",
+              "why": "Data → baseline → model & kuantisasi → pengukuran nyata di perangkat mencegah kejutan integrasi di akhir."
+            }
           ],
-          "formula": { "lines": ["selisih (poin) = akurasi model − akurasi baseline", "penurunan galat relatif = (galat baseline − galat model) ÷ galat baseline × 100"], "readAloud": "Selisih akurasi dalam poin. Penurunan galat relatif adalah selisih galat dibagi galat baseline." },
-          "commonMistake": "Menyebut 'naik 6%' padahal maksudnya naik 6 poin.",
-          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa kita membuat baseline sebelum melatih model rumit?",
-          "reviewItems": [ { "id": "t20c1r1", "front": "Beda poin dan persen relatif?", "back": "Poin = selisih dua persen. Persen relatif = selisih dibagi nilai awal." } ]
+          "formula": {
+            "lines": [
+              "selisih (poin persentase) = akurasi model − akurasi baseline",
+              "penurunan galat relatif (%) = (galat awal − galat baru) ÷ galat awal × 100"
+            ],
+            "readAloud": "Poin persentase adalah selisih langsung. Penurunan galat relatif adalah selisih dibagi nilai awal."
+          },
+          "commonMistake": "Menyebut 'naik 6%' tanpa menjelaskan apakah maksudnya 6 poin persentase atau 6% relatif.",
+          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa baseline sederhana dibangun sebelum model canggih?",
+          "reviewItems": [
+            {
+              "id": "t20c1r1",
+              "front": "Beda poin persentase dan persen relatif?",
+              "back": "Poin persentase = selisih langsung dua persen; persen relatif = selisih dibagi nilai awal."
+            }
+          ]
         },
         {
           "chunkId": "t20c2",
           "title": "Anggaran latensi",
-          "goal": "Setelah ini kamu bisa menjumlahkan latensi tiap tahap dan memutuskan tahap mana yang dioptimalkan.",
+          "goal": "Setelah ini kamu bisa menghitung anggaran latensi end-to-end dan memangkas bottleneck di mini-lab.",
           "miniLab": "latency",
           "terms": [
-            { "term": "latensi", "plain": "waktu dari sensor membaca sampai hasil dikirim, dalam milidetik (ms)" },
-            { "term": "inferensi", "plain": "waktu model menghitung prediksi" }
+            {
+              "term": "latensi",
+              "plain": "total waktu dari sensor membaca sampai hasil atau aksi selesai, dalam milidetik (ms)"
+            },
+            {
+              "term": "inferensi",
+              "plain": "waktu model menghitung prediksi"
+            }
           ],
           "scene": [
-            { "who": "Rune", "text": "Alarm harus berbunyi dalam 100 ms setelah getaran terdeteksi." },
-            { "who": "Rune", "text": "Waktu itu terbagi ke beberapa tahap." }
+            {
+              "who": "Rune",
+              "text": "Alarm getaran mesin wajib berbunyi maksimal 100 ms sejak anomali terjadi."
+            },
+            {
+              "who": "Rune",
+              "text": "Waktu 100 ms itu terbagi ke empat tahap pipa—kita harus tahu tahap mana yang paling rakus waktu!"
+            }
           ],
-          "guess": { "question": "Akuisisi 25, pra-pemrosesan 10, inferensi 55, pengiriman 30 (ms). Berapa total?", "options": ["120 ms", "100 ms", "90 ms", "55 ms"], "correctIndex": 0, "reveal": "Kita jumlahkan dan bandingkan dengan batas." },
-          "visual": { "type": "bars", "items": [ { "id": "akuisisi", "label": "Akuisisi (ms)", "value": 25 }, { "id": "pra", "label": "Pra-pemrosesan (ms)", "value": 10 }, { "id": "inferensi", "label": "Inferensi (ms)", "value": 55 }, { "id": "kirim", "label": "Pengiriman (ms)", "value": 30 } ] },
+          "guess": {
+            "question": "Akuisisi 25 ms, pra-pemrosesan 10 ms, inferensi 55 ms, pengiriman 30 ms. Berapa total latensinya?",
+            "options": [
+              "90 ms",
+              "100 ms",
+              "120 ms",
+              "55 ms"
+            ],
+            "correctIndex": 2,
+            "reveal": "Benar! 25 + 10 + 55 + 30 = 120 ms, melewati batas 100 ms sebesar 20 ms karena inferensi memakan 55 ms."
+          },
+          "visual": {
+            "type": "bars",
+            "items": [
+              {
+                "id": "akuisisi",
+                "label": "Akuisisi sensor (ms)",
+                "value": 25
+              },
+              {
+                "id": "pra",
+                "label": "Pra-pemrosesan (ms)",
+                "value": 10
+              },
+              {
+                "id": "inferensi",
+                "label": "Inferensi model (ms)",
+                "value": 55
+              },
+              {
+                "id": "kirim",
+                "label": "Pengiriman aksi (ms)",
+                "value": 30
+              }
+            ]
+          },
           "steps": [
-            { "text": "Jumlahkan semua tahap: 25 + 10 + 55 + 30 = 120 ms.", "highlight": ["akuisisi", "pra", "inferensi", "kirim"] },
-            { "text": "Batasnya 100 ms. Totalnya 120, jadi melebihi 20 ms.", "highlight": [] },
-            { "text": "Tahap terbesar adalah inferensi (55 ms). Optimalkan yang terbesar dulu.", "highlight": ["inferensi"] },
-            { "text": "Misalkan kuantisasi menurunkan inferensi menjadi 35 ms. Hal ini harus diukur, bukan diasumsikan.", "highlight": ["inferensi"] },
-            { "text": "Total baru: 25 + 10 + 35 + 30 = 100 ms. Pas di batas.", "highlight": [] },
-            { "text": "Jadi jumlahkan semua tahap, bandingkan dengan batas, lalu optimalkan tahap yang paling besar.", "highlight": [] }
+            {
+              "text": "Jumlahkan keempat tahap pipa: 25 + 10 + 55 + 30 = 120 ms.",
+              "highlight": [
+                "akuisisi",
+                "pra",
+                "inferensi",
+                "kirim"
+              ]
+            },
+            {
+              "text": "Dengan batas real-time 100 ms, total 120 ms melampaui anggaran 20 ms.",
+              "highlight": []
+            },
+            {
+              "text": "Tahap paling besar (bottleneck) adalah inferensi (55 ms): optimalkan bagian ini dulu.",
+              "highlight": [
+                "inferensi"
+              ]
+            },
+            {
+              "text": "Jika kuantisasi int8 memangkas inferensi jadi 35 ms (wajib diukur nyata!), total turun 20 ms.",
+              "highlight": [
+                "inferensi"
+              ]
+            },
+            {
+              "text": "Total baru: 25 + 10 + 35 + 30 = 100 ms—pas di batas aman!",
+              "highlight": []
+            }
           ],
           "practice": [
-            { "id": "t20c2p1", "type": "fillNumber", "question": "15 + 5 + 40 + 20 (ms), batas 100 ms. Berapa ms sisa anggarannya?", "answer": 20, "tolerance": 0, "unit": "ms", "why": "Total 80. Sisa 100 − 80 = 20." },
-            { "id": "t20c2p2", "type": "fillNumber", "question": "40 + 10 + 50 + 45 (ms), batas 130 ms. Berapa ms yang melebihi batas?", "answer": 15, "tolerance": 0, "unit": "ms", "why": "Total 145. Melebihi 145 − 130 = 15." },
-            { "id": "t20c2p3", "type": "choice", "question": "Total melebihi batas. Tahap mana yang sebaiknya dioptimalkan lebih dulu?", "options": ["Tahap yang waktunya paling besar", "Tahap yang paling kecil", "Semua tahap sama", "Jangan optimalkan"], "correctIndex": 0, "why": "Tahap terbesar biasanya memberi penghematan terbesar. Tetap ukur hasilnya." }
+            {
+              "id": "t20c2p1",
+              "type": "fillNumber",
+              "question": "Tahap-tahap: 15 + 5 + 40 + 20 (ms) dengan batas 100 ms. Berapa ms sisa anggarannya?",
+              "answer": 20,
+              "tolerance": 0,
+              "unit": "ms",
+              "hint": "Jumlahkan keempat tahap lebih dulu, lalu kurangkan dari batas 100 ms.",
+              "why": "Total = 80 ms. Sisa anggaran = 100 − 80 = 20 ms."
+            },
+            {
+              "id": "t20c2p2",
+              "type": "fillNumber",
+              "question": "Tahap-tahap: 40 + 10 + 50 + 45 (ms) dengan batas 130 ms. Berapa ms yang melebihi batas?",
+              "answer": 15,
+              "tolerance": 0,
+              "unit": "ms",
+              "hint": "Hitung jumlah total keempat angka, lalu kurangi dengan batas 130 ms.",
+              "why": "Total = 145 ms. Kelebihan = 145 − 130 = 15 ms."
+            },
+            {
+              "id": "t20c2p3",
+              "type": "choice",
+              "question": "Total latensi pipa melampaui batas waktu real-time. Tahap mana yang paling bijak dioptimalkan lebih dulu?",
+              "options": [
+                "Tahap yang porsi waktunya paling besar",
+                "Tahap terkecil agar cepat jadi 0 ms",
+                "Hapus baca sensor agar waktu turun",
+                "Tidak perlu dioptimalkan selama akurasi di laptop tetap di atas sembilan puluh persen"
+              ],
+              "correctIndex": 0,
+              "hint": "Cari di mana penghematan milidetik terbesar mungkin didapatkan.",
+              "why": "Memangkas tahap bottleneck terbesar memberi penurunan latensi paling signifikan (tetap ukur ulang setelah diubah)."
+            },
+            {
+              "id": "t20c2p4",
+              "type": "sliderChallenge",
+              "prompt": "Lab Anggaran Latensi: geser durasi tahap bottleneck hingga total latensi keempat tahap masuk ke zona aman ≤ 100 ms!",
+              "question": "Pangkas tahap bottleneck di Lab Anggaran Latensi!",
+              "labId": "latency",
+              "params": {
+                "deadlineMs": 100
+              },
+              "targetLabel": "Capai total latensi (akuisisi + pra + inferensi + kirim) ≤ 100 ms",
+              "hint": "Fokus menurunkan tahap yang bar milidetiknya paling panjang hingga penjumlahan semua tahap ≤ 100 ms.",
+              "why": "Anggaran latensi end-to-end adalah jumlah semua tahap; menarget bottleneck terbesar adalah strategi optimasi tercepat."
+            }
           ],
-          "formula": { "lines": ["latensi total = akuisisi + pra-pemrosesan + inferensi + pengiriman", "sisa anggaran = batas − latensi total"], "readAloud": "Latensi total adalah jumlah semua tahap. Sisa anggaran adalah batas dikurangi total." },
-          "commonMistake": "Hanya mengukur waktu inferensi dan melupakan tahap lain.",
-          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa kita optimalkan tahap yang terbesar dulu?",
-          "reviewItems": [ { "id": "t20c2r1", "front": "Rumus latensi total?", "back": "akuisisi + pra-pemrosesan + inferensi + pengiriman" } ]
+          "formula": {
+            "lines": [
+              "latensi total = akuisisi + pra-pemrosesan + inferensi + pengiriman",
+              "sisa anggaran = batas − latensi total"
+            ],
+            "readAloud": "Latensi total adalah jumlah semua tahap. Sisa anggaran adalah batas dikurangi total."
+          },
+          "commonMistake": "Hanya mengukur waktu inferensi model dan melupakan waktu baca sensor atau pengiriman jaringan.",
+          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa kita mengoptimalkan tahap bottleneck terbesar lebih dulu?",
+          "reviewItems": [
+            {
+              "id": "t20c2r1",
+              "front": "Rumus latensi total end-to-end?",
+              "back": "akuisisi + pra-pemrosesan + inferensi + pengiriman"
+            }
+          ]
         },
         {
           "chunkId": "t20c3",
           "title": "Beda hasil di laptop dan di perangkat",
-          "goal": "Setelah ini kamu bisa menemukan penyebab hasil yang berbeda antara laptop dan perangkat.",
+          "goal": "Setelah ini kamu bisa melacak penyebab perbedaan prediksi antara laptop dan mikrokontroler.",
           "terms": [
-            { "term": "pra-pemrosesan", "plain": "langkah menyiapkan data sebelum masuk ke model, misalnya normalisasi" }
+            {
+              "term": "pra-pemrosesan",
+              "plain": "langkah menyiapkan data sebelum masuk model, misalnya normalisasi"
+            }
           ],
           "scene": [
-            { "who": "Rune", "text": "Di laptop, modelmu akurat. Di perangkat, hasilnya aneh." },
-            { "who": "Kamu", "text": "Modelnya rusak?" },
-            { "who": "Rune", "text": "Belum tentu. Mari kita periksa dulu hal-hal sederhana." }
+            {
+              "who": "Rune",
+              "text": "Di laptop akurasi modelmu 92%. Begitu masuk ESP32, tebakannya ngawur!"
+            },
+            {
+              "who": "Kamu",
+              "text": "Apakah file modelnya rusak?"
+            },
+            {
+              "who": "Rune",
+              "text": "Jangan buru-buru melatih ulang—sering kali biang keroknya cuma beda pra-pemrosesan!"
+            }
           ],
-          "guess": { "question": "Di laptop, suhu dinormalisasi dengan rata-rata 20 dan SD 5. Di perangkat, normalisasi terlupa. Hasilnya?", "options": ["Model menerima angka yang sangat berbeda dari yang dikenalnya", "Tidak ada bedanya", "Model lebih akurat", "Perangkat berhenti"], "correctIndex": 0, "reveal": "Kita hitung perbedaannya." },
+          "guess": {
+            "question": "Di laptop suhu 25 dinormalisasi dengan mean 20 dan SD 5 menjadi 1. Di perangkat, normalisasi lupa ditulis. Apa akibatnya?",
+            "options": [
+              "Tidak ada bedanya sama sekali",
+              "Model menerima angka 25 yang asing jauh dari skala 1",
+              "Akurasi perangkat otomatis naik",
+              "Perangkat berhenti menghitung"
+            ],
+            "correctIndex": 1,
+            "reveal": "Benar! Model dilatih melihat angka sekitar −2 sampai +2; angka mentah 25 membuatnya meleset parah (training-serving skew)."
+          },
+          "visual": {
+            "type": "bars",
+            "items": [
+              {
+                "id": "laptop",
+                "label": "Input laptop (ternormalisasi)",
+                "value": 1
+              },
+              {
+                "id": "perangkat",
+                "label": "Input perangkat (mentah!)",
+                "value": 25
+              }
+            ]
+          },
           "steps": [
-            { "text": "Pada pelatihan, suhu 25 dinormalisasi: (25 − 20) ÷ 5 = 1. Model terbiasa melihat angka seperti 1.", "highlight": [] },
-            { "text": "Di perangkat, normalisasi terlupa, jadi model menerima 25 mentah.", "highlight": [] },
-            { "text": "Angka 25 jauh dari 1, dan model tidak pernah dilatih dengan angka sebesar itu.", "highlight": [] },
-            { "text": "Cara memeriksa: kirim 10 sampel yang sama ke model laptop dan model perangkat, lalu bandingkan keluarannya.", "highlight": [] },
-            { "text": "Misalkan 9 dari 10 prediksi sama. Kesepakatan = 9 ÷ 10 = 90%.", "highlight": [] },
-            { "text": "Jika kesepakatan jauh di bawah harapan, periksa pra-pemrosesan, lalu efek kuantisasi.", "highlight": [] },
-            { "text": "Jadi bandingkan keluaran pada sampel yang sama dulu, sebelum menyimpulkan modelnya rusak.", "highlight": [] }
+            {
+              "text": "Saat latihan di laptop, pra-pemrosesan menormalisasi suhu 25: (25 − 20) ÷ 5 = 1.",
+              "highlight": [
+                "laptop"
+              ]
+            },
+            {
+              "text": "Di perangkat, kode pra-pemrosesan terlupa sehingga model disuapi angka mentah 25.",
+              "highlight": [
+                "perangkat"
+              ]
+            },
+            {
+              "text": "Skala 25 berjarak 25 kali lipat dari skala 1 yang dikenali bobot model!",
+              "highlight": [
+                "laptop",
+                "perangkat"
+              ]
+            },
+            {
+              "text": "Cara diagnosis: kirim 10 sampel identik ke laptop dan ke perangkat, lalu bandingkan hasilnya.",
+              "highlight": []
+            },
+            {
+              "text": "Jika 9 dari 10 prediksi cocok, tingkat kesepakatannya 9 ÷ 10 = 90%.",
+              "highlight": []
+            },
+            {
+              "text": "Bila kesepakatan anjlok, periksa kesamaan pra-pemrosesan dulu, baru efek kuantisasi.",
+              "highlight": []
+            }
           ],
           "practice": [
-            { "id": "t20c3p1", "type": "fillNumber", "question": "Rata-rata 20, SD 5. Berapa nilai normalisasi untuk suhu 35?", "answer": 3, "tolerance": 0, "unit": "", "why": "(35 − 20) ÷ 5 = 3." },
-            { "id": "t20c3p2", "type": "fillNumber", "question": "Dari 10 sampel yang sama, 8 prediksi laptop dan perangkat sama. Berapa persen kesepakatan?", "answer": 80, "tolerance": 0, "unit": "%", "why": "8 ÷ 10 = 0,8 = 80%." },
-            { "id": "t20c3p3", "type": "choice", "question": "Akurasi di perangkat jauh lebih rendah. Langkah paling masuk akal?", "options": ["Bandingkan keluaran laptop dan perangkat untuk sampel yang sama, lalu periksa pra-pemrosesan dan kuantisasi", "Langsung melatih ulang dari nol", "Mengganti sensor tanpa memeriksa", "Menurunkan target akurasi"], "correctIndex": 0, "why": "Membandingkan keluaran pada sampel yang sama mempersempit penyebabnya." }
+            {
+              "id": "t20c3p1",
+              "type": "fillNumber",
+              "question": "Mean data latih 20 dan SD 5. Berapa nilai hasil normalisasi untuk suhu 35?",
+              "answer": 3,
+              "tolerance": 0,
+              "unit": "",
+              "hint": "Kurangi suhu 35 dengan mean 20, lalu bagi hasilnya dengan SD 5.",
+              "why": "(35 − 20) ÷ 5 = 15 ÷ 5 = 3."
+            },
+            {
+              "id": "t20c3p2",
+              "type": "fillNumber",
+              "question": "Pada 10 sampel identik, 8 prediksi perangkat sama dengan laptop. Berapa persen kesepakatannya?",
+              "answer": 80,
+              "tolerance": 0,
+              "unit": "%",
+              "hint": "Bagi jumlah prediksi yang sama dengan total 10 sampel, lalu kalikan 100%.",
+              "why": "8 ÷ 10 = 0,8 = 80%."
+            },
+            {
+              "id": "t20c3p3",
+              "type": "choice",
+              "question": "Akurasi model di mikrokontroler anjlok jauh dibanding laptop. Langkah investigasi pertama paling efisien?",
+              "options": [
+                "Langsung latih ulang model raksasa dari nol",
+                "Uji sampel identik di keduanya, lalu cek pra-pemrosesan dan kuantisasi",
+                "Ganti merek sensor tanpa mengecek input",
+                "Menurunkan target akurasi proyek sampai angka rendah di perangkat terlihat lulus"
+              ],
+              "correctIndex": 1,
+              "hint": "Bagaimana cara cepat memisahkan apakah masalahnya ada di kode input perangkat atau di kualitas modelnya?",
+              "why": "Membandingkan keluaran laptop vs perangkat pada input identik langsung mengungkap ketidaksamaan pra-pemrosesan atau degradasi kuantisasi."
+            }
           ],
-          "formula": { "lines": ["kesepakatan = prediksi yang sama ÷ total sampel × 100"], "readAloud": "Kesepakatan adalah prediksi yang sama dibagi total sampel, dikali seratus." },
-          "commonMistake": "Hanya mengukur kinerja di laptop, lalu terkejut saat perangkat berperilaku berbeda.",
-          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa pra-pemrosesan di perangkat harus sama dengan saat pelatihan?",
-          "reviewItems": [ { "id": "t20c3r1", "front": "Langkah pertama jika hasil di perangkat berbeda?", "back": "Bandingkan keluaran laptop dan perangkat untuk sampel yang sama, lalu periksa pra-pemrosesan dan kuantisasi." } ]
+          "formula": {
+            "lines": [
+              "kesepakatan (%) = prediksi yang sama ÷ total sampel uji × 100",
+              "cek berurutan: sampel identik → pra-pemrosesan → kuantisasi"
+            ],
+            "readAloud": "Kesepakatan adalah jumlah prediksi sama dibagi total sampel, dikali seratus persen."
+          },
+          "commonMistake": "Hanya menguji akurasi di laptop dan lupa menyamakan kode pra-pemrosesan di firmware perangkat.",
+          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa kode pra-pemrosesan di perangkat harus identik dengan saat pelatihan?",
+          "reviewItems": [
+            {
+              "id": "t20c3r1",
+              "front": "Langkah pertama bila hasil di perangkat berbeda dari laptop?",
+              "back": "Kirim sampel identik ke keduanya, ukur kesepakatan, lalu cek pra-pemrosesan dan kuantisasi."
+            }
+          ]
         },
         {
           "chunkId": "t20c4",
-          "title": "Kartu hasil dan keputusan pasang",
-          "goal": "Setelah ini kamu bisa membandingkan kandidat model dengan target dan memutuskan mana yang dipasang.",
+          "title": "Model Cards (Label Gizi Ramuan) & keputusan pasang",
+          "goal": "Setelah ini kamu bisa memilih kandidat model berdasar semua target dan menyusun Model Card satu halaman.",
           "terms": [
-            { "term": "target", "plain": "syarat yang harus dipenuhi sebelum model dipasang" },
-            { "term": "kartu hasil", "plain": "ringkasan satu halaman: tujuan, data, hasil, dan batasan" }
+            {
+              "term": "target",
+              "plain": "syarat minimum akurasi, ukuran, dan latensi yang wajib dipenuhi sebelum rilis"
+            },
+            {
+              "term": "Model Card",
+              "plain": "label gizi ramuan satu halaman: tujuan, data, log eksperimen, hasil, dan batasan gagal"
+            }
           ],
           "scene": [
-            { "who": "Rune", "text": "Dua kandidat model sudah selesai." },
-            { "who": "Rune", "text": "Satu lebih akurat, satu lebih ringan. Kamu perlu memilih dengan alasan yang jelas." }
+            {
+              "who": "Rune",
+              "text": "Dua kandidat model sudah siap: A lebih akurat, tetapi B lebih ramping dan cepat."
+            },
+            {
+              "who": "Rune",
+              "text": "Sebelum memasang ke lapangan, cek semua target DAN tempelkan Model Card ('Label Gizi Ramuan') agar siapa pun tahu kekuatan serta batas gagalnya!"
+            }
           ],
-          "guess": { "question": "Target: akurasi ≥ 85%, ukuran ≤ 150 KB, latensi ≤ 120 ms. Kandidat B (86%, 120 KB, 110 ms). Apakah B lolos?", "options": ["Lolos semua target", "Gagal di akurasi", "Gagal di ukuran", "Gagal di latensi"], "correctIndex": 0, "reveal": "Mari kita bandingkan dengan kandidat A." },
-          "visual": { "type": "matrixGrid", "matrices": [ { "id": "K", "rows": [[88, 200, 90], [86, 120, 110]], "rowLabels": ["Kandidat A", "Kandidat B"], "colLabels": ["Akurasi (%)", "Ukuran (KB)", "Latensi (ms)"] } ] },
+          "guess": {
+            "question": "Target rilis: akurasi ≥ 85%, ukuran ≤ 150 KB, latensi ≤ 120 ms. Kandidat B (86%, 120 KB, 110 ms) statusnya...",
+            "options": [
+              "Lolos semua target",
+              "Gagal di akurasi",
+              "Gagal di ukuran",
+              "Gagal di latensi"
+            ],
+            "correctIndex": 0,
+            "reveal": "Benar! Meski akurasinya 2 poin di bawah A, hanya B yang memenuhi ketiga syarat akurasi, ukuran, dan latensi sekaligus."
+          },
+          "visual": {
+            "type": "matrixGrid",
+            "matrices": [
+              {
+                "id": "K",
+                "rows": [
+                  [
+                    88,
+                    200,
+                    90
+                  ],
+                  [
+                    86,
+                    120,
+                    110
+                  ]
+                ],
+                "rowLabels": [
+                  "Kandidat A",
+                  "Kandidat B"
+                ],
+                "colLabels": [
+                  "Akurasi (%)",
+                  "Ukuran (KB)",
+                  "Latensi (ms)"
+                ]
+              }
+            ]
+          },
           "steps": [
-            { "text": "Target: akurasi ≥ 85%, ukuran ≤ 150 KB, latensi ≤ 120 ms.", "highlight": [] },
-            { "text": "Kandidat A: akurasi 88 lolos, ukuran 200 gagal, latensi 90 lolos. A hanya lolos 2 dari 3.", "highlight": ["K:r1c1", "K:r1c2", "K:r1c3"] },
-            { "text": "Kandidat B: akurasi 86 lolos, ukuran 120 lolos, latensi 110 lolos. B lolos 3 dari 3.", "highlight": ["K:r2c1", "K:r2c2", "K:r2c3"] },
-            { "text": "Pilih B, walaupun A lebih akurat, karena A tidak muat dan melanggar target ukuran.", "highlight": ["K:r2c1", "K:r2c2", "K:r2c3"] },
-            { "text": "Tulis kartu hasil: tujuan, data, hasil dibanding baseline, batasan, dan rencana cadangan demo.", "highlight": [] },
-            { "text": "Jadi keputusan dibuat dari target yang jelas, bukan dari satu angka saja.", "highlight": [] }
+            {
+              "text": "Target rilis kita: akurasi ≥ 85%, ukuran ≤ 150 KB, dan latensi ≤ 120 ms.",
+              "highlight": []
+            },
+            {
+              "text": "Kandidat A: akurasi 88% lolos, latensi 90 ms lolos, tetapi ukuran 200 KB gagal (2/3).",
+              "highlight": [
+                "K:r1c1",
+                "K:r1c2",
+                "K:r1c3"
+              ]
+            },
+            {
+              "text": "Kandidat B: akurasi 86%, ukuran 120 KB, latensi 110 ms—lolos 3 dari 3 target!",
+              "highlight": [
+                "K:r2c1",
+                "K:r2c2",
+                "K:r2c3"
+              ]
+            },
+            {
+              "text": "Pilih B karena model yang melanggar batas ukuran tak bisa dipasang ke perangkat.",
+              "highlight": [
+                "K:r2c1",
+                "K:r2c2",
+                "K:r2c3"
+              ]
+            },
+            {
+              "text": "Lengkapi kandidat terpilih dengan Model Card ('Label Gizi Ramuan') plus tautan Experiment Tracking.",
+              "highlight": []
+            },
+            {
+              "text": "Model Card mencantumkan tujuan, data latih, hasil vs baseline, batasan gagal, dan rencana cadangan.",
+              "highlight": []
+            }
           ],
           "practice": [
-            { "id": "t20c4p1", "type": "fillNumber", "question": "Kandidat D: akurasi 90%, ukuran 140 KB, latensi 130 ms. Dengan target yang sama, berapa target yang lolos?", "answer": 2, "tolerance": 0, "unit": "", "why": "Akurasi lolos, ukuran lolos, latensi gagal (130 > 120). Total 2." },
-            { "id": "t20c4p2", "type": "choice", "question": "Mana yang lolos semua target (akurasi ≥ 85%, ukuran ≤ 150 KB, latensi ≤ 120 ms)?", "options": ["E: 87%, 145 KB, 115 ms", "C: 84%, 100 KB, 80 ms", "D: 90%, 140 KB, 130 ms", "A: 88%, 200 KB, 90 ms"], "correctIndex": 0, "why": "Hanya E yang memenuhi ketiga target." },
-            { "id": "t20c4p3", "type": "order", "question": "Urutkan bagian kartu hasil.", "items": ["Tujuan proyek", "Data yang dipakai", "Hasil dibanding baseline", "Batasan dan rencana cadangan"], "why": "Dari tujuan ke data, hasil, lalu batasan." }
+            {
+              "id": "t20c4p1",
+              "type": "fillNumber",
+              "question": "Kandidat D: akurasi 90%, ukuran 140 KB, latensi 130 ms. Terhadap target (≥ 85%, ≤ 150 KB, ≤ 120 ms), berapa target yang lolos?",
+              "answer": 2,
+              "tolerance": 0,
+              "unit": "target",
+              "hint": "Periksa satu per satu ketiga syarat: akurasi, ukuran, dan latensi.",
+              "why": "Akurasi (90 ≥ 85) lolos, ukuran (140 ≤ 150) lolos, latensi (130 > 120) gagal. Total 2 target lolos."
+            },
+            {
+              "id": "t20c4p2",
+              "type": "choice",
+              "question": "Manakah kandidat yang lolos SEMUA target (akurasi ≥ 85%, ukuran ≤ 150 KB, latensi ≤ 120 ms)?",
+              "options": [
+                "C: 84%, 100 KB, 80 ms",
+                "D: 90%, 140 KB, 130 ms",
+                "E: 87%, 145 KB, 115 ms",
+                "A: 88%, 200 KB, 90 ms (gagal ukuran)"
+              ],
+              "correctIndex": 2,
+              "hint": "Eliminasi setiap kandidat yang melanggar salah satu dari tiga angka batas.",
+              "why": "C gagal akurasi (<85%), D gagal latensi (>120 ms), A gagal ukuran (>150 KB). Hanya E yang lolos ketiganya."
+            },
+            {
+              "id": "t20c4p3",
+              "type": "order",
+              "question": "Urutkan susunan isi Model Card ('Label Gizi Ramuan') satu halaman yang jernih.",
+              "items": [
+                "Tujuan proyek & konteks pemakaian",
+                "Ringkasan data latih & catatan Experiment Tracking",
+                "Hasil metrik dibanding baseline + ukuran & latensi",
+                "Batasan gagal, etika, dan rencana cadangan aman"
+              ],
+              "hint": "Mulai dari alasan dibuat, bahan data & eksperimen, bukti hasil, lalu peringatan batasan.",
+              "why": "Struktur Tujuan → Data & Tracking → Hasil vs Baseline → Batasan & Fallback membuat Model Card jujur dan mudah diaudit."
+            }
           ],
-          "formula": { "lines": ["lolos jika SEMUA target terpenuhi"], "readAloud": "Kandidat lolos hanya jika semua target terpenuhi." },
-          "commonMistake": "Memilih kandidat hanya dari akurasi tertinggi tanpa memeriksa ukuran dan latensi.",
-          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa model paling akurat belum tentu yang dipasang?",
-          "reviewItems": [ { "id": "t20c4r1", "front": "Kapan kandidat model lolos dipasang?", "back": "Jika semua target (akurasi, ukuran, latensi) terpenuhi." } ]
+          "formula": {
+            "lines": [
+              "keputusan rilis: lolos jika SEMUA target terpenuhi",
+              "Model Card: Tujuan + Data/Tracking + Hasil vs Baseline + Batasan/Fallback"
+            ],
+            "readAloud": "Kandidat layak dipasang hanya jika semua target terpenuhi dan dilengkapi Model Card yang jujur."
+          },
+          "commonMistake": "Memilih kandidat dari akurasi tertinggi saja tanpa mengecek batas memori/latensi dan tanpa menulis batasan di Model Card.",
+          "realTask": "Misi Bengkel Nyata (15 menit): Tulis Model Card 1 halaman (Markdown) untuk proyek sensor/gambar miniamu: isi tujuan, versi data & run Experiment Tracking, skor vs baseline, ukuran KB & latensi ms, serta daftar kondisi saat model boleh gagal!",
+          "summaryPrompt": "Jelaskan dengan kata-katamu: mengapa Model Card disebut 'Label Gizi Ramuan' bagi sistem AI?",
+          "reviewItems": [
+            {
+              "id": "t20c4r1",
+              "front": "Apa isi utama Model Card dan syarat rilis?",
+              "back": "Kandidat harus lolos semua target (akurasi, ukuran, latensi), lalu didokumentasikan tujuan, data/tracking, hasil vs baseline, dan batasannya di Model Card."
+            }
+          ]
         }
       ]
     }
