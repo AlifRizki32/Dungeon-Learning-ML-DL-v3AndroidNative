@@ -1,8 +1,9 @@
-# Dungeon Learning ML & DL v3 — workspace Rust (scaffold M1)
-# Struktur mengikuti SDD v3 Bagian 6: tiga lapis.
-# Sumber kebenaran: SPEC.md (spec v1.2). ID paket dungeonlearning.app,
+# Dungeon Learning ML & DL v3 — workspace Rust Android Native
+# Struktur mengikuti SDD v3 Bagian 6: tiga lapis (`dungeon-data`, `dungeon-core`, `dungeon-app`).
+# Sumber kebenaran: SPEC.md (spec v1.3). ID paket dungeonlearning.app,
 # targetSdk 36, minSdk 29, orientasi potret terkunci, tanpa AI Mentor.
-# Toolkit UI BELUM diputuskan Jamal — tidak ada dependensi UI di workspace ini.
+# Keputusan final (SPEC v1.3): UI egui + wgpu, font fallback Plus Jakarta Sans (OFL),
+# serta wrapper Thin Gradle + cargo-ndk untuk WebView Dungeon 3D offline, IME, Back, dan SAF.
 
 [workspace]
 resolver = "2"
@@ -19,8 +20,14 @@ edition = "2021"
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0" }
-# android-activity = NativeActivity resmi komunitas Rust (SDD Bagian 5).
-# BUKAN toolkit UI — hanya entry point Android. UI (egui/wgpu) belum diputuskan.
+# android-activity = NativeActivity resmi komunitas Rust (SDD Bagian 5) sebagai entry point Android.
 # Fitur "native-activity" WAJIB: crate ini tidak punya implementasi default
 # (tanpa game-activity/native-activity, compile gagal dengan compile_error!).
 android-activity = { version = "0.6", features = ["native-activity"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
