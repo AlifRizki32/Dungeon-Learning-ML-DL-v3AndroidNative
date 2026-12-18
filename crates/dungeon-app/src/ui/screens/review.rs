@@ -16,6 +16,7 @@ use dungeon_core::{
         DAILY_QUEST_REWARD_XP, MAX_REVIEW_MEMORY_POTIONS, MAX_REVIEW_SESSION_ITEMS,
         REVIEW_CARDS_PER_POTION, REVIEW_CARD_BASE_XP, REVIEW_DAILY_XP_CAP, REVIEW_INTERVALS_DAYS,
     },
+    pedagogy::detect_symbols_in_texts,
     reducer::Action,
     spellbook::{get_active_relic_effects, get_avatar_perk},
     state::{DailyQuestId, GameState},
@@ -28,6 +29,7 @@ use crate::{
     ui::{
         motion::{self, BurstKind, EdgeFlashKind},
         sprites::{self, UiIcon},
+        symbol_decoder,
         theme::{self, color, PixelBox, ReadingFont},
     },
 };
@@ -195,6 +197,8 @@ pub struct ReviewUi {
     pub session_xp_earned: i64,
     /// Jumlah Ramuan Memori yang terisi ulang selama sesi ini.
     pub session_potions_refilled: u32,
+    /// ID simbol yang sedang dibuka pada Dekoder Simbol kartu kilas aktif.
+    pub active_symbol_id: Option<String>,
 }
 
 impl ReviewUi {
@@ -211,6 +215,7 @@ impl ReviewUi {
         self.lupa_count = 0;
         self.session_xp_earned = 0;
         self.session_potions_refilled = 0;
+        self.active_symbol_id = None;
     }
 
     /// Keluar dari sesi ulasan dan bersihkan state sesi.
@@ -226,6 +231,7 @@ impl ReviewUi {
         self.lupa_count = 0;
         self.session_xp_earned = 0;
         self.session_potions_refilled = 0;
+        self.active_symbol_id = None;
     }
 
     /// Id kartu aktif saat ini dalam snapshot sesi.
@@ -249,6 +255,7 @@ impl ReviewUi {
         self.index += 1;
         self.revealed = false;
         self.flip_started_at = None;
+        self.active_symbol_id = None;
     }
 
     /// Catat perolehan XP & isi ulang Ramuan Memori dari kartu yang baru dinilai.
@@ -771,6 +778,7 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
         app.review.index += 1;
         app.review.revealed = false;
         app.review.flip_started_at = None;
+        app.review.active_symbol_id = None;
     }
 
     if app.review.is_session_complete() {
@@ -894,6 +902,8 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
         None
     };
 
+    let mut jump_topic_id: Option<u32> = None;
+
     theme::pixel_box(ui, PixelBox::Normal, |ui| {
         ui.set_min_width(ui.available_width());
         ui.add(
@@ -958,6 +968,28 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
         }
 
         if app.review.revealed {
+            // Dekoder Simbol interaktif tepat di bawah sisi jawaban (sebelum 3 tombol penilaian).
+            let sym_texts = [cat.item.front.as_str(), cat.item.back.as_str()];
+            if !detect_symbols_in_texts(sym_texts).is_empty() {
+                ui.add_space(8.0);
+                let sym_salt = format!("review_sym_{}", cat.item.id);
+                let sym_out = symbol_decoder::show_symbol_chip_bar(
+                    ui,
+                    &sym_salt,
+                    &sym_texts,
+                    &mut app.review.active_symbol_id,
+                    app.state.learning_mode,
+                    true,
+                );
+                if sym_out.toggled_symbol {
+                    app.play_sfx(SfxKind::Click);
+                    ui.ctx().request_repaint();
+                }
+                if let Some(tid) = sym_out.clicked_topic_id {
+                    jump_topic_id = Some(tid);
+                }
+            }
+
             ui.add_space(10.0);
             ui.add(
                 egui::Label::new(theme::pixel_text("SEBERAPA INGAT?", 10.0, color::GOLD)).wrap(),
@@ -1118,6 +1150,10 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
             app.review.reset();
         }
     });
+
+    if let Some(tid) = jump_topic_id {
+        app.open_scroll_for_topic_num(tid);
+    }
 }
 
 #[cfg(test)]
@@ -1456,6 +1492,185 @@ mod tests {
         let mut min_out = ctx.run_ui(min_input, |ui| app.show(ui));
         assert!(app.review.flip_started_at.is_none());
         min_out.textures_delta.clear();
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn review_flashcard_symbol_decoder_reveals_jumps_and_resets_at_360dp() {
+        use dungeon_core::state::LearningMode;
+
+        let dir = std::env::temp_dir().join(format!(
+            "dungeon_review_symbol_decoder_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::new_with_storage(crate::storage::SaveStorage::new(dir.clone()));
+        app.state.has_started = true;
+        app.screen = crate::app::Screen::Review;
+
+        // Pilih kartu ulasan nyata yang front/back-nya mendeteksi simbol dengan topik terkait.
+        let (card, target_sym, target_tid) = get_all_review_catalog_items()
+            .iter()
+            .copied()
+            .find_map(|cat| {
+                let syms = detect_symbols_in_texts([cat.item.front.as_str(), cat.item.back.as_str()]);
+                syms.into_iter().find_map(|sym| {
+                    sym.related_topic_ids
+                        .first()
+                        .copied()
+                        .map(|tid| (cat, sym, tid))
+                })
+            })
+            .expect("review catalog must include a flashcard with detectable math/ML symbols");
+
+        let today = app.cached_today_key().to_string();
+        app.state.review_queue.insert(
+            card.item.id.clone(),
+            ReviewQueueEntry {
+                box_: 0,
+                due: today,
+            },
+        );
+        app.review.start_session(vec![card.item.id.clone()]);
+        assert!(app.review.active_symbol_id.is_none());
+
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+
+        let collect_texts = |shapes: &[egui::epaint::ClippedShape], max_w: f32, tag: &str| {
+            let mut out = Vec::new();
+            for clipped in shapes {
+                if let egui::Shape::Text(text) = &clipped.shape {
+                    let r = text.visual_bounding_rect();
+                    assert!(
+                        r.max.x <= max_w + 1.0,
+                        "[{tag}] Review text overflow (max_x={:.1}): '{}'",
+                        r.max.x,
+                        text.galley.text()
+                    );
+                    out.push((text.galley.text().to_string(), r));
+                }
+            }
+            out
+        };
+
+        // 1. Sebelum `revealed == true`, Dekoder Simbol tidak ditampilkan.
+        app.state.learning_mode = LearningMode::Standard;
+        let mut pre_out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 1400.0))),
+                time: Some(1.0),
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        pre_out.textures_delta.clear();
+        let pre_texts = collect_texts(&pre_out.shapes, 360.0, "review_unrevealed");
+        assert!(
+            !pre_texts.iter().any(|(t, _)| t.contains("DEKODER SIMBOL")),
+            "Symbol Decoder must stay hidden while flashcard answer is unrevealed"
+        );
+
+        // 2. Setelah `revealed == true`, Dekoder Simbol tampil di semua mode belajar tanpa overflow.
+        app.review.revealed = true;
+        app.review.active_symbol_id = Some(target_sym.id.clone());
+        let expected_jump = format!("Pelajari T{target_tid}");
+
+        for mode in LearningMode::ALL {
+            app.state.learning_mode = mode;
+            for (w, h) in [(360.0_f32, 780.0_f32), (360.0, 640.0), (360.0, 2200.0)] {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h))),
+                        time: Some(1.5),
+                        ..Default::default()
+                    },
+                    |ui| app.show(ui),
+                );
+                out.textures_delta.clear();
+                let texts = collect_texts(&out.shapes, w, &format!("review_sym_{mode:?}_{w}x{h}"));
+                if mode == LearningMode::Standard && h >= 2200.0 {
+                    assert!(texts.iter().any(|(t, _)| t.contains("DEKODER SIMBOL")));
+                    assert!(texts.iter().any(|(t, _)| t.contains("ARTI SEDERHANA")));
+                }
+            }
+        }
+
+        // 3. Klik tombol `Pelajari T{tid}` di kartu detail simbol Review -> buka scroll topik!
+        app.state.learning_mode = LearningMode::Standard;
+        let tall_size = Vec2::new(360.0, 2200.0);
+        let mut settle = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, tall_size)),
+                time: Some(1.9),
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        settle.textures_delta.clear();
+        let settle_texts = collect_texts(&settle.shapes, 360.0, "review_sym_settle_click");
+        let jump_rect = settle_texts
+            .iter()
+            .find(|(t, _)| t == &expected_jump)
+            .map(|(_, r)| *r)
+            .expect("Review Symbol Decoder must show Pelajari T* button");
+        let mut down = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, tall_size)),
+                time: Some(2.0),
+                events: vec![
+                    egui::Event::PointerMoved(jump_rect.center()),
+                    egui::Event::PointerButton {
+                        pos: jump_rect.center(),
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        down.textures_delta.clear();
+        let mut up = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, tall_size)),
+                time: Some(2.05),
+                events: vec![
+                    egui::Event::PointerMoved(jump_rect.center()),
+                    egui::Event::PointerButton {
+                        pos: jump_rect.center(),
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        up.textures_delta.clear();
+        assert_eq!(
+            app.dialog,
+            Some(crate::app::Dialog::Scroll {
+                topic_id: format!("topic-{target_tid}"),
+            }),
+            "clicking Pelajari T* on Review flashcard must open topic scroll"
+        );
+
+        // 4. `record_grade`, `start_session`, dan `reset` semuanya wajib mereset `active_symbol_id`.
+        app.review.active_symbol_id = Some(target_sym.id.clone());
+        app.review.record_grade(ReviewRating::Ingat);
+        assert!(app.review.active_symbol_id.is_none());
+
+        app.review.active_symbol_id = Some(target_sym.id.clone());
+        app.review.start_session(vec![card.item.id.clone()]);
+        assert!(app.review.active_symbol_id.is_none());
+
+        app.review.active_symbol_id = Some(target_sym.id.clone());
+        app.review.reset();
+        assert!(app.review.active_symbol_id.is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

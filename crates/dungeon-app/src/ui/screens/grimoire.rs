@@ -11,14 +11,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use dungeon_core::{
     formulas::is_floor_unlocked_with_dlc,
     lesson_engine::{get_lesson_chunks_for_topic_number, is_chunk_complete, LessonChunkProgress},
+    pedagogy::{detect_symbols_in_texts, filter_symbols},
     reducer::Action,
     spellbook::{
         build_dojo_question_set, get_all_spells, get_topic_content, spell_visual, DojoQuestion,
         EnrichedSpell, DOJO_CORRECT_XP, DOJO_DAILY_XP_CAP, SPELLBOOK_FLOORS,
     },
-    state::DojoDailyXp,
+    state::{DojoDailyXp, LearningMode},
 };
-use dungeon_data::lessons::LessonChunk;
+use dungeon_data::{
+    lessons::LessonChunk,
+    pedagogy::{all_symbols, topic_pedagogy, SymbolCategory},
+};
 use egui::{Align, Align2, Color32, FontFamily, FontId, Layout, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2};
 
 use crate::{
@@ -27,6 +31,7 @@ use crate::{
     ui::{
         motion::{self, BurstKind, EdgeFlashKind},
         sprites::{self, UiIcon},
+        symbol_decoder,
         theme::{self, color, PixelBox, ReadingFont},
     },
 };
@@ -42,6 +47,9 @@ fn current_motion_time(ctx: &egui::Context, f: motion::FrameMotionCtx) -> f64 {
 
 /// Merah koral kontras tinggi di atas latar merah gelap `#291324`.
 const FEEDBACK_RED_FG: Color32 = Color32::from_rgb(255, 110, 120);
+
+/// Cyan hangat lembut kontras tinggi di atas latar `#0d0a1a` untuk terjemahan 1:1 rumus mode Pemula.
+const FORMULA_TRANSLATION_CYAN: Color32 = Color32::from_rgb(0x8a, 0xd8, 0xe8);
 
 /// Susunan tab lantai Grimoire: 2 baris × 3 kolom seimbang (`L1–L5` inti + `L7 DLC`).
 /// Setiap chip ≥ 95 dp × 48 dp di layar 320–360 dp (nol overflow).
@@ -82,6 +90,13 @@ pub struct DojoSession {
 pub struct GrimoireUi {
     pub floor_tab: u32,
     pub dojo: Option<DojoSession>,
+    pub show_symbols: bool,
+    pub symbol_query: String,
+    pub symbol_category: Option<SymbolCategory>,
+    pub active_spell_symbol: Option<String>,
+    /// ID mantra pemilik kartu detail simbol aktif agar simbol bersama tidak
+    /// menggandakan kartu detail di beberapa kartu mantra sekaligus.
+    active_spell_card_id: Option<String>,
 }
 
 impl GrimoireUi {
@@ -377,6 +392,327 @@ fn render_dojo_option(
     resp
 }
 
+/// Bilah 2-mode Grimoire (`Mantra (34)` vs `Kamus Simbol (52)`) seimbang 2 kolom,
+/// tinggi seragam `>= 48 dp`, dan nol overflow di layar potret `320–360 dp`.
+fn render_grimoire_mode_bar(
+    ui: &mut Ui,
+    show_symbols: bool,
+    spell_count: usize,
+    symbol_count: usize,
+) -> Option<bool> {
+    const GAP: f32 = 6.0;
+    const PAD_X: f32 = 8.0;
+    const PAD_Y: f32 = 8.0;
+    const ICON_SZ: f32 = 14.0;
+    const ICON_GAP: f32 = 6.0;
+
+    let avail_w = ui.available_width().max(theme::TOUCH_MIN * 2.0 + GAP);
+    let col_w = ((avail_w - GAP) * 0.5).floor().max(theme::TOUCH_MIN);
+    let max_text_w = (col_w - PAD_X * 2.0 - ICON_SZ - ICON_GAP).max(40.0);
+    let font = active_chip_font(13.5, 17.5);
+
+    let items = [
+        (false, UiIcon::Book, format!("Mantra ({spell_count})"), color::GREEN),
+        (
+            true,
+            UiIcon::Lens,
+            format!("Kamus Simbol ({symbol_count})"),
+            color::CYAN,
+        ),
+    ];
+
+    let galleys: Vec<_> = items
+        .iter()
+        .map(|(is_sym, _, label, _)| {
+            let active = *is_sym == show_symbols;
+            let fg = if active { color::ABYSS } else { color::CREAM };
+            ui.painter()
+                .layout(label.clone(), font.clone(), fg, max_text_w)
+        })
+        .collect();
+
+    let max_text_h = galleys
+        .iter()
+        .map(|g| g.size().y)
+        .fold(ICON_SZ, f32::max);
+    let btn_h = (PAD_Y * 2.0 + max_text_h).max(theme::TOUCH_MIN);
+
+    let mut next_mode: Option<bool> = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        for (idx, ((is_sym, icon, _, active_bg), galley)) in
+            items.into_iter().zip(galleys).enumerate()
+        {
+            let active = is_sym == show_symbols;
+            let (bg, fg, border) = if active {
+                (active_bg, color::ABYSS, color::CREAM)
+            } else {
+                (color::DUNGEON, color::CREAM, color::BORDER_LIGHT)
+            };
+
+            let clicked = ui
+                .push_id(("grimoire_mode_tab", idx), |ui| {
+                    let (rect, resp) =
+                        ui.allocate_exact_size(Vec2::new(col_w, btn_h), egui::Sense::click());
+                    if ui.is_rect_visible(rect) {
+                        let painter = ui.painter().with_clip_rect(rect);
+                        let fill = if resp.is_pointer_button_down_on() || (resp.hovered() && !active)
+                        {
+                            color::PANEL_INNER
+                        } else {
+                            bg
+                        };
+                        let stroke = if resp.hovered() || resp.has_focus() {
+                            if active {
+                                color::CREAM
+                            } else {
+                                color::GOLD
+                            }
+                        } else {
+                            border
+                        };
+                        painter.rect_filled(rect, 0.0, fill);
+                        painter.rect_stroke(
+                            rect,
+                            0.0,
+                            Stroke::new(2.0, stroke),
+                            StrokeKind::Inside,
+                        );
+
+                        let content_w = ICON_SZ + ICON_GAP + galley.size().x;
+                        let start_x =
+                            (rect.center().x - content_w * 0.5).max(rect.left() + PAD_X);
+                        let icon_rect = Rect::from_center_size(
+                            Pos2::new(start_x + ICON_SZ * 0.5, rect.center().y),
+                            Vec2::splat(ICON_SZ),
+                        );
+                        sprites::draw_ui_icon(&painter, icon_rect, icon, fg);
+                        let text_pos = Pos2::new(
+                            icon_rect.right() + ICON_GAP,
+                            rect.center().y - galley.size().y * 0.5,
+                        );
+                        painter.galley(text_pos, galley, fg);
+                    }
+                    resp.clicked()
+                })
+                .inner;
+
+            if clicked && !active {
+                next_mode = Some(is_sym);
+            }
+        }
+    });
+
+    next_mode
+}
+
+/// Chip filter kategori terbungkus (`>= 48 dp` tinggi) yang mengukur lebarnya
+/// terhadap lebar baris penuh `row_max_w` agar membungkus rapi di `320–360 dp`.
+fn render_wrapped_filter_chip(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    label: &str,
+    active: bool,
+    row_max_w: f32,
+) -> egui::Response {
+    const PAD_X: f32 = 10.0;
+    const PAD_Y: f32 = 8.0;
+
+    let (bg, fg, border) = if active {
+        (color::CYAN, color::ABYSS, color::CREAM)
+    } else {
+        (color::DUNGEON, color::CREAM, color::BORDER_LIGHT)
+    };
+    let max_chip_w = row_max_w.max(theme::TOUCH_MIN);
+    let max_text_w = (max_chip_w - PAD_X * 2.0).max(32.0);
+    let galley = ui.painter().layout(
+        theme::sanitize_display_text(label).into_owned(),
+        active_chip_font(13.5, 17.5),
+        fg,
+        max_text_w,
+    );
+    let desired_w = (PAD_X * 2.0 + galley.size().x)
+        .max(theme::TOUCH_MIN)
+        .min(max_chip_w);
+    let desired_h = (PAD_Y * 2.0 + galley.size().y).max(theme::TOUCH_MIN);
+
+    let (_, rect) = ui.allocate_space(Vec2::new(desired_w, desired_h));
+    let chip_id = ui.scope_id().with(id_salt);
+    let resp = ui.interact(rect, chip_id, egui::Sense::click());
+
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter().with_clip_rect(rect);
+        let fill = if resp.hovered() && !active {
+            color::PANEL_INNER
+        } else {
+            bg
+        };
+        let stroke = if resp.hovered() || resp.has_focus() {
+            color::GOLD
+        } else {
+            border
+        };
+        painter.rect_filled(rect, 0.0, fill);
+        painter.rect_stroke(rect, 0.0, Stroke::new(2.0, stroke), StrokeKind::Inside);
+        let text_pos = Pos2::new(
+            (rect.center().x - galley.size().x * 0.5).max(rect.left() + PAD_X),
+            rect.center().y - galley.size().y * 0.5,
+        );
+        painter.galley(text_pos, galley, fg);
+    }
+
+    resp
+}
+
+/// Tab interaktif **Kamus Simbol & Notasi (52)** di dalam Grimoire: pencarian offline,
+/// filter kategori terbungkus, penghitung kecocokan, dan kartu detail lengkap dengan
+/// tombol lompat langsung ke scroll topik terkait.
+fn show_symbol_dictionary(app: &mut App, ui: &mut Ui) {
+    let total_symbols = all_symbols().len();
+    let header_title = format!("KAMUS SIMBOL & NOTASI ({total_symbols})");
+    sprites::icon_pixel_label(ui, UiIcon::Lens, &header_title, 11.0, color::CYAN);
+    ui.add_space(6.0);
+
+    // Bilah pencarian tunggal + tombol hapus `X` (muncul saat kueri tidak kosong).
+    let avail_w = ui.available_width().max(theme::TOUCH_MIN);
+    let has_query = !app.grimoire.symbol_query.is_empty();
+    let clear_gap = 6.0_f32;
+    let edit_w = if has_query {
+        (avail_w - theme::TOUCH_MIN - clear_gap).max(theme::TOUCH_MIN)
+    } else {
+        avail_w
+    };
+    let search_font = match theme::current_reading_font() {
+        ReadingFont::Comfortable => {
+            FontId::new(12.0, FontFamily::Name(theme::FONT_READABLE.into()))
+        }
+        ReadingFont::Retro => FontId::new(16.0, FontFamily::Name(theme::FONT_VT.into())),
+    };
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = clear_gap;
+        ui.add(
+            egui::TextEdit::singleline(&mut app.grimoire.symbol_query)
+                .id_salt("grimoire_symbol_search")
+                .font(search_font)
+                .desired_width(edit_w)
+                .min_size(Vec2::new(edit_w, theme::TOUCH_MIN))
+                .align(Align2::LEFT_CENTER)
+                .hint_text("Cari simbol/kata: gradien, sigma, softmax..."),
+        );
+        if has_query
+            && ui
+                .push_id("grimoire_symbol_clear", |ui| {
+                    theme::pixel_icon_only_button(
+                        ui,
+                        UiIcon::Cross,
+                        "Hapus kata kunci",
+                        color::RED_DARK,
+                        color::CREAM,
+                    )
+                })
+                .inner
+                .clicked()
+        {
+            app.grimoire.symbol_query.clear();
+            app.play_sfx(SfxKind::Click);
+        }
+    });
+    ui.add_space(6.0);
+
+    // Chip filter kategori terbungkus: `Semua` + 4 kategori `SymbolCategory::ALL`.
+    let row_max_w = ui.available_width().max(theme::TOUCH_MIN);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+        if render_wrapped_filter_chip(
+            ui,
+            ("sym_cat_chip", 0u8),
+            "Semua",
+            app.grimoire.symbol_category.is_none(),
+            row_max_w,
+        )
+        .clicked()
+            && app.grimoire.symbol_category.is_some()
+        {
+            app.grimoire.symbol_category = None;
+            app.play_sfx(SfxKind::Click);
+        }
+        for (idx, cat) in SymbolCategory::ALL.into_iter().enumerate() {
+            let active = app.grimoire.symbol_category == Some(cat);
+            if render_wrapped_filter_chip(
+                ui,
+                ("sym_cat_chip", (idx + 1) as u8),
+                cat.label_id(),
+                active,
+                row_max_w,
+            )
+            .clicked()
+                && !active
+            {
+                app.grimoire.symbol_category = Some(cat);
+                app.play_sfx(SfxKind::Click);
+            }
+        }
+    });
+    ui.add_space(6.0);
+
+    let filtered = filter_symbols(&app.grimoire.symbol_query, app.grimoire.symbol_category);
+    ui.add(
+        egui::Label::new(theme::vt_text(
+            &format!("Menampilkan {} / {} simbol", filtered.len(), total_symbols),
+            18.0,
+            color::CYAN,
+        ))
+        .wrap(),
+    );
+    ui.add_space(6.0);
+
+    if filtered.is_empty() {
+        theme::pixel_box(ui, PixelBox::Normal, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.add(
+                egui::Label::new(theme::vt_text(
+                    "Tidak ada simbol yang cocok dengan kata kunci atau kategori ini.",
+                    18.5,
+                    color::MUTED,
+                ))
+                .wrap(),
+            );
+            ui.add_space(6.0);
+            if theme::pixel_icon_button_full_width(
+                ui,
+                UiIcon::Refresh,
+                "Reset Pencarian & Filter",
+                color::DUNGEON,
+                color::CYAN,
+            )
+            .clicked()
+            {
+                app.grimoire.symbol_query.clear();
+                app.grimoire.symbol_category = None;
+                app.play_sfx(SfxKind::Click);
+            }
+        });
+        return;
+    }
+
+    let mut jump_topic: Option<u32> = None;
+    for sym in &filtered {
+        let clicked = ui
+            .push_id(("grimoire_kamus_sym", sym.id.as_str()), |ui| {
+                symbol_decoder::show_symbol_detail_card(ui, sym, true)
+            })
+            .inner;
+        if let Some(tid) = clicked {
+            jump_topic = Some(tid);
+        }
+        ui.add_space(8.0);
+    }
+    if let Some(tid) = jump_topic {
+        app.open_scroll_for_topic_num(tid);
+    }
+}
+
 pub fn show_grimoire(app: &mut App, ui: &mut Ui) {
     let f = motion::frame_ctx(ui.ctx());
     let all_spells = get_all_spells();
@@ -385,7 +721,7 @@ pub fn show_grimoire(app: &mut App, ui: &mut Ui) {
     sprites::icon_pixel_label(ui, UiIcon::Book, "GRIMOIRE & DOJO", 15.0, color::GREEN);
     ui.add(
         egui::Label::new(theme::vt_text(
-            "34 mantra (28 inti + 6 DLC GenAI), scroll, chunk pelajaran, dan Dojo latihan soal.",
+            "34 mantra (28 inti + 6 DLC GenAI), 52 kamus simbol, scroll, chunk pelajaran, dan Dojo.",
             19.0,
             color::MUTED,
         ))
@@ -408,6 +744,24 @@ pub fn show_grimoire(app: &mut App, ui: &mut Ui) {
     }
 
     if !dojo_open {
+        if let Some(next_show_symbols) = render_grimoire_mode_bar(
+            ui,
+            app.grimoire.show_symbols,
+            all_spells.len(),
+            all_symbols().len(),
+        ) {
+            app.play_sfx(SfxKind::Click);
+            app.grimoire.show_symbols = next_show_symbols;
+            app.grimoire.active_spell_symbol = None;
+            app.grimoire.active_spell_card_id = None;
+        }
+        ui.add_space(8.0);
+
+        if app.grimoire.show_symbols {
+            show_symbol_dictionary(app, ui);
+            return;
+        }
+
         // Ringkasan koleksi 34 mantra (28 Inti L1–L5 + 6 DLC L7 GenAI).
         theme::pixel_box(ui, PixelBox::Normal, |ui| {
             ui.set_min_width(ui.available_width());
@@ -609,6 +963,8 @@ pub fn show_grimoire(app: &mut App, ui: &mut Ui) {
     if let Some(tab) = picked_tab {
         app.play_sfx(SfxKind::Click);
         app.grimoire.floor_tab = tab;
+        app.grimoire.active_spell_symbol = None;
+        app.grimoire.active_spell_card_id = None;
     }
     ui.add_space(8.0);
 
@@ -703,6 +1059,9 @@ pub fn show_grimoire(app: &mut App, ui: &mut Ui) {
         ui.add_space(6.0);
     }
 
+    let mut jump_topic: Option<u32> = None;
+    let mut detail_shown_this_frame = false;
+
     for spell in tab_spells {
         let topic_name = dungeon_data::roadmap::topic_by_number(spell.topic_id)
             .map(|t| t.name.as_str())
@@ -786,6 +1145,7 @@ pub fn show_grimoire(app: &mut App, ui: &mut Ui) {
             ui.add_space(6.0);
 
             if unlocked {
+                let ped = topic_pedagogy(spell.topic_id);
                 // Kotak rumus monospace gelap `#0d0a1a` dengan bingkai tajam.
                 if !spell.formulas.is_empty() {
                     egui::Frame::default()
@@ -806,13 +1166,115 @@ pub fn show_grimoire(app: &mut App, ui: &mut Ui) {
                                         ))
                                         .wrap(),
                                     );
+                                    if app.state.learning_mode == LearningMode::Beginner {
+                                        if let Some(translation) =
+                                            ped.and_then(|p| p.formula_translations.get(idx))
+                                        {
+                                            ui.add_space(2.0);
+                                            ui.add(
+                                                egui::Label::new(theme::vt_text(
+                                                    &format!("-> {translation}"),
+                                                    17.0,
+                                                    FORMULA_TRANSLATION_CYAN,
+                                                ))
+                                                .wrap(),
+                                            );
+                                        }
+                                    }
                                     if idx + 1 < spell.formulas.len() {
-                                        ui.add_space(3.0);
+                                        ui.add_space(
+                                            if app.state.learning_mode == LearningMode::Beginner {
+                                                5.0
+                                            } else {
+                                                3.0
+                                            },
+                                        );
                                     }
                                 }
                             });
                         });
                     ui.add_space(6.0);
+
+                    if app.state.learning_mode == LearningMode::Expert {
+                        if let Some(summary) = ped.and_then(|p| p.expert_summary.first()) {
+                            egui::Frame::default()
+                                .fill(color::GOLD_BOX_BG)
+                                .stroke(Stroke::new(1.5, color::GOLD))
+                                .inner_margin(egui::Margin::symmetric(10, 6))
+                                .show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    sprites::icon_pixel_label(
+                                        ui,
+                                        UiIcon::Sparkle,
+                                        "INTISARI EXPERT",
+                                        8.0,
+                                        color::GOLD,
+                                    );
+                                    ui.add_space(2.0);
+                                    ui.add(
+                                        egui::Label::new(theme::vt_text(summary, 17.5, color::GOLD))
+                                            .wrap(),
+                                    );
+                                });
+                            ui.add_space(6.0);
+                        }
+                    }
+
+                    // Dekoder Simbol interaktif tepat di bawah kotak rumus.
+                    // Hanya satu kartu mantra pemilik simbol aktif yang menampilkan kartu detail
+                    // agar simbol bersama lintas mantra tidak pernah digandakan.
+                    let formula_refs: Vec<&str> =
+                        spell.formulas.iter().map(String::as_str).collect();
+                    let sym_salt = format!("grim_sym_{}", spell.id);
+                    let owned_by_this_card =
+                        if let Some(owner_id) = app.grimoire.active_spell_card_id.as_deref() {
+                            owner_id == spell.id
+                        } else if let Some(active_id) = app.grimoire.active_spell_symbol.as_deref()
+                        {
+                            !detail_shown_this_frame
+                                && detect_symbols_in_texts(formula_refs.iter().copied())
+                                    .iter()
+                                    .any(|sym| sym.id == active_id)
+                        } else {
+                            false
+                        };
+                    if owned_by_this_card {
+                        detail_shown_this_frame = true;
+                    }
+                    let prev_local_active = if owned_by_this_card {
+                        app.grimoire.active_spell_symbol.clone()
+                    } else {
+                        None
+                    };
+                    let mut local_active = prev_local_active.clone();
+                    let sym_top = ui.cursor().top();
+                    let sym_out = symbol_decoder::show_symbol_chip_bar(
+                        ui,
+                        &sym_salt,
+                        &formula_refs,
+                        &mut local_active,
+                        app.state.learning_mode,
+                        true,
+                    );
+                    if local_active != prev_local_active {
+                        if let Some(new_sym) = local_active {
+                            app.grimoire.active_spell_symbol = Some(new_sym);
+                            app.grimoire.active_spell_card_id = Some(spell.id.clone());
+                        } else if owned_by_this_card {
+                            app.grimoire.active_spell_symbol = None;
+                            app.grimoire.active_spell_card_id = None;
+                        }
+                    }
+                    if sym_out.toggled_symbol {
+                        app.play_sfx(SfxKind::Click);
+                        ui.ctx().request_repaint();
+                    }
+                    if let Some(tid) = sym_out.clicked_topic_id {
+                        jump_topic = Some(tid);
+                    }
+                    if ui.cursor().top() > sym_top {
+                        ui.add_space(6.0);
+                    }
                 }
 
                 ui.add(
@@ -977,6 +1439,10 @@ pub fn show_grimoire(app: &mut App, ui: &mut Ui) {
             }
         });
         ui.add_space(6.0);
+    }
+
+    if let Some(tid) = jump_topic {
+        app.open_scroll_for_topic_num(tid);
     }
 }
 
@@ -1466,6 +1932,363 @@ mod tests {
             }
             out.textures_delta.clear();
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn collect_grimoire_texts(
+        shapes: &[egui::epaint::ClippedShape],
+        max_w: f32,
+        label: &str,
+    ) -> Vec<(String, Rect)> {
+        fn walk(
+            shape: &egui::Shape,
+            max_w: f32,
+            label: &str,
+            out: &mut Vec<(String, Rect)>,
+        ) {
+            match shape {
+                egui::Shape::Vec(v) => {
+                    for s in v {
+                        walk(s, max_w, label, out);
+                    }
+                }
+                egui::Shape::Text(text) => {
+                    let s = text.galley.text();
+                    if s.is_empty() {
+                        return;
+                    }
+                    let r = text.visual_bounding_rect();
+                    if r.width() > 0.5 {
+                        assert!(
+                            r.max.x <= max_w + 1.0 && r.min.x >= -1.0,
+                            "[{label}] Grimoire text overflow (rect=[{:.1}..{:.1}], max_w={max_w}): '{s}'",
+                            r.min.x,
+                            r.max.x,
+                        );
+                    }
+                    out.push((s.to_string(), r));
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in shapes {
+            walk(&clipped.shape, max_w, label, &mut out);
+        }
+        out
+    }
+
+    fn click_grimoire_pos(
+        ctx: &egui::Context,
+        app: &mut App,
+        size: Vec2,
+        pos: Pos2,
+        t_base: f64,
+    ) -> egui::FullOutput {
+        let press = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            time: Some(t_base),
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let mut out_down = ctx.run_ui(press, |ui| app.show(ui));
+        out_down.textures_delta.clear();
+
+        let release = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            time: Some(t_base + 0.05),
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let mut out_up = ctx.run_ui(release, |ui| app.show(ui));
+        out_up.textures_delta.clear();
+        out_up
+    }
+
+    #[test]
+    fn grimoire_kamus_simbol_search_filter_and_topic_jump_render_cleanly_at_360x780() {
+        let dir = std::env::temp_dir().join(format!(
+            "dungeon_grimoire_kamus_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::new_with_storage(crate::storage::SaveStorage::new(dir.clone()));
+        app.state.has_started = true;
+        app.screen = crate::app::Screen::Grimoire;
+
+        // Default GrimoireUi state: Mantra mode aktif, query kosong, kategori None.
+        assert!(!app.grimoire.show_symbols);
+        assert!(app.grimoire.symbol_query.is_empty());
+        assert!(app.grimoire.symbol_category.is_none());
+        assert!(app.grimoire.active_spell_symbol.is_none());
+
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+        let size_780 = Vec2::new(360.0, 780.0);
+
+        // 1. Render mode Mantra -> klik tombol "Kamus Simbol (52)" untuk berpindah tab.
+        let mut out0 = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size_780)),
+                time: Some(1.0),
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        out0.textures_delta.clear();
+        let texts0 = collect_grimoire_texts(&out0.shapes, 360.0, "grimoire_mantra_mode_bar");
+        assert!(texts0.iter().any(|(t, _)| t.contains("Mantra (34)")));
+        let kamus_btn_rect = texts0
+            .iter()
+            .find(|(t, _)| t.contains("Kamus Simbol (52)"))
+            .map(|(_, r)| *r)
+            .expect("mode bar must render Kamus Simbol (52)");
+
+        let _ = click_grimoire_pos(&ctx, &mut app, size_780, kamus_btn_rect.center(), 1.2);
+        assert!(app.grimoire.show_symbols, "clicking Kamus Simbol must toggle show_symbols");
+
+        // 2. Render Kamus Simbol (52) penuh di 360x780 & 360x640 -> nol overflow!
+        for (w, h, label) in [
+            (360.0_f32, 780.0_f32, "kamus_all_360x780"),
+            (360.0_f32, 640.0_f32, "kamus_all_360x640"),
+            (320.0_f32, 640.0_f32, "kamus_all_320x640"),
+        ] {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h))),
+                    time: Some(1.4),
+                    ..Default::default()
+                },
+                |ui| app.show(ui),
+            );
+            out.textures_delta.clear();
+            let texts = collect_grimoire_texts(&out.shapes, w, label);
+            assert!(
+                texts
+                    .iter()
+                    .any(|(t, _)| t.contains("KAMUS SIMBOL & NOTASI (52)")),
+                "{label}: header missing"
+            );
+            assert!(
+                texts
+                    .iter()
+                    .any(|(t, _)| t.contains("Menampilkan 52 / 52 simbol")),
+                "{label}: full match count missing"
+            );
+            assert!(texts.iter().any(|(t, _)| t == "Semua"));
+            for cat in SymbolCategory::ALL {
+                assert!(
+                    texts.iter().any(|(t, _)| t == cat.label_id()),
+                    "{label}: category chip '{}' missing",
+                    cat.label_id()
+                );
+            }
+        }
+
+        // 3. Filter kategori `Huruf Yunani` + pencarian `"softmax"` + lompat ke scroll topik!
+        app.grimoire.symbol_category = Some(SymbolCategory::Greek);
+        let greek_expected = filter_symbols("", Some(SymbolCategory::Greek)).len();
+        let mut out_greek = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size_780)),
+                time: Some(1.6),
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        out_greek.textures_delta.clear();
+        let greek_texts = collect_grimoire_texts(&out_greek.shapes, 360.0, "kamus_greek_360x780");
+        assert!(greek_texts.iter().any(|(t, _)| {
+            t.contains(&format!("Menampilkan {greek_expected} / 52 simbol"))
+        }));
+
+        app.grimoire.symbol_category = None;
+        app.grimoire.symbol_query = "softmax".to_string();
+        let softmax_matches = filter_symbols("softmax", None);
+        assert!(!softmax_matches.is_empty());
+        let target_tid = softmax_matches[0]
+            .related_topic_ids
+            .first()
+            .copied()
+            .expect("softmax symbol must have related topic id");
+        let target_jump_label = format!("Pelajari T{target_tid}");
+
+        let mut out_search = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 1200.0))),
+                time: Some(1.8),
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        out_search.textures_delta.clear();
+        let search_texts =
+            collect_grimoire_texts(&out_search.shapes, 360.0, "kamus_search_softmax");
+        assert!(search_texts.iter().any(|(t, _)| {
+            t.contains(&format!("Menampilkan {} / 52 simbol", softmax_matches.len()))
+        }));
+        let jump_rect = search_texts
+            .iter()
+            .find(|(t, _)| t == &target_jump_label)
+            .map(|(_, r)| *r)
+            .expect("Kamus Simbol card must display Pelajari T* jump button");
+
+        let _ = click_grimoire_pos(
+            &ctx,
+            &mut app,
+            Vec2::new(360.0, 1200.0),
+            jump_rect.center(),
+            2.0,
+        );
+        assert_eq!(
+            app.dialog,
+            Some(Dialog::Scroll {
+                topic_id: format!("topic-{target_tid}"),
+            }),
+            "clicking Pelajari T* inside Kamus Simbol must open topic scroll"
+        );
+
+        // 4. Kueri nihil -> tampilkan status kosong + tombol reset tanpa overflow.
+        app.dialog = None;
+        app.grimoire.symbol_query = "zzz_tidak_ada_simbol".to_string();
+        let mut out_empty = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size_780)),
+                time: Some(2.2),
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        out_empty.textures_delta.clear();
+        let empty_texts = collect_grimoire_texts(&out_empty.shapes, 360.0, "kamus_empty_360x780");
+        assert!(empty_texts
+            .iter()
+            .any(|(t, _)| t.contains("Menampilkan 0 / 52 simbol")));
+        assert!(empty_texts
+            .iter()
+            .any(|(t, _)| t.contains("Reset Pencarian & Filter")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn grimoire_spell_cards_adapt_to_learning_modes_and_never_duplicate_symbol_detail() {
+        let dir = std::env::temp_dir().join(format!(
+            "dungeon_grimoire_pedagogy_modes_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::new_with_storage(crate::storage::SaveStorage::new(dir.clone()));
+        app.state.has_started = true;
+        app.screen = crate::app::Screen::Grimoire;
+        app.grimoire.floor_tab = 1;
+        // Buka semua mantra Lantai 1 (s1..s6) sehingga beberapa kartu berbagi simbol yang sama.
+        let all_spells = get_all_spells();
+        let f1_spells = spells_for_tab(&all_spells, 1);
+        app.state.spells_unlocked = f1_spells.iter().map(|s| s.id.clone()).collect();
+
+        // Cari simbol yang muncul pada minimal 2 mantra Lantai 1 (atau minimal 1 bila unik).
+        let mut sym_counts: BTreeMap<String, usize> = BTreeMap::new();
+        for spell in &f1_spells {
+            let refs: Vec<&str> = spell.formulas.iter().map(String::as_str).collect();
+            for sym in detect_symbols_in_texts(refs) {
+                *sym_counts.entry(sym.id.clone()).or_insert(0) += 1;
+            }
+        }
+        let shared_sym = sym_counts
+            .iter()
+            .max_by_key(|(_, &c)| c)
+            .map(|(id, _)| id.clone())
+            .expect("Floor 1 spells must contain detectable symbols");
+
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+        let tall_360 = Vec2::new(360.0, 4200.0);
+
+        // 1. Beginner: terjemahan 1:1 `-> ...` tampil & header Pemula Dekoder Simbol tampil.
+        app.state.learning_mode = LearningMode::Beginner;
+        app.grimoire.active_spell_symbol = Some(shared_sym.clone());
+        let mut out_beg = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, tall_360)),
+                time: Some(1.0),
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        out_beg.textures_delta.clear();
+        let beg_texts = collect_grimoire_texts(&out_beg.shapes, 360.0, "grimoire_spells_beginner");
+        assert!(
+            beg_texts.iter().any(|(t, _)| t.starts_with("-> ")),
+            "Beginner mode must render 1:1 formula translations prefixed with '-> '"
+        );
+        let detail_count_beg = beg_texts
+            .iter()
+            .filter(|(t, _)| t == "ARTI SEDERHANA")
+            .count();
+        assert_eq!(
+            detail_count_beg, 1,
+            "shared active_spell_symbol must render detail card on exactly ONE spell card"
+        );
+
+        // 2. Standard: kartu detail tetap tunggal & header Standar muncul.
+        app.state.learning_mode = LearningMode::Standard;
+        let mut out_std = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, tall_360)),
+                time: Some(1.2),
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        out_std.textures_delta.clear();
+        let std_texts = collect_grimoire_texts(&out_std.shapes, 360.0, "grimoire_spells_standard");
+        assert!(std_texts
+            .iter()
+            .any(|(t, _)| t.contains("DEKODER SIMBOL (KETUK ARTI)")));
+        let detail_count_std = std_texts
+            .iter()
+            .filter(|(t, _)| t == "ARTI SEDERHANA")
+            .count();
+        assert_eq!(detail_count_std, 1);
+
+        // 3. Expert: sorotan emas `INTISARI EXPERT` + chip lipat `Dekoder Simbol (` muncul.
+        app.state.learning_mode = LearningMode::Expert;
+        let mut out_exp = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, tall_360)),
+                time: Some(1.4),
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        out_exp.textures_delta.clear();
+        let exp_texts = collect_grimoire_texts(&out_exp.shapes, 360.0, "grimoire_spells_expert");
+        assert!(
+            exp_texts.iter().any(|(t, _)| t.contains("INTISARI EXPERT")),
+            "Expert mode must render compact gold INTISARI EXPERT highlight"
+        );
+        assert!(
+            exp_texts.iter().any(|(t, _)| t.contains("Dekoder Simbol (")),
+            "Expert mode must render collapsed Dekoder Simbol toggle chip"
+        );
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

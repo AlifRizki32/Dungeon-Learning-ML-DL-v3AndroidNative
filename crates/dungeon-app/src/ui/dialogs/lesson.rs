@@ -31,9 +31,11 @@ use dungeon_core::{
         GlossarySegmentKind, MatchEvaluation, OrderEvaluation, PreparedMatchRightOption,
         ShuffledChoiceOption, ShuffledOrderItem,
     },
+    pedagogy::{chunk_step_note, merge_chunk_terms, sorted_references_for_mode},
     reducer::Action,
     rng::XorShift64,
     spellbook::{get_topic_content, get_tower_quest_by_id},
+    state::LearningMode,
 };
 use dungeon_data::{
     content::ContentReference,
@@ -41,6 +43,7 @@ use dungeon_data::{
         BarsItem, DotGridGroup, LessonChunk, LessonPracticeActivity, LessonTerm, LessonVisual,
         LineDef, MatrixDef,
     },
+    pedagogy::chunk_pedagogy,
 };
 use egui::{
     text::LayoutJob, Align2, Color32, Context, FontFamily, FontId, Pos2, Rect, Shape, Stroke,
@@ -58,6 +61,7 @@ use crate::{
         },
         motion::{self, BurstKind, EdgeFlashKind},
         sprites::{self, SpriteMotion, UiIcon},
+        symbol_decoder,
         theme::{self, color, PixelBox, ReadingFont},
     },
 };
@@ -128,6 +132,10 @@ pub struct LessonUi {
     active_step: usize,
     /// Istilah glosarium yang sedang dibuka definisinya lewat ketukan layar sentuh.
     active_glossary: Option<LessonTerm>,
+    /// ID simbol yang sedang dibuka kartu detailnya pada Dekoder Simbol (di-reset saat ganti halaman).
+    pub active_symbol_id: Option<String>,
+    /// Pada mode Expert, menandai apakah pengguna membuka penjelasan penuh (`0..=3`) alih-alih Ringkasan Cepat.
+    pub expert_show_full: bool,
     /// Menandai apakah `summary_text` sudah pernah diinisialisasi dari state tersimpan
     /// agar penghapusan teks oleh pengguna tidak mental balik di frame berikutnya.
     summary_loaded: bool,
@@ -248,11 +256,19 @@ impl LessonUi {
             completed: false,
             active_step: 0,
             active_glossary: None,
+            active_symbol_id: None,
+            expert_show_full: false,
             summary_loaded: false,
             last_rendered_page: 0,
             scroll_to_top_frames: 2,
             page_changed_at: None,
         }
+    }
+
+    /// Apakah halaman aktif menampilkan kartu Ringkasan Cepat (Fast-Track) mode Expert.
+    #[inline]
+    fn is_expert_fast_track(&self, mode: LearningMode) -> bool {
+        mode == LearningMode::Expert && !self.expert_show_full && self.page <= 3
     }
 
     /// Jumlah halaman untuk chunk ini (visual & tugas nyata opsional).
@@ -270,7 +286,7 @@ impl LessonUi {
         n
     }
 
-    /// Indeks halaman Latihan untuk lompatan cepat dari halaman Selesai.
+    /// Indeks halaman Latihan untuk lompatan cepat dari halaman Selesai / Fast-Track Expert.
     fn practice_page_index(chunk: &LessonChunk) -> usize {
         if chunk.visual.is_some() {
             7
@@ -439,15 +455,24 @@ pub fn show_lesson(app: &mut App, ctx: &Context, lesson: &mut LessonUi) -> bool 
         .unwrap_or_else(|| "Pelajaran".to_string());
     let mut close_after = false;
     let mut switch_to_chunk: Option<String> = None;
+    let mut jump_to_topic: Option<u32> = None;
     let safe_top = app.safe_top_dp();
     let safe_bottom = app.safe_bottom_dp();
 
     if lesson.page != lesson.last_rendered_page {
         lesson.last_rendered_page = lesson.page;
         lesson.scroll_to_top_frames = 2;
+        lesson.active_symbol_id = None;
+        lesson.active_glossary = None;
     }
 
-    let mut modal_state = (app, lesson, &mut close_after, &mut switch_to_chunk);
+    let mut modal_state = (
+        app,
+        lesson,
+        &mut close_after,
+        &mut switch_to_chunk,
+        &mut jump_to_topic,
+    );
     theme::show_mobile_modal_with_footer_ctx(
         ctx,
         "modal_lesson",
@@ -456,7 +481,7 @@ pub fn show_lesson(app: &mut App, ctx: &Context, lesson: &mut LessonUi) -> bool 
         safe_bottom,
         &mut open,
         &mut modal_state,
-        |ui, (app, lesson, _close_after, switch_to_chunk)| {
+        |ui, (app, lesson, _close_after, switch_to_chunk, jump_to_topic)| {
             let top_anchor = ui
                 .allocate_exact_size(Vec2::new(1.0, 0.0), egui::Sense::hover())
                 .1;
@@ -482,6 +507,29 @@ pub fn show_lesson(app: &mut App, ctx: &Context, lesson: &mut LessonUi) -> bool 
                     &format!("HAL. {cur_step}/{total_pages} ({pct}%)"),
                 );
             }
+
+            // Pemilih 3-mode belajar (Pemula / Standar / Ringkas) 1-ketuk tepat di bawah header/progres.
+            ui.add_space(6.0);
+            if let Some(next_mode) =
+                symbol_decoder::show_learning_mode_bar(ui, app.state.learning_mode, "lesson_mode")
+            {
+                app.set_learning_mode(next_mode);
+                lesson.expert_show_full = false;
+                if next_mode == LearningMode::Expert && lesson.page <= 3 {
+                    lesson.page = 0;
+                    lesson.active_symbol_id = None;
+                    lesson.active_glossary = None;
+                }
+            }
+            ui.add_space(3.0);
+            ui.add(
+                egui::Label::new(theme::vt_text(
+                    symbol_decoder::learning_mode_short_hint(app.state.learning_mode),
+                    16.5,
+                    color::MUTED,
+                ))
+                .wrap(),
+            );
             ui.add_space(6.0);
 
             // Transisi geser halus 0,15 dtk (+8 dp -> 0 dp) saat melangkah Balik/Lanjut.
@@ -508,13 +556,19 @@ pub fn show_lesson(app: &mut App, ctx: &Context, lesson: &mut LessonUi) -> bool 
                 ui.add_space(page_slide_y);
             }
 
-            show_lesson_body(app, ui, lesson, switch_to_chunk);
+            show_lesson_body(app, ui, lesson, switch_to_chunk, jump_to_topic);
         },
-        |ui, (app, lesson, close_after, switch_to_chunk)| {
+        |ui, (app, lesson, close_after, switch_to_chunk, _jump_to_topic)| {
             show_lesson_nav(app, ui, lesson, close_after, switch_to_chunk);
         },
     );
-    let (app, lesson, _, _) = modal_state;
+    let (app, lesson, _, _, _) = modal_state;
+
+    if let Some(tid) = jump_to_topic {
+        flush_summary_if_needed(app, lesson);
+        app.open_scroll_for_topic_num(tid);
+        return false;
+    }
 
     if let Some(next_id) = switch_to_chunk {
         flush_summary_if_needed(app, lesson);
@@ -652,6 +706,7 @@ fn show_lesson_body(
     ui: &mut Ui,
     lesson: &mut LessonUi,
     switch_to_chunk: &mut Option<String>,
+    jump_to_topic: &mut Option<u32>,
 ) {
     let Some(chunk) = get_lesson_chunk_by_id(&lesson.chunk_id) else {
         sprites::icon_label(
@@ -664,10 +719,27 @@ fn show_lesson_body(
         return;
     };
 
+    let mode = app.state.learning_mode;
+    let merged_terms = merge_chunk_terms(chunk);
     let has_visual = chunk.visual.is_some();
     let has_real = chunk.real_task.is_some();
     let page = lesson.page;
     let mut matched_terms: Vec<LessonTerm> = Vec::new();
+
+    // Mode Expert (Ringkas — Fast-Track Refresher): ganti urutan intro 0..=3 dengan 1 kartu Ringkasan Cepat!
+    if lesson.is_expert_fast_track(mode) {
+        show_expert_fast_track(
+            app,
+            ui,
+            lesson,
+            chunk,
+            &merged_terms,
+            &mut matched_terms,
+            jump_to_topic,
+        );
+        show_page_glossary_bar(app, ui, &matched_terms, &mut lesson.active_glossary);
+        return;
+    }
 
     match page {
         0 => {
@@ -677,12 +749,37 @@ fn show_lesson_body(
                 render_glossary_text(
                     ui,
                     &chunk.goal,
-                    &chunk.terms,
+                    &merged_terms,
                     &mut matched_terms,
                     20.5,
                     color::CREAM,
                 );
             });
+            if mode == LearningMode::Beginner {
+                if let Some(cp) = chunk_pedagogy(&chunk.chunk_id) {
+                    if !cp.intuition_bridge.trim().is_empty() {
+                        ui.add_space(6.0);
+                        theme::pixel_box(ui, PixelBox::Cyan, |ui| {
+                            sprites::icon_pixel_label(
+                                ui,
+                                UiIcon::Sparkle,
+                                "JEMBATAN INTUISI (TANPA RUMUS)",
+                                9.5,
+                                color::CYAN,
+                            );
+                            ui.add_space(3.0);
+                            render_glossary_text(
+                                ui,
+                                &cp.intuition_bridge,
+                                &merged_terms,
+                                &mut matched_terms,
+                                19.5,
+                                color::CREAM,
+                            );
+                        });
+                    }
+                }
+            }
             if let Some(ml) = chunk_mini_lab(chunk) {
                 ui.add_space(6.0);
                 theme::pixel_box(ui, PixelBox::Cyan, |ui| {
@@ -699,7 +796,7 @@ fn show_lesson_body(
         1 => {
             sprites::icon_pixel_label(ui, UiIcon::Book, "ISTILAH KUNCI", 10.5, color::GOLD);
             ui.add_space(4.0);
-            if chunk.terms.is_empty() {
+            if merged_terms.is_empty() {
                 ui.add(
                     egui::Label::new(theme::vt_text(
                         "Tidak ada istilah baru pada chunk ini.",
@@ -709,7 +806,7 @@ fn show_lesson_body(
                     .wrap(),
                 );
             } else {
-                for term in &chunk.terms {
+                for term in &merged_terms {
                     theme::pixel_box(ui, PixelBox::Normal, |ui| {
                         ui.add(
                             egui::Label::new(theme::pixel_text(&term.term, 10.5, color::CYAN))
@@ -803,7 +900,7 @@ fn show_lesson_body(
                                 render_glossary_text(
                                     ui,
                                     &line.text,
-                                    &chunk.terms,
+                                    &merged_terms,
                                     &mut matched_terms,
                                     20.0,
                                     color::CREAM,
@@ -815,7 +912,7 @@ fn show_lesson_body(
                 ui.add_space(4.0);
             }
         }
-        3 => show_guess(app, ui, lesson, chunk, &mut matched_terms),
+        3 => show_guess(app, ui, lesson, chunk, &merged_terms, &mut matched_terms),
         _ => {
             let mut p = page - 4;
             if has_visual {
@@ -830,9 +927,25 @@ fn show_lesson_body(
                 p -= 1;
             }
             match p {
-                0 => show_steps_page(app, ui, lesson, chunk, &mut matched_terms),
-                1 => show_formula_page(app, ui, chunk, &mut matched_terms),
-                2 => show_practice(app, ui, lesson, chunk, &mut matched_terms),
+                0 => show_steps_page(
+                    app,
+                    ui,
+                    lesson,
+                    chunk,
+                    &merged_terms,
+                    &mut matched_terms,
+                    jump_to_topic,
+                ),
+                1 => show_formula_page(
+                    app,
+                    ui,
+                    lesson,
+                    chunk,
+                    &merged_terms,
+                    &mut matched_terms,
+                    jump_to_topic,
+                ),
+                2 => show_practice(app, ui, lesson, chunk, &merged_terms, &mut matched_terms),
                 3 => {
                     sprites::icon_pixel_label(
                         ui,
@@ -846,7 +959,7 @@ fn show_lesson_body(
                         render_glossary_text(
                             ui,
                             &chunk.common_mistake,
-                            &chunk.terms,
+                            &merged_terms,
                             &mut matched_terms,
                             20.0,
                             color::CREAM,
@@ -857,7 +970,14 @@ fn show_lesson_body(
                     let mut q = p - 4;
                     if has_real {
                         if q == 0 {
-                            show_real_task(app, ui, lesson, chunk, &mut matched_terms);
+                            show_real_task(
+                                app,
+                                ui,
+                                lesson,
+                                chunk,
+                                &merged_terms,
+                                &mut matched_terms,
+                            );
                             show_page_glossary_bar(
                                 app,
                                 ui,
@@ -879,12 +999,198 @@ fn show_lesson_body(
     show_page_glossary_bar(app, ui, &matched_terms, &mut lesson.active_glossary);
 }
 
+fn show_expert_fast_track(
+    app: &mut App,
+    ui: &mut Ui,
+    lesson: &mut LessonUi,
+    chunk: &LessonChunk,
+    terms: &[LessonTerm],
+    matched_terms: &mut Vec<LessonTerm>,
+    jump_to_topic: &mut Option<u32>,
+) {
+    let cp = chunk_pedagogy(&chunk.chunk_id);
+
+    theme::pixel_box(ui, PixelBox::Gold, |ui| {
+        sprites::icon_pixel_label(
+            ui,
+            UiIcon::Crown,
+            "RINGKASAN CEPAT (MODE EXPERT)",
+            9.5,
+            color::GOLD,
+        );
+        ui.add_space(4.0);
+
+        // 1. Poin intisari (`quickRecap` atau fallback `[chunk.goal, chunk.formula.read_aloud]`).
+        if let Some(recap) = cp.filter(|p| !p.quick_recap.is_empty()).map(|p| &p.quick_recap) {
+            for (idx, bullet) in recap.iter().enumerate() {
+                if idx > 0 {
+                    ui.add_space(3.0);
+                }
+                render_glossary_text(
+                    ui,
+                    &format!("• {bullet}"),
+                    terms,
+                    matched_terms,
+                    18.5,
+                    color::CREAM,
+                );
+            }
+        } else {
+            let mut idx = 0usize;
+            for fallback in [&chunk.goal, &chunk.formula.read_aloud] {
+                if !fallback.trim().is_empty() {
+                    if idx > 0 {
+                        ui.add_space(3.0);
+                    }
+                    render_glossary_text(
+                        ui,
+                        &format!("• {fallback}"),
+                        terms,
+                        matched_terms,
+                        18.5,
+                        color::CREAM,
+                    );
+                    idx += 1;
+                }
+            }
+        }
+
+        // 2. Kotak rumus formal ringkas + Dekoder Simbol lipat (Expert).
+        if !chunk.formula.lines.is_empty() {
+            ui.add_space(6.0);
+            egui::Frame::default()
+                .fill(color::ABYSS)
+                .stroke(Stroke::new(1.5, color::GOLD))
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    for line in &chunk.formula.lines {
+                        ui.add(
+                            egui::Label::new(theme::mono_text(line, 13.5, color::CREAM)).wrap(),
+                        );
+                    }
+                });
+            ui.add_space(5.0);
+            let mut formula_texts: Vec<&str> =
+                chunk.formula.lines.iter().map(String::as_str).collect();
+            if !chunk.formula.read_aloud.trim().is_empty() {
+                formula_texts.push(&chunk.formula.read_aloud);
+            }
+            let sym_out = symbol_decoder::show_symbol_chip_bar(
+                ui,
+                &format!("lesson_expert_fast_{}", chunk.chunk_id),
+                &formula_texts,
+                &mut lesson.active_symbol_id,
+                LearningMode::Expert,
+                true,
+            );
+            if sym_out.toggled_symbol {
+                app.play_sfx(SfxKind::Click);
+            }
+            if let Some(tid) = sym_out.clicked_topic_id {
+                *jump_to_topic = Some(tid);
+            }
+        }
+
+        // 3. Pengingat 1-baris merah Kesalahan Umum.
+        if !chunk.common_mistake.trim().is_empty() {
+            ui.add_space(6.0);
+            egui::Frame::default()
+                .fill(color::RED_BOX_BG)
+                .stroke(Stroke::new(1.5, color::RED))
+                .inner_margin(egui::Margin::symmetric(8, 6))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    sprites::icon_pixel_label(
+                        ui,
+                        UiIcon::Cross,
+                        "KESALAHAN UMUM",
+                        8.5,
+                        color::RED,
+                    );
+                    ui.add_space(2.0);
+                    render_glossary_text(
+                        ui,
+                        &chunk.common_mistake,
+                        terms,
+                        matched_terms,
+                        18.0,
+                        color::CREAM,
+                    );
+                });
+        }
+
+        // 4. CTA utama hijau: lompat langsung ke halaman Latihan.
+        ui.add_space(8.0);
+        if theme::pixel_icon_button_full_width(
+            ui,
+            UiIcon::Play,
+            "Langsung ke Latihan (Uji Cepat)",
+            color::GREEN_DARK,
+            color::CREAM,
+        )
+        .clicked()
+        {
+            lesson.page = LessonUi::practice_page_index(chunk);
+            lesson.active_glossary = None;
+            lesson.active_symbol_id = None;
+            lesson.scroll_to_top_frames = 2;
+            mark_page_changed(ui.ctx(), lesson);
+            app.play_sfx(SfxKind::Click);
+        }
+
+        // 5. Tombol sekunder: buka penjelasan lengkap (0..=3, visual, langkah, rumus).
+        ui.add_space(4.0);
+        if theme::pixel_icon_button_full_width(
+            ui,
+            UiIcon::Book,
+            "Buka Penjelasan Lengkap",
+            color::DUNGEON,
+            color::CYAN,
+        )
+        .clicked()
+        {
+            lesson.expert_show_full = true;
+            lesson.active_symbol_id = None;
+            lesson.scroll_to_top_frames = 2;
+            mark_page_changed(ui.ctx(), lesson);
+            app.play_sfx(SfxKind::Click);
+        }
+    });
+}
+
+fn render_step_note_tip(ui: &mut Ui, note: &str) {
+    let font_id = active_glossary_font_id(18.0);
+    let mut job = LayoutJob::default();
+    job.append(
+        "Kenapa begitu? ",
+        0.0,
+        TextFormat {
+            font_id: font_id.clone(),
+            color: color::CYAN,
+            ..Default::default()
+        },
+    );
+    job.append(
+        theme::sanitize_display_text(note).as_ref(),
+        0.0,
+        TextFormat {
+            font_id,
+            color: color::CREAM,
+            ..Default::default()
+        },
+    );
+    ui.add(egui::Label::new(job).wrap());
+}
+
 fn show_steps_page(
     app: &mut App,
     ui: &mut Ui,
     lesson: &mut LessonUi,
     chunk: &LessonChunk,
+    terms: &[LessonTerm],
     matched_terms: &mut Vec<LessonTerm>,
+    jump_to_topic: &mut Option<u32>,
 ) {
     sprites::icon_pixel_label(ui, UiIcon::Book, "LANGKAH DEMI LANGKAH", 10.5, color::GOLD);
     ui.add_space(4.0);
@@ -916,6 +1222,7 @@ fn show_steps_page(
         ui.add_space(4.0);
     }
 
+    let mode = app.state.learning_mode;
     let total_steps = chunk.steps.len();
     for (i, step) in chunk.steps.iter().enumerate() {
         let is_active = chunk.visual.is_some() && i == lesson.active_step;
@@ -996,48 +1303,140 @@ fn show_steps_page(
             render_glossary_text(
                 ui,
                 &step.text,
-                &chunk.terms,
+                terms,
                 matched_terms,
                 19.5,
                 color::CREAM,
             );
+            if mode == LearningMode::Beginner {
+                if let Some(note) = chunk_step_note(&chunk.chunk_id, i) {
+                    ui.add_space(5.0);
+                    egui::Frame::default()
+                        .fill(color::CYAN_BOX_BG)
+                        .stroke(Stroke::new(1.5, color::CYAN))
+                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            render_step_note_tip(ui, note);
+                        });
+                }
+            }
         });
         ui.add_space(4.0);
+    }
+
+    // Dekoder Simbol memindai seluruh teks langkah (boleh lompat ke scroll topik terkait).
+    let step_texts: Vec<&str> = chunk.steps.iter().map(|s| s.text.as_str()).collect();
+    let sym_out = symbol_decoder::show_symbol_chip_bar(
+        ui,
+        &format!("lesson_steps_{}", chunk.chunk_id),
+        &step_texts,
+        &mut lesson.active_symbol_id,
+        mode,
+        true,
+    );
+    if sym_out.toggled_symbol {
+        app.play_sfx(SfxKind::Click);
+    }
+    if let Some(tid) = sym_out.clicked_topic_id {
+        *jump_to_topic = Some(tid);
     }
 }
 
 fn show_formula_page(
     app: &mut App,
     ui: &mut Ui,
+    lesson: &mut LessonUi,
     chunk: &LessonChunk,
+    terms: &[LessonTerm],
     matched_terms: &mut Vec<LessonTerm>,
+    jump_to_topic: &mut Option<u32>,
 ) {
+    let mode = app.state.learning_mode;
     sprites::icon_pixel_label(ui, UiIcon::Sparkle, "RUMUS & INTISARI", 10.5, color::GOLD);
     ui.add_space(4.0);
     if let Some(ft) = &chunk.formula_title {
         ui.add(egui::Label::new(theme::vt_text(ft, 19.5, color::GOLD)).wrap());
         ui.add_space(2.0);
     }
-    egui::Frame::default()
-        .fill(color::ABYSS)
-        .stroke(Stroke::new(2.0, color::GOLD))
-        .inner_margin(egui::Margin::same(10))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            for line in &chunk.formula.lines {
-                ui.add(egui::Label::new(theme::mono_text(line, 14.0, color::CREAM)).wrap());
-            }
+
+    if mode == LearningMode::Beginner {
+        // Plain-First: bahasa sehari-hari DULU di atas kotak rumus formal!
+        theme::pixel_box(ui, PixelBox::Green, |ui| {
+            sprites::icon_pixel_label(
+                ui,
+                UiIcon::Book,
+                "ARTINYA DALAM BAHASA SEHARI-HARI",
+                9.5,
+                color::GREEN,
+            );
+            ui.add_space(3.0);
+            render_glossary_text(
+                ui,
+                &chunk.formula.read_aloud,
+                terms,
+                matched_terms,
+                19.5,
+                color::CREAM,
+            );
         });
+        ui.add_space(6.0);
+        ui.label(theme::pixel_text("NOTASI FORMAL:", 8.5, color::GOLD));
+        ui.add_space(2.0);
+        egui::Frame::default()
+            .fill(color::ABYSS)
+            .stroke(Stroke::new(2.0, color::GOLD))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                for line in &chunk.formula.lines {
+                    ui.add(egui::Label::new(theme::mono_text(line, 14.0, color::CREAM)).wrap());
+                }
+            });
+    } else {
+        // Standar & Expert: urutan klasik v2.1.0 (rumus formal di atas, lalu DIBACA).
+        egui::Frame::default()
+            .fill(color::ABYSS)
+            .stroke(Stroke::new(2.0, color::GOLD))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                for line in &chunk.formula.lines {
+                    ui.add(egui::Label::new(theme::mono_text(line, 14.0, color::CREAM)).wrap());
+                }
+            });
+        ui.add_space(6.0);
+        ui.label(theme::pixel_text("DIBACA:", 9.5, color::CYAN));
+        render_glossary_text(
+            ui,
+            &chunk.formula.read_aloud,
+            terms,
+            matched_terms,
+            19.0,
+            color::MUTED,
+        );
+    }
+
+    // Dekoder Simbol memindai seluruh baris rumus + read_aloud (`allow_topic_jump: true`).
+    let mut formula_texts: Vec<&str> = chunk.formula.lines.iter().map(String::as_str).collect();
+    if !chunk.formula.read_aloud.trim().is_empty() {
+        formula_texts.push(&chunk.formula.read_aloud);
+    }
     ui.add_space(6.0);
-    ui.label(theme::pixel_text("DIBACA:", 9.5, color::CYAN));
-    render_glossary_text(
+    let sym_out = symbol_decoder::show_symbol_chip_bar(
         ui,
-        &chunk.formula.read_aloud,
-        &chunk.terms,
-        matched_terms,
-        19.0,
-        color::MUTED,
+        &format!("lesson_formula_{}", chunk.chunk_id),
+        &formula_texts,
+        &mut lesson.active_symbol_id,
+        mode,
+        true,
     );
+    if sym_out.toggled_symbol {
+        app.play_sfx(SfxKind::Click);
+    }
+    if let Some(tid) = sym_out.clicked_topic_id {
+        *jump_to_topic = Some(tid);
+    }
 
     // Tanamkan mini-lab interaktif langsung di halaman Rumus bila chunk memilikinya
     // (mendukung `miniLab` & alias `miniLabId`, seluruh 12 slider lab + 7 predict sandbox)!
@@ -1052,6 +1451,7 @@ fn show_guess(
     ui: &mut Ui,
     lesson: &mut LessonUi,
     chunk: &LessonChunk,
+    terms: &[LessonTerm],
     matched_terms: &mut Vec<LessonTerm>,
 ) {
     sprites::icon_pixel_label(ui, UiIcon::Sparkle, "TEBAKAN PEMBUKA", 11.0, color::GOLD);
@@ -1059,7 +1459,7 @@ fn show_guess(
     render_glossary_text(
         ui,
         &chunk.guess.question,
-        &chunk.terms,
+        terms,
         matched_terms,
         21.0,
         color::CREAM,
@@ -1132,7 +1532,7 @@ fn show_guess(
                     render_glossary_text(
                         ui,
                         &chunk.guess.reveal,
-                        &chunk.terms,
+                        terms,
                         matched_terms,
                         19.5,
                         color::GOLD,
@@ -1140,6 +1540,29 @@ fn show_guess(
                 },
             );
         }
+    }
+
+    // Dekoder Simbol tanpa lompat topik (`allow_topic_jump: false`) agar pemain bisa
+    // memeriksa arti simbol pada soal tebakan tanpa meninggalkan pelajaran.
+    let mut guess_texts: Vec<&str> = Vec::with_capacity(2 + lesson.guess_options.len());
+    guess_texts.push(&chunk.guess.question);
+    for opt in &lesson.guess_options {
+        guess_texts.push(&opt.text);
+    }
+    if lesson.guess_selected.is_some() {
+        guess_texts.push(&chunk.guess.reveal);
+    }
+    ui.add_space(4.0);
+    let sym_out = symbol_decoder::show_symbol_chip_bar(
+        ui,
+        &format!("lesson_guess_{}", chunk.chunk_id),
+        &guess_texts,
+        &mut lesson.active_symbol_id,
+        app.state.learning_mode,
+        false,
+    );
+    if sym_out.toggled_symbol {
+        app.play_sfx(SfxKind::Click);
     }
 }
 
@@ -1202,7 +1625,77 @@ fn render_glossary_text(
             }
         }
     }
-    ui.label(job);
+    ui.add(egui::Label::new(job).wrap());
+}
+
+fn render_wrapped_glossary_chip(
+    ui: &mut Ui,
+    id_salt: (&str, &str),
+    label: &str,
+    active: bool,
+    row_max_w: f32,
+) -> egui::Response {
+    let pad_x = 10.0_f32;
+    let pad_y = 8.0_f32;
+    let icon_size = 14.0_f32;
+    let icon_gap = 6.0_f32;
+    let max_chip_w = row_max_w.max(theme::TOUCH_MIN);
+    let max_text_w = (max_chip_w - pad_x * 2.0 - icon_size - icon_gap).max(32.0);
+
+    let (bg, fg, border) = if active {
+        (color::GREEN, color::ABYSS, color::CREAM)
+    } else {
+        (color::DUNGEON, color::CREAM, color::BORDER_LIGHT)
+    };
+    let font_id = active_glossary_font_id(18.5);
+    let clean = theme::sanitize_display_text(label).into_owned();
+    let galley = ui.painter().layout(clean, font_id, fg, max_text_w);
+    let content_w = icon_size + icon_gap + galley.size().x;
+    let content_h = galley.size().y.max(icon_size);
+
+    let desired_w = (pad_x * 2.0 + content_w)
+        .max(theme::TOUCH_MIN)
+        .min(max_chip_w);
+    let desired_h = (pad_y * 2.0 + content_h).max(theme::TOUCH_MIN);
+
+    let (_, rect) = ui.allocate_space(Vec2::new(desired_w, desired_h));
+    let chip_id = ui.scope_id().with(id_salt);
+    let resp = ui.interact(rect, chip_id, egui::Sense::click());
+
+    if ui.is_rect_visible(rect) {
+        let fill = if resp.hovered() && !active {
+            lighten_color(bg, 16)
+        } else {
+            bg
+        };
+        let stroke_col = if resp.hovered() || resp.has_focus() {
+            color::GOLD
+        } else {
+            border
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, 0.0, fill);
+        painter.rect_stroke(
+            rect,
+            0.0,
+            Stroke::new(2.0, stroke_col),
+            StrokeKind::Inside,
+        );
+
+        let start_x = (rect.center().x - content_w * 0.5).max(rect.left() + pad_x);
+        let icon_rect = Rect::from_center_size(
+            Pos2::new(start_x + icon_size * 0.5, rect.center().y),
+            Vec2::splat(icon_size),
+        );
+        sprites::draw_ui_icon(painter, icon_rect, UiIcon::Book, fg);
+        let text_pos = Pos2::new(
+            icon_rect.right() + icon_gap,
+            rect.center().y - galley.size().y * 0.5,
+        );
+        painter.galley(text_pos, galley, fg);
+    }
+
+    resp
 }
 
 fn show_page_glossary_bar(
@@ -1223,13 +1716,23 @@ fn show_page_glossary_bar(
         color::CYAN,
     );
     ui.add_space(4.0);
+    let row_max_w = ui.available_width().max(theme::TOUCH_MIN);
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
         for term in matched_terms {
             let is_open = active_glossary
                 .as_ref()
                 .map(|a| a.term == term.term)
                 .unwrap_or(false);
-            if theme::pixel_icon_chip(ui, UiIcon::Book, &term.term, is_open).clicked() {
+            if render_wrapped_glossary_chip(
+                ui,
+                ("lesson_glossary_chip", term.term.as_str()),
+                &term.term,
+                is_open,
+                row_max_w,
+            )
+            .clicked()
+            {
                 if is_open {
                     *active_glossary = None;
                 } else {
@@ -1245,7 +1748,7 @@ fn show_page_glossary_bar(
             theme::pixel_box(ui, PixelBox::Normal, |ui| {
                 sprites::icon_pixel_label(ui, UiIcon::Sparkle, &active.term, 10.0, color::CYAN);
                 ui.add_space(2.0);
-                ui.label(theme::vt_text(&active.plain, 19.5, color::CREAM));
+                ui.add(egui::Label::new(theme::vt_text(&active.plain, 19.5, color::CREAM)).wrap());
             });
         }
     }
@@ -2467,6 +2970,7 @@ fn show_practice(
     ui: &mut Ui,
     lesson: &mut LessonUi,
     chunk: &LessonChunk,
+    terms: &[LessonTerm],
     matched_terms: &mut Vec<LessonTerm>,
 ) {
     sprites::icon_pixel_label(ui, UiIcon::Sword, "LATIHAN", 11.0, color::GOLD);
@@ -2534,7 +3038,7 @@ fn show_practice(
                     render_glossary_text(
                         ui,
                         question,
-                        &chunk.terms,
+                        terms,
                         matched_terms,
                         20.5,
                         color::CREAM,
@@ -2633,7 +3137,7 @@ fn show_practice(
                                 color::RED,
                             );
                         });
-                        show_practice_hint_box(ui, hint.as_deref(), &chunk.terms, matched_terms);
+                        show_practice_hint_box(ui, hint.as_deref(), terms, matched_terms);
                         if wrong_tries >= 2 {
                             ui.add_space(6.0);
                             if theme::pixel_icon_button_full_width(
@@ -2689,7 +3193,7 @@ fn show_practice(
                                 render_glossary_text(
                                     ui,
                                     why,
-                                    &chunk.terms,
+                                    terms,
                                     matched_terms,
                                     19.0,
                                     color::CREAM,
@@ -2710,7 +3214,7 @@ fn show_practice(
                     render_glossary_text(
                         ui,
                         question,
-                        &chunk.terms,
+                        terms,
                         matched_terms,
                         20.5,
                         color::CREAM,
@@ -2827,7 +3331,7 @@ fn show_practice(
                             show_practice_hint_box(
                                 ui,
                                 hint.as_deref(),
-                                &chunk.terms,
+                                terms,
                                 matched_terms,
                             );
                             if wrong_tries >= 2 {
@@ -2902,7 +3406,7 @@ fn show_practice(
                                 render_glossary_text(
                                     ui,
                                     why,
-                                    &chunk.terms,
+                                    terms,
                                     matched_terms,
                                     19.0,
                                     color::CREAM,
@@ -2921,7 +3425,7 @@ fn show_practice(
                     render_glossary_text(
                         ui,
                         question,
-                        &chunk.terms,
+                        terms,
                         matched_terms,
                         20.5,
                         color::CREAM,
@@ -3122,7 +3626,7 @@ fn show_practice(
                             show_practice_hint_box(
                                 ui,
                                 hint.as_deref(),
-                                &chunk.terms,
+                                terms,
                                 matched_terms,
                             );
                             if wrong_tries >= 2 {
@@ -3204,7 +3708,7 @@ fn show_practice(
                                 render_glossary_text(
                                     ui,
                                     why,
-                                    &chunk.terms,
+                                    terms,
                                     matched_terms,
                                     19.0,
                                     color::CREAM,
@@ -3223,7 +3727,7 @@ fn show_practice(
                     render_glossary_text(
                         ui,
                         question,
-                        &chunk.terms,
+                        terms,
                         matched_terms,
                         20.5,
                         color::CREAM,
@@ -3420,7 +3924,7 @@ fn show_practice(
                             show_practice_hint_box(
                                 ui,
                                 hint.as_deref(),
-                                &chunk.terms,
+                                terms,
                                 matched_terms,
                             );
                             if wrong_tries >= 2 {
@@ -3492,7 +3996,7 @@ fn show_practice(
                                 render_glossary_text(
                                     ui,
                                     why,
-                                    &chunk.terms,
+                                    terms,
                                     matched_terms,
                                     19.0,
                                     color::CREAM,
@@ -3561,6 +4065,74 @@ fn show_practice(
             }
         });
     }
+
+    // Dekoder Simbol tanpa lompat topik (`allow_topic_jump: false`) memindai seluruh
+    // pertanyaan/prompt latihan agar pemula bisa memeriksa arti simbol tanpa keluar latihan.
+    let mut practice_texts: Vec<&str> = Vec::new();
+    for activity in &chunk.practice {
+        let pt = activity.prompt_text();
+        if !pt.is_empty() {
+            practice_texts.push(pt);
+        }
+        match activity {
+            LessonPracticeActivity::Choice { options, .. } => {
+                for opt in options {
+                    practice_texts.push(opt.as_str());
+                }
+            }
+            LessonPracticeActivity::FillNumber { unit, .. } => {
+                if !unit.is_empty() {
+                    practice_texts.push(unit.as_str());
+                }
+            }
+            LessonPracticeActivity::Order { items, .. } => {
+                for it in items {
+                    practice_texts.push(it.as_str());
+                }
+            }
+            LessonPracticeActivity::Match { pairs, .. } => {
+                for p in pairs {
+                    practice_texts.push(p.left.as_str());
+                    practice_texts.push(p.right.as_str());
+                }
+            }
+            LessonPracticeActivity::SliderChallenge { target_label, .. } => {
+                if !target_label.is_empty() {
+                    practice_texts.push(target_label.as_str());
+                }
+            }
+            LessonPracticeActivity::PredictSandbox { mission, .. } => {
+                if !mission.is_empty() {
+                    practice_texts.push(mission.as_str());
+                }
+            }
+            LessonPracticeActivity::SpotTheBug { code_lines, .. } => {
+                for line in code_lines {
+                    practice_texts.push(line.as_str());
+                }
+            }
+            LessonPracticeActivity::PipelineBuilder { blocks, .. } => {
+                for b in blocks {
+                    practice_texts.push(b.as_str());
+                }
+            }
+            LessonPracticeActivity::ScenarioBranch { .. } | LessonPracticeActivity::Unknown => {}
+        }
+    }
+    if !practice_texts.is_empty() {
+        ui.add_space(6.0);
+        let sym_out = symbol_decoder::show_symbol_chip_bar(
+            ui,
+            &format!("lesson_practice_{}", chunk.chunk_id),
+            &practice_texts,
+            &mut lesson.active_symbol_id,
+            app.state.learning_mode,
+            false,
+        );
+        if sym_out.toggled_symbol {
+            app.play_sfx(SfxKind::Click);
+        }
+    }
 }
 
 fn record_attempt(
@@ -3585,12 +4157,13 @@ fn show_real_task(
     ui: &mut Ui,
     lesson: &mut LessonUi,
     chunk: &LessonChunk,
+    terms: &[LessonTerm],
     matched_terms: &mut Vec<LessonTerm>,
 ) {
     sprites::icon_pixel_label(ui, UiIcon::Sword, "TUGAS NYATA", 10.5, color::GOLD);
     ui.add_space(4.0);
     if let Some(task) = &chunk.real_task {
-        render_glossary_text(ui, task, &chunk.terms, matched_terms, 20.0, color::CREAM);
+        render_glossary_text(ui, task, terms, matched_terms, 20.0, color::CREAM);
     }
     if let Some(eh) = chunk
         .evidence_hint
@@ -3779,6 +4352,8 @@ fn show_finish(
             .clicked()
             {
                 lesson.page = LessonUi::practice_page_index(chunk);
+                lesson.active_glossary = None;
+                lesson.active_symbol_id = None;
                 lesson.scroll_to_top_frames = 2;
                 mark_page_changed(ui.ctx(), lesson);
                 app.play_sfx(SfxKind::Click);
@@ -3829,9 +4404,10 @@ fn show_finish(
         }
     }
 
-    // Referensi belajar gratis terverifikasi (dengan lencana Pemula hijau / Lanjutan emas).
+    // Referensi belajar gratis terverifikasi (diurutkan sesuai LearningMode).
     let refs = find_chunk_references(&lesson.chunk_id);
     if !refs.is_empty() {
+        let sorted_refs = sorted_references_for_mode(refs, app.state.learning_mode);
         ui.add_space(10.0);
         sprites::icon_pixel_label(
             ui,
@@ -3841,7 +4417,7 @@ fn show_finish(
             color::GOLD,
         );
         ui.add_space(4.0);
-        for r in refs {
+        for r in sorted_refs {
             scroll::show_reference_item(ui, r);
             ui.add_space(4.0);
         }
@@ -3936,6 +4512,7 @@ fn show_lesson_nav(
 
     let total = LessonUi::page_count(chunk);
     let on_last_page = lesson.page + 1 >= total;
+    let fast_track = lesson.is_expert_fast_track(app.state.learning_mode);
     let already_done = lesson.completed
         || app
             .state
@@ -3973,8 +4550,8 @@ fn show_lesson_nav(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
 
-        // Kiri: [Balik] atau placeholder sejajar
-        if lesson.page > 0 {
+        // Kiri: [Balik] atau placeholder sejajar (tersembunyi pada halaman Fast-Track Expert).
+        if lesson.page > 0 && !fast_track {
             if compact_footer_button(
                 ui,
                 side_w,
@@ -3986,7 +4563,14 @@ fn show_lesson_nav(
             .clicked()
             {
                 lesson.page -= 1;
+                if app.state.learning_mode == LearningMode::Expert
+                    && !lesson.expert_show_full
+                    && lesson.page <= 3
+                {
+                    lesson.page = 0;
+                }
                 lesson.active_glossary = None;
+                lesson.active_symbol_id = None;
                 lesson.scroll_to_top_frames = 2;
                 mark_page_changed(ui.ctx(), lesson);
                 app.play_sfx(SfxKind::Click);
@@ -3998,7 +4582,13 @@ fn show_lesson_nav(
         // Tengah: indikator halaman Hal. X/Y
         let (mid_rect, _) =
             ui.allocate_exact_size(Vec2::new(mid_w, theme::TOUCH_MIN), egui::Sense::hover());
-        let page_text = if mid_w >= 68.0 {
+        let page_text = if fast_track {
+            if mid_w >= 68.0 {
+                "Uji Cepat".to_string()
+            } else {
+                "Cepat".to_string()
+            }
+        } else if mid_w >= 68.0 {
             format!("Hal. {}/{}", lesson.page + 1, total)
         } else {
             format!("{}/{}", lesson.page + 1, total)
@@ -4029,8 +4619,13 @@ fn show_lesson_nav(
             )
             .clicked()
             {
-                lesson.page += 1;
+                if fast_track {
+                    lesson.page = LessonUi::practice_page_index(chunk);
+                } else {
+                    lesson.page += 1;
+                }
                 lesson.active_glossary = None;
+                lesson.active_symbol_id = None;
                 lesson.scroll_to_top_frames = 2;
                 mark_page_changed(ui.ctx(), lesson);
                 app.play_sfx(SfxKind::Click);
@@ -4749,5 +5344,409 @@ mod tests {
                 "Minimal mode must not schedule idle ambient repaints"
             );
         }
+    }
+
+    fn collect_lesson_text_entries(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, Rect)> {
+        fn walk(shape: &Shape, out: &mut Vec<(String, Rect)>) {
+            match shape {
+                Shape::Vec(v) => {
+                    for s in v {
+                        walk(s, out);
+                    }
+                }
+                Shape::Text(ts) => {
+                    out.push((ts.galley.text().to_string(), ts.visual_bounding_rect()));
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for cs in shapes {
+            walk(&cs.shape, &mut out);
+        }
+        out
+    }
+
+    fn click_lesson_at(
+        ctx: &Context,
+        app: &mut App,
+        lesson: &mut LessonUi,
+        pos: Pos2,
+        screen: Vec2,
+    ) {
+        let down = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let mut out1 = ctx.run_ui(down, |ui| {
+            let _ = show_lesson(app, ui.ctx(), lesson);
+        });
+        out1.textures_delta.clear();
+
+        let up = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let mut out2 = ctx.run_ui(up, |ui| {
+            let _ = show_lesson(app, ui.ctx(), lesson);
+        });
+        out2.textures_delta.clear();
+    }
+
+    fn run_lesson_settled(
+        ctx: &Context,
+        app: &mut App,
+        lesson: &mut LessonUi,
+        input: &egui::RawInput,
+    ) -> egui::FullOutput {
+        let mut out = ctx.run_ui(input.clone(), |ui| {
+            assert!(show_lesson(app, ui.ctx(), lesson));
+        });
+        out.textures_delta.clear();
+        let mut out = ctx.run_ui(input.clone(), |ui| {
+            assert!(show_lesson(app, ui.ctx(), lesson));
+        });
+        out.textures_delta.clear();
+        out
+    }
+
+    #[test]
+    fn lesson_three_learning_modes_zero_overflow_at_360x780_and_360x640() {
+        let ctx = Context::default();
+        theme::install_theme(&ctx);
+
+        // Mencakup chunk dengan pedagogi + simbol kaya (F1/F3/F7 DLC) serta chunk tanpa pedagogi (F5/F6 fallback).
+        let sample_chunks = ["t1c1", "t5c2", "t16c1", "d30c2", "d33c1", "t21c1", "m1c1"];
+
+        for mode in LearningMode::ALL {
+            for (w, h) in [(360.0_f32, 780.0_f32), (360.0_f32, 640.0_f32), (320.0_f32, 640.0_f32)] {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h))),
+                    ..Default::default()
+                };
+                let mut app = App::new();
+                app.set_safe_insets(32.0, 24.0);
+                app.set_learning_mode(mode);
+
+                for cid in sample_chunks {
+                    let chunk = get_lesson_chunk_by_id(cid).expect("chunk exists");
+                    let total_pages = LessonUi::page_count(chunk);
+                    let mut lesson = LessonUi::open_with_rng(cid, &mut app.rng);
+                    assert!(lesson.active_symbol_id.is_none());
+                    assert!(!lesson.expert_show_full);
+
+                    for p in 0..total_pages {
+                        lesson.page = p;
+                        let out = run_lesson_settled(&ctx, &mut app, &mut lesson, &input);
+                        assert!(
+                            !collect_lesson_text_entries(&out.shapes).is_empty(),
+                            "lesson {cid} {mode:?} p{p} must paint text shapes"
+                        );
+                        assert_no_horizontal_text_overflow(
+                            &out.shapes,
+                            w,
+                            &format!("lesson {cid} {mode:?} p{p} {w}x{h}"),
+                        );
+                    }
+                }
+
+                // Pastikan kartu detail simbol terbuka di halaman Rumus bebas overflow & bersih saat ganti halaman.
+                let chunk = get_lesson_chunk_by_id("t5c2").expect("t5c2 exists");
+                let formula_page = LessonUi::practice_page_index(chunk) - 1;
+                let mut lesson = LessonUi::open_with_rng("t5c2", &mut app.rng);
+                lesson.page = formula_page;
+                lesson.last_rendered_page = formula_page;
+                lesson.active_symbol_id = Some("nabla".to_string());
+                let out_open = run_lesson_settled(&ctx, &mut app, &mut lesson, &input);
+                assert_no_horizontal_text_overflow(
+                    &out_open.shapes,
+                    w,
+                    &format!("lesson t5c2 sym-open {mode:?} {w}x{h}"),
+                );
+                assert_eq!(lesson.active_symbol_id.as_deref(), Some("nabla"));
+
+                // Pindah halaman harus mereset active_symbol_id menjadi None.
+                lesson.page = formula_page + 1;
+                let _out_next = run_lesson_settled(&ctx, &mut app, &mut lesson, &input);
+                assert!(
+                    lesson.active_symbol_id.is_none(),
+                    "changing lesson page must reset active_symbol_id"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn lesson_beginner_renders_intuition_step_tips_plain_first_formula_merged_terms_and_practice_decoder() {
+        let ctx = Context::default();
+        theme::install_theme(&ctx);
+        let screen = Vec2::new(360.0, 3200.0);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
+            ..Default::default()
+        };
+
+        let mut app = App::new();
+        app.set_safe_insets(24.0, 16.0);
+        app.set_learning_mode(LearningMode::Beginner);
+
+        // 1. t1c1: Page 0 Jembatan Intuisi, Page 1 merged_terms, Page Langkah "Kenapa begitu?"
+        let c1 = get_lesson_chunk_by_id("t1c1").expect("t1c1 exists");
+        let mut l1 = LessonUi::open_with_rng("t1c1", &mut app.rng);
+
+        // Page 0: TUJUAN + JEMBATAN INTUISI (TANPA RUMUS)
+        l1.page = 0;
+        let out0 = run_lesson_settled(&ctx, &mut app, &mut l1, &input);
+        let text0: String = collect_lesson_text_entries(&out0.shapes)
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            text0.contains("JEMBATAN INTUISI (TANPA RUMUS)"),
+            "Beginner page 0 must render intuition bridge header"
+        );
+
+        // Page 1: ISTILAH KUNCI menampilkan istilah asli + extraTerms dari merge_chunk_terms
+        l1.page = 1;
+        let out1 = run_lesson_settled(&ctx, &mut app, &mut l1, &input);
+        let text1: String = collect_lesson_text_entries(&out1.shapes)
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let merged = merge_chunk_terms(c1);
+        assert!(merged.len() > c1.terms.len());
+        for term in &merged {
+            assert!(
+                text1.contains(&term.term),
+                "Page 1 must display merged term {:?}",
+                term.term
+            );
+        }
+
+        // Page LANGKAH: catatan "Kenapa begitu?" tampil untuk stepIndex yang punya stepNotes
+        let steps_page = LessonUi::practice_page_index(c1) - 2;
+        l1.page = steps_page;
+        let out_steps = run_lesson_settled(&ctx, &mut app, &mut l1, &input);
+        let text_steps: String = collect_lesson_text_entries(&out_steps.shapes)
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            text_steps.contains("Kenapa begitu?"),
+            "Beginner Steps page must show step note tip"
+        );
+
+        // 2. t5c3 (Topik 5 — Kalkulus): Plain-First Rumus & urutan referensi Beginner vs Expert
+        let c5 = get_lesson_chunk_by_id("t5c3").expect("t5c3 exists");
+        let formula_page = LessonUi::practice_page_index(c5) - 1;
+        let mut l5 = LessonUi::open_with_rng("t5c3", &mut app.rng);
+        l5.page = formula_page;
+        let out_f = run_lesson_settled(&ctx, &mut app, &mut l5, &input);
+        assert_no_horizontal_text_overflow(&out_f.shapes, 360.0, "lesson t5c3 formula beginner");
+
+        let entries_f = collect_lesson_text_entries(&out_f.shapes);
+        let y_plain = entries_f
+            .iter()
+            .find(|(t, _)| t.contains("ARTINYA DALAM BAHASA SEHARI-HARI"))
+            .map(|(_, r)| r.top())
+            .expect("Beginner formula page must show plain-first header");
+        let y_formal = entries_f
+            .iter()
+            .find(|(t, _)| t.contains("θ_baru"))
+            .map(|(_, r)| r.top())
+            .expect("Beginner formula page must show formal monospace formula");
+        assert!(
+            y_plain < y_formal,
+            "Beginner Plain-First box must render ABOVE formal formula box ({y_plain} vs {y_formal})"
+        );
+        let text_f: String = entries_f
+            .iter()
+            .map(|(t, _)| t.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            text_f.contains("DEKODER SIMBOL"),
+            "Beginner formula page must show Symbol Decoder"
+        );
+
+        // 3. d30c2: Tebakan (page 3) punya simbol `temperature_t`, namun allow_topic_jump == false!
+        let mut ld = LessonUi::open_with_rng("d30c2", &mut app.rng);
+        ld.page = 3;
+        ld.last_rendered_page = 3;
+        ld.active_symbol_id = Some("temperature_t".to_string());
+        let out_g = run_lesson_settled(&ctx, &mut app, &mut ld, &input);
+        let text_g: String = collect_lesson_text_entries(&out_g.shapes)
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            text_g.contains("DEKODER SIMBOL"),
+            "Guess page with symbols must show Symbol Decoder"
+        );
+        assert!(
+            !text_g.contains("Pelajari T"),
+            "Guess page Symbol Decoder must NOT show topic-jump buttons"
+        );
+
+        // 4. Selesai page pada t5c3: referensi Pemula dulu di Beginner, Lanjutan dulu di Expert.
+        let finish_page = LessonUi::page_count(c5) - 1;
+        l5.page = finish_page;
+        let out_fin_beg = run_lesson_settled(&ctx, &mut app, &mut l5, &input);
+        let fin_beg = collect_lesson_text_entries(&out_fin_beg.shapes);
+        let beg_pemula_y = fin_beg
+            .iter()
+            .filter(|(t, _)| t == "PEMULA")
+            .map(|(_, r)| r.top())
+            .fold(f32::INFINITY, f32::min);
+        let beg_lanjutan_y = fin_beg
+            .iter()
+            .filter(|(t, _)| t == "LANJUTAN")
+            .map(|(_, r)| r.top())
+            .fold(f32::INFINITY, f32::min);
+        assert!(beg_pemula_y.is_finite() && beg_lanjutan_y.is_finite());
+        assert!(beg_pemula_y < beg_lanjutan_y);
+
+        app.set_learning_mode(LearningMode::Expert);
+        let out_fin_exp = run_lesson_settled(&ctx, &mut app, &mut l5, &input);
+        let fin_exp = collect_lesson_text_entries(&out_fin_exp.shapes);
+        let exp_lanjutan_y = fin_exp
+            .iter()
+            .filter(|(t, _)| t == "LANJUTAN")
+            .map(|(_, r)| r.top())
+            .fold(f32::INFINITY, f32::min);
+        let exp_pemula_y = fin_exp
+            .iter()
+            .filter(|(t, _)| t == "PEMULA")
+            .map(|(_, r)| r.top())
+            .fold(f32::INFINITY, f32::min);
+        assert!(exp_lanjutan_y.is_finite() && exp_pemula_y.is_finite());
+        assert!(exp_lanjutan_y < exp_pemula_y);
+    }
+
+    #[test]
+    fn lesson_expert_fast_track_jumps_to_practice_via_cta_and_footer_and_expands_full() {
+        let ctx = Context::default();
+        theme::install_theme(&ctx);
+        let screen = Vec2::new(360.0, 2400.0);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
+            ..Default::default()
+        };
+
+        let mut app = App::new();
+        app.set_safe_insets(24.0, 16.0);
+        app.set_learning_mode(LearningMode::Expert);
+
+        let chunk = get_lesson_chunk_by_id("t5c2").expect("t5c2 exists");
+        let expected_practice_page = LessonUi::practice_page_index(chunk);
+        let mut lesson = LessonUi::open_with_rng("t5c2", &mut app.rng);
+
+        // Frame awal Expert Fast-Track (page 0)
+        let out = run_lesson_settled(&ctx, &mut app, &mut lesson, &input);
+        assert_no_horizontal_text_overflow(&out.shapes, 360.0, "expert fast-track t5c2");
+
+        let entries = collect_lesson_text_entries(&out.shapes);
+        let all_text: String = entries
+            .iter()
+            .map(|(t, _)| t.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(all_text.contains("RINGKASAN CEPAT (MODE EXPERT)"));
+        assert!(all_text.contains("Langsung ke Latihan (Uji Cepat)"));
+        assert!(all_text.contains("Buka Penjelasan Lengkap"));
+        assert!(all_text.contains("Dekoder Simbol ("));
+
+        // 1. Klik CTA utama "Langsung ke Latihan (Uji Cepat)" -> lompat ke practice_page_index!
+        let cta_pos = entries
+            .iter()
+            .find(|(t, _)| t.contains("Langsung ke Latihan (Uji Cepat)"))
+            .map(|(_, r)| r.center())
+            .expect("Fast-Track CTA rect must exist");
+        click_lesson_at(&ctx, &mut app, &mut lesson, cta_pos, screen);
+        assert_eq!(
+            lesson.page, expected_practice_page,
+            "Fast-Track CTA must jump straight to practice_page_index"
+        );
+
+        // 2. Kembali ke page 0 & klik tombol footer "Lanjut" -> juga lompat ke practice_page_index!
+        lesson.page = 0;
+        let out_ft = run_lesson_settled(&ctx, &mut app, &mut lesson, &input);
+        let footer_next_pos = collect_lesson_text_entries(&out_ft.shapes)
+            .into_iter()
+            .find(|(t, _)| t == "Lanjut")
+            .map(|(_, r)| r.center())
+            .expect("Footer Lanjut button rect must exist");
+        click_lesson_at(&ctx, &mut app, &mut lesson, footer_next_pos, screen);
+        assert_eq!(
+            lesson.page, expected_practice_page,
+            "Sticky footer Lanjut on Fast-Track must jump straight to practice_page_index"
+        );
+
+        // 3. Kembali ke page 0 & klik "Buka Penjelasan Lengkap" -> expert_show_full = true -> tampilkan TUJUAN BELAJAR!
+        lesson.page = 0;
+        let out_ft2 = run_lesson_settled(&ctx, &mut app, &mut lesson, &input);
+        let expand_pos = collect_lesson_text_entries(&out_ft2.shapes)
+            .into_iter()
+            .find(|(t, _)| t.contains("Buka Penjelasan Lengkap"))
+            .map(|(_, r)| r.center())
+            .expect("Expand full button rect must exist");
+        click_lesson_at(&ctx, &mut app, &mut lesson, expand_pos, screen);
+        assert!(lesson.expert_show_full);
+
+        let out_full = run_lesson_settled(&ctx, &mut app, &mut lesson, &input);
+        let full_entries = collect_lesson_text_entries(&out_full.shapes);
+        let full_text: String = full_entries
+            .iter()
+            .map(|(t, _)| t.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            full_text.contains("TUJUAN BELAJAR"),
+            "After clicking Buka Penjelasan Lengkap, page 0 must show full TUJUAN BELAJAR"
+        );
+
+        // 4. Klik tombol mode "Pemula" -> ubah mode & reset expert_show_full menjadi false!
+        let pemula_pos = full_entries
+            .iter()
+            .find(|(t, _)| t == "Pemula")
+            .map(|(_, r)| r.center())
+            .expect("Pemula mode button rect must exist");
+        click_lesson_at(&ctx, &mut app, &mut lesson, pemula_pos, screen);
+        assert_eq!(app.state.learning_mode, LearningMode::Beginner);
+        assert!(!lesson.expert_show_full);
+
+        // 5. Chunk tanpa entri pedagogy (t21c1) pada mode Expert tetap aman via fallback [goal, read_aloud].
+        app.set_learning_mode(LearningMode::Expert);
+        let mut l21 = LessonUi::open_with_rng("t21c1", &mut app.rng);
+        let out_21 = run_lesson_settled(&ctx, &mut app, &mut l21, &input);
+        assert_no_horizontal_text_overflow(&out_21.shapes, 360.0, "expert fast-track fallback t21c1");
+        let text_21: String = collect_lesson_text_entries(&out_21.shapes)
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text_21.contains("RINGKASAN CEPAT (MODE EXPERT)"));
     }
 }

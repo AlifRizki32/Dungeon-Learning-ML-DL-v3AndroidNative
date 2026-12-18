@@ -9,7 +9,7 @@
 use dungeon_core::{
     reducer::Action,
     spellbook::get_avatar_perk,
-    state::{PerformanceMode, ReadingFontMode},
+    state::{LearningMode, PerformanceMode, ReadingFontMode},
 };
 use egui::{Color32, Ui};
 
@@ -52,11 +52,15 @@ pub fn show_settings(app: &mut App, ui: &mut Ui) {
     show_profile_section(app, ui);
     ui.add_space(8.0);
 
-    // 2. Font baca persisten, CRT persisten, Kurangi Gerakan, dan Mode Performa Visual.
+    // 2. Mode Kedalaman Materi (Pemula / Standar [Bawaan] / Ringkas [Expert]).
+    show_learning_mode_section(app, ui);
+    ui.add_space(8.0);
+
+    // 3. Font baca persisten, CRT persisten, Kurangi Gerakan, dan Mode Performa Visual.
     show_display_section(app, ui);
     ui.add_space(8.0);
 
-    // 3. Pratinjau Bebas DLC Lantai 7 (Sayap GenAI & Agen — opsional).
+    // 4. Pratinjau Bebas DLC Lantai 7 (Sayap GenAI & Agen — opsional).
     show_dlc_preview_section(app, ui);
     ui.add_space(8.0);
 
@@ -286,6 +290,132 @@ fn show_profile_section(app: &mut App, ui: &mut Ui) {
                 }
             });
         }
+    });
+}
+
+#[inline]
+fn learning_mode_accent(mode: LearningMode) -> Color32 {
+    match mode {
+        LearningMode::Beginner => color::GREEN,
+        LearningMode::Standard => color::CYAN,
+        LearningMode::Expert => color::GOLD,
+    }
+}
+
+#[inline]
+fn learning_mode_colors(mode: LearningMode, active: bool) -> (Color32, Color32) {
+    if active {
+        (learning_mode_accent(mode), color::ABYSS)
+    } else {
+        (color::DUNGEON, color::CREAM)
+    }
+}
+
+fn show_learning_mode_section(app: &mut App, ui: &mut Ui) {
+    theme::pixel_box(ui, PixelBox::Cyan, |ui| {
+        sprites::icon_pixel_label(
+            ui,
+            UiIcon::GradCap,
+            "MODE KEDALAMAN MATERI",
+            11.0,
+            color::CYAN,
+        );
+        ui.add_space(6.0);
+        ui.add(
+            egui::Label::new(theme::vt_text(
+                "Atur gaya penyampaian Scroll, Pelajaran Chunk, dan Dekoder Simbol kapan saja tanpa mengubah progres XP atau kuis.",
+                18.5,
+                color::CREAM,
+            ))
+            .wrap(),
+        );
+        ui.add_space(6.0);
+
+        let gap = 4.0_f32;
+        let col_w = ((ui.available_width() - gap * 2.0) / 3.0)
+            .floor()
+            .max(theme::TOUCH_MIN);
+        let mut chosen_mode: Option<LearningMode> = None;
+        egui::Grid::new("settings_learning_mode_grid")
+            .num_columns(3)
+            .spacing([gap, 4.0])
+            .min_col_width(col_w)
+            .max_col_width(col_w)
+            .show(ui, |ui| {
+                for mode in LearningMode::ALL {
+                    ui.push_id(("settings_learning_mode", mode as u8), |ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(col_w, theme::TOUCH_MIN),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(col_w);
+                                ui.set_max_width(col_w);
+                                let active = app.state.learning_mode == mode;
+                                let (bg, fg) = learning_mode_colors(mode, active);
+                                if theme::pixel_button_full_width(ui, mode.label_id(), bg, fg)
+                                    .clicked()
+                                {
+                                    chosen_mode = Some(mode);
+                                }
+                            },
+                        );
+                    });
+                }
+                ui.end_row();
+            });
+        if let Some(mode) = chosen_mode {
+            let changed = app.state.learning_mode != mode;
+            app.set_learning_mode(mode);
+            if changed {
+                app.show_toast(format!("Mode belajar diubah ke {}.", mode.full_label_id()));
+            }
+        }
+
+        ui.add_space(6.0);
+        let descriptions = [
+            (
+                LearningMode::Beginner,
+                "Pemula",
+                "Bahasa sederhana dulu, analogi harian, legenda arti simbol terbuka & contoh pelan.",
+            ),
+            (
+                LearningMode::Standard,
+                "Standar [Bawaan]",
+                "Alur seimbang v2.1 dengan chip Dekoder Simbol siap ketuk kapan saja.",
+            ),
+            (
+                LearningMode::Expert,
+                "Ringkas [Expert]",
+                "Intisari padat, nuansa produksi & lompat cepat langsung ke latihan.",
+            ),
+        ];
+
+        egui::Frame::default()
+            .fill(color::PANEL_DARK)
+            .stroke(egui::Stroke::new(1.5, color::BORDER_LIGHT))
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                for (idx, (mode, title, desc)) in descriptions.into_iter().enumerate() {
+                    if idx > 0 {
+                        ui.add_space(4.0);
+                    }
+                    let active = app.state.learning_mode == mode;
+                    let title_color = if active {
+                        learning_mode_accent(mode)
+                    } else {
+                        color::CREAM
+                    };
+                    let body_color = if active { color::CREAM } else { color::MUTED };
+                    let heading = if active {
+                        format!("{title} [Aktif]")
+                    } else {
+                        title.to_string()
+                    };
+                    ui.add(egui::Label::new(theme::vt_text(&heading, 18.5, title_color)).wrap());
+                    ui.add(egui::Label::new(theme::vt_text(desc, 17.5, body_color)).wrap());
+                }
+            });
     });
 }
 
@@ -1262,6 +1392,77 @@ mod tests {
                     max_right <= w + 0.5,
                     "settings motion card overflowed {w}x{h} (mode={mode:?}, rm={reduce_motion}): {max_right}"
                 );
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_learning_mode_card_persists_and_renders_without_overflow() {
+        let (mut app, dir) = make_test_app("learning_mode");
+        assert_eq!(app.state.learning_mode, LearningMode::Standard);
+
+        for mode in LearningMode::ALL {
+            app.set_learning_mode(mode);
+            assert_eq!(app.state.learning_mode, mode);
+
+            for font in [ReadingFont::Comfortable, ReadingFont::Retro] {
+                app.reading_font = font;
+                for width in [320.0_f32, 360.0_f32] {
+                    let ctx = egui::Context::default();
+                    theme::install_theme_with_font(&ctx, font);
+                    let raw = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 780.0),
+                        )),
+                        ..Default::default()
+                    };
+                    let mut max_right = 0.0_f32;
+                    let mut saw_header = false;
+                    let mut saw_pemula = false;
+                    let mut saw_standar = false;
+                    let mut saw_ringkas = false;
+                    let mut out = ctx.run_ui(raw, |ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt(("settings_lm_test", mode as u8, width as i32))
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    show_learning_mode_section(&mut app, ui);
+                                    max_right = ui.min_rect().right();
+                                });
+                        });
+                    });
+                    for clipped in &out.shapes {
+                        if let egui::Shape::Text(text) = &clipped.shape {
+                            let content = text.galley.text();
+                            if content.contains("MODE KEDALAMAN MATERI") {
+                                saw_header = true;
+                            }
+                            if content == "Pemula" {
+                                saw_pemula = true;
+                            }
+                            if content == "Standar" {
+                                saw_standar = true;
+                            }
+                            if content == "Ringkas" {
+                                saw_ringkas = true;
+                            }
+                        }
+                    }
+                    out.textures_delta.clear();
+                    assert!(saw_header, "MODE KEDALAMAN MATERI header must render");
+                    assert!(
+                        saw_pemula && saw_standar && saw_ringkas,
+                        "All 3 mode buttons must render at {width}dp (font={font:?})"
+                    );
+                    assert!(
+                        max_right <= width + 0.5,
+                        "LearningMode card overflowed {width}dp (mode={mode:?}, font={font:?}): {max_right}"
+                    );
+                }
             }
         }
 

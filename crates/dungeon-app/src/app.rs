@@ -25,7 +25,7 @@ use dungeon_core::{
     lesson_engine::{get_due_review_items, MAX_REVIEW_MEMORY_POTIONS},
     reducer::{Action, ActionContext, Effect, Reducer},
     spellbook::{format_journal_markdown, get_active_relic_effects, journal_export_filename},
-    state::{DailyQuestId, GameState, PerformanceMode, ReadingFontMode},
+    state::{DailyQuestId, GameState, LearningMode, PerformanceMode, ReadingFontMode},
 };
 use egui::{Align, Color32, Layout, Pos2, Rect, Stroke, Ui, Vec2};
 
@@ -534,6 +534,14 @@ impl App {
         self.crt_enabled = self.state.crt_scanlines;
     }
 
+    /// Ubah mode kedalaman materi (`Pemula` / `Standar` / `Ringkas`) secara persisten.
+    pub fn set_learning_mode(&mut self, mode: LearningMode) {
+        if self.state.learning_mode != mode {
+            self.apply(Action::SetLearningMode { mode });
+            self.audio.play_sfx(SfxKind::Click);
+        }
+    }
+
     /// Sinkronkan field runtime `reading_font` dan `crt_enabled` dari `self.state`.
     fn sync_visual_settings_from_state(&mut self) {
         self.reading_font = reading_font_from_mode(self.state.reading_font);
@@ -1006,6 +1014,26 @@ impl App {
         self.pending_import_raw = None;
         self.lesson = Some(LessonUi::open_with_rng(chunk_id, &mut self.rng));
         self.dialog = Some(Dialog::Lesson);
+        self.audio.play_sfx(SfxKind::Click);
+        self.sync_audio_state();
+    }
+
+    /// Buka modal scroll materi untuk nomor topik (`1..=34`, mis. dari tautan Dekoder Simbol).
+    pub fn open_scroll_for_topic_num(&mut self, topic_num: u32) {
+        if !(1..=34).contains(&topic_num) {
+            return;
+        }
+        let topic_id = format!("topic-{topic_num}");
+        if dungeon_data::roadmap::topic_by_id(&topic_id).is_none() {
+            return;
+        }
+        self.menu_open = false;
+        self.battle = None;
+        self.boss = None;
+        self.lesson = None;
+        self.pending_import = None;
+        self.pending_import_raw = None;
+        self.dialog = Some(Dialog::Scroll { topic_id });
         self.audio.play_sfx(SfxKind::Click);
         self.sync_audio_state();
     }
@@ -2206,17 +2234,21 @@ impl App {
             }
             Dialog::Scroll { topic_id } => {
                 let open = crate::ui::dialogs::scroll::show_scroll(self, &ctx, &topic_id);
-                if !open {
+                if !open
+                    && matches!(&self.dialog, Some(Dialog::Scroll { topic_id: cur }) if cur == &topic_id)
+                {
                     self.dialog = None;
                 }
             }
             Dialog::Lesson => {
                 if let Some(mut lesson) = self.lesson.take() {
                     let open = crate::ui::dialogs::lesson::show_lesson(self, &ctx, &mut lesson);
-                    if open {
-                        self.lesson = Some(lesson);
-                    } else {
-                        self.dialog = None;
+                    if matches!(self.dialog, Some(Dialog::Lesson)) {
+                        if open {
+                            self.lesson = Some(lesson);
+                        } else {
+                            self.dialog = None;
+                        }
                     }
                 }
             }
@@ -3522,6 +3554,69 @@ mod tests {
             Some(Duration::MAX),
             "Minimal mode settled frame must schedule zero idle repaints"
         );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn learning_mode_and_open_scroll_for_topic_num_helpers_work_cleanly() {
+        let (store, dir) = temp_storage("learning_mode_scroll_helpers");
+        let mut app = App::new_with_storage(store);
+
+        // Bawaan wajib LearningMode::Standard.
+        assert_eq!(app.state.learning_mode, LearningMode::Standard);
+        assert!(!app.persist_scheduler.has_pending());
+
+        // Memilih mode yang sama bersifat no-op (tidak menjadwalkan persist baru).
+        app.set_learning_mode(LearningMode::Standard);
+        assert_eq!(app.state.learning_mode, LearningMode::Standard);
+        assert!(!app.persist_scheduler.has_pending());
+
+        // Pindah ke Pemula -> state berubah + dijadwalkan simpan segera.
+        app.set_learning_mode(LearningMode::Beginner);
+        assert_eq!(app.state.learning_mode, LearningMode::Beginner);
+        assert_eq!(app.next_persist_delay(), Some(Duration::ZERO));
+
+        // Pindah ke Ringkas (Expert), flush ke disk, lalu muat ulang App untuk memastikan persistensi.
+        app.set_learning_mode(LearningMode::Expert);
+        assert_eq!(app.state.learning_mode, LearningMode::Expert);
+        app.on_suspended();
+        let reloaded = App::new_with_storage(SaveStorage::new(dir.clone()));
+        assert_eq!(reloaded.state.learning_mode, LearningMode::Expert);
+
+        app.set_learning_mode(LearningMode::Standard);
+        assert_eq!(app.state.learning_mode, LearningMode::Standard);
+
+        // open_scroll_for_topic_num menolak nomor di luar rentang 1..=34.
+        app.menu_open = true;
+        app.open_scroll_for_topic_num(0);
+        assert_eq!(app.dialog, None);
+        assert!(app.menu_open);
+
+        app.open_scroll_for_topic_num(35);
+        assert_eq!(app.dialog, None);
+        assert!(app.menu_open);
+
+        // Topik inti (1) membuka Dialog::Scroll { topic_id: "topic-1" } & menutup menu_open.
+        app.open_scroll_for_topic_num(1);
+        assert_eq!(
+            app.dialog,
+            Some(Dialog::Scroll {
+                topic_id: "topic-1".to_string()
+            })
+        );
+        assert!(!app.menu_open);
+
+        // Topik DLC (34) juga terbuka mulus.
+        app.menu_open = true;
+        app.open_scroll_for_topic_num(34);
+        assert_eq!(
+            app.dialog,
+            Some(Dialog::Scroll {
+                topic_id: "topic-34".to_string()
+            })
+        );
+        assert!(!app.menu_open);
 
         let _ = std::fs::remove_dir_all(dir);
     }

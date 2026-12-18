@@ -511,7 +511,26 @@ fn parse_persisted_save_json(raw_json: &str) -> Result<GameState, String> {
         );
     }
     let cleaned = strip_utf8_bom(raw_json);
-    let sanitized = validate_and_parse_save_json(cleaned)?;
+    let mut sanitized = validate_and_parse_save_json(cleaned)?;
+    // Pertahankan field aditif v3.2 `learningMode` (validator v2.1.0 di camp.rs
+    // hanya menyalin 50 field klasik; nilai hilang/tak dikenal jatuh ke `Standard`).
+    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(cleaned) {
+        if let Some(obj) = parsed.as_object() {
+            let candidate = match obj.get("state") {
+                Some(serde_json::Value::Object(inner)) => inner,
+                _ => obj,
+            };
+            if let Some(raw_mode) = candidate
+                .get("learningMode")
+                .and_then(serde_json::Value::as_str)
+            {
+                sanitized.insert(
+                    "learningMode".to_string(),
+                    serde_json::Value::String(raw_mode.to_string()),
+                );
+            }
+        }
+    }
     Ok(migrate_state_to_v3(&sanitized))
 }
 
@@ -619,9 +638,9 @@ mod tests {
     use dungeon_core::lesson_engine::{LessonChunkProgress, ReviewQueueEntry};
     use dungeon_core::spellbook::QuestionStat;
     use dungeon_core::state::{
-        BossProgressState, DailyQuestId, DailyQuestsState, DojoDailyXp, PerformanceMode,
-        PomodoroMode, PomodoroState, PomodoroStatus, ReadingFontMode, ReviewDailyXp,
-        StreakShieldState,
+        BossProgressState, DailyQuestId, DailyQuestsState, DojoDailyXp, LearningMode,
+        PerformanceMode, PomodoroMode, PomodoroState, PomodoroStatus, ReadingFontMode,
+        ReviewDailyXp, StreakShieldState,
     };
     use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1123,6 +1142,7 @@ mod tests {
         assert_eq!(state.reading_font, ReadingFontMode::Comfortable);
         assert!(!state.crt_scanlines);
         assert!(!state.unlocked_dlc_preview);
+        assert_eq!(state.learning_mode, LearningMode::Standard);
         assert_eq!(state.boss_progress[&7].potions, 3);
 
         assert_eq!(
@@ -1172,6 +1192,7 @@ mod tests {
         assert_eq!(v2_preview.review_items, 1);
         assert_eq!(v2_state.tower_completed, vec!["m1".to_string()]);
         assert_eq!(v2_state.boss_progress[&1].cleared_phases, vec![1, 2, 3]);
+        assert_eq!(v2_state.learning_mode, LearningMode::Standard);
         assert!(v2_state.spells_unlocked.contains(&"s1".to_string()));
         assert!(v2_state.spells_unlocked.contains(&"s2".to_string()));
         assert!(v2_state.spells_unlocked.contains(&"s6".to_string()));
@@ -1304,8 +1325,8 @@ mod tests {
     }
 
     #[test]
-    fn roundtrip_v21_50_field_save_preserves_all_fields_including_dlc_and_settings() {
-        let dir = TempTestDir::new("v21_50_field");
+    fn roundtrip_v32_51_field_save_preserves_all_fields_including_dlc_and_settings() {
+        let dir = TempTestDir::new("v32_51_field");
         let storage = dir.storage();
 
         let mut s = sample_state("Arsitek GenAI", 2400, true);
@@ -1363,31 +1384,52 @@ mod tests {
         s.reading_font = ReadingFontMode::Pixel;
         s.crt_scanlines = true;
         s.unlocked_dlc_preview = true;
+        s.learning_mode = LearningMode::Beginner;
 
         // 1. Round-trip penyimpanan lokal atomik.
         storage
             .save_atomic_with_timestamp(&s, "2026-12-18T14:00:00.000Z")
-            .expect("save_atomic 50-field harus berhasil");
+            .expect("save_atomic 51-field harus berhasil");
         assert_eq!(storage.load(), LoadOutcome::Loaded(s.clone()));
 
-        // 2. Round-trip ekspor -> impor pengguna.
+        // 2. Round-trip ekspor -> impor pengguna (51 field termasuk learningMode).
         let exported = export_for_user_at(&s, "2026-12-18T14:00:00.000Z")
-            .expect("export_for_user 50-field harus berhasil");
-        let parsed_json: serde_json::Value =
+            .expect("export_for_user 51-field harus berhasil");
+        let mut parsed_json: serde_json::Value =
             serde_json::from_str(&exported).expect("JSON ekspor harus valid");
         let state_obj = parsed_json["state"]
             .as_object()
             .expect("field state harus berupa objek JSON");
         assert_eq!(
             state_obj.len(),
-            50,
-            "skema save v2.1.0 wajib tepat 50 field persisten"
+            51,
+            "skema save v3.2 wajib tepat 51 field persisten (50 field v2.1.0 + learningMode)"
+        );
+        assert_eq!(
+            state_obj.get("learningMode"),
+            Some(&serde_json::json!("beginner")),
+            "field learningMode wajib terekspor dalam camelCase"
         );
 
         let (reimported, preview) =
-            prepare_import(&exported).expect("prepare_import 50-field harus berhasil");
+            prepare_import(&exported).expect("prepare_import 51-field harus berhasil");
         assert_eq!(reimported, s);
+        assert_eq!(reimported.learning_mode, LearningMode::Beginner);
         assert_eq!(preview.completed_rooms, 3);
         assert_eq!(preview.defeated_bosses, 3);
+
+        // 3. Save lama 50-field (tanpa learningMode) tetap terimpor mulus dengan bawaan Standard.
+        let legacy_state = parsed_json["state"]
+            .as_object_mut()
+            .expect("field state harus berupa objek JSON");
+        assert!(legacy_state.remove("learningMode").is_some());
+        assert_eq!(legacy_state.len(), 50);
+        let legacy_50_json =
+            serde_json::to_string_pretty(&parsed_json).expect("serialisasi 50-field harus valid");
+        let (legacy_imported, _) =
+            prepare_import(&legacy_50_json).expect("prepare_import 50-field lama harus berhasil");
+        assert_eq!(legacy_imported.learning_mode, LearningMode::Standard);
+        assert_eq!(legacy_imported.player_name, s.player_name);
+        assert_eq!(legacy_imported.xp, s.xp);
     }
 }

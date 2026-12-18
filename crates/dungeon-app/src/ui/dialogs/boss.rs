@@ -36,6 +36,7 @@ use crate::{
         },
         motion::{self, BurstKind, EdgeFlashKind},
         sprites::{self, SpriteMotion, UiIcon},
+        symbol_decoder,
         theme::{self, color, PixelBox},
     },
 };
@@ -88,6 +89,8 @@ pub struct BossUi {
     pub lens_uses_left: u32,
     /// Indeks opsi MCQ yang dieliminasi pada fase+varian aktif.
     pub eliminated_options: Vec<usize>,
+    /// ID simbol yang sedang dibuka pada Dekoder Simbol non-spoiler Langkah 2/2.
+    pub active_symbol_id: Option<String>,
     /// Kunci `(phase_num, variant_idx)` untuk tantangan interaktif yang sedang dimuat.
     interactive_key: Option<(u32, usize)>,
     /// State UI stateful untuk tantangan interaktif (`SliderLabUi` / `InteractiveEngineUi`).
@@ -130,6 +133,7 @@ impl BossUi {
             formula_peek_visible: false,
             lens_uses_left: relic_effects.elimination_lens_uses,
             eliminated_options: Vec::new(),
+            active_symbol_id: None,
             interactive_key: None,
             interactive_ui: None,
             interactive_result: None,
@@ -161,6 +165,7 @@ impl BossUi {
         self.potion_notice = None;
         self.formula_peek_visible = false;
         self.eliminated_options.clear();
+        self.active_symbol_id = None;
         self.interactive_key = None;
         self.interactive_ui = None;
         self.interactive_result = None;
@@ -385,6 +390,7 @@ impl BossUi {
         if spell.id == effective_spell_id {
             self.spell_cast_ok = true;
             self.spell_error = None;
+            self.active_symbol_id = None;
             self.scroll_to_top_frames = 2;
             app.play_sfx(SfxKind::SpellCast);
             app.motion.trigger_burst(BurstKind::MagicCast, None);
@@ -1537,6 +1543,28 @@ fn show_boss_fight(app: &mut App, ui: &mut Ui, boss: &mut BossUi) {
             }
         }
     } else {
+        // Sub-langkah 2: Dekoder Simbol non-spoiler (`allow_topic_jump = false`)
+        // tepat di bawah kartu skenario agar pemain dapat mengecek arti notasi tanpa
+        // keluar dari pertarungan bos atau membuka scroll topik.
+        let sym_salt = format!("boss_sym_{}_{}_{}", boss.floor_id, phase.phase, variant_idx);
+        let sym_texts = [variant.scenario.as_str()];
+        let sym_top = ui.cursor().top();
+        let sym_out = symbol_decoder::show_symbol_chip_bar(
+            ui,
+            &sym_salt,
+            &sym_texts,
+            &mut boss.active_symbol_id,
+            app.state.learning_mode,
+            false,
+        );
+        if sym_out.toggled_symbol {
+            app.play_sfx(SfxKind::Click);
+            ui.ctx().request_repaint();
+        }
+        if ui.cursor().top() > sym_top {
+            ui.add_space(6.0);
+        }
+
         // Sub-langkah 2: mantra aktif → selesaikan tantangan interaktif ATAU jawab soal MCQ.
         if let Some(spell) = find_spell(&effective_spell_id) {
             theme::pixel_box(ui, PixelBox::Gold, |ui| {
@@ -2470,5 +2498,107 @@ mod tests {
         }
         assert_eq!(app.motion.particle_count(), 0);
         assert_eq!(app.motion.popup_count(), 0);
+    }
+
+    #[test]
+    fn boss_symbol_decoder_step2_is_non_spoiler_and_resets_cleanly() {
+        use dungeon_core::{pedagogy::detect_symbols_in_texts, state::LearningMode};
+
+        let ctx = Context::default();
+        theme::install_theme(&ctx);
+        let mut app = App::new();
+        app.set_safe_insets(28.0, 20.0);
+
+        // Lantai 1 Fase 3 Varian A memuat simbol `H0`, `p-value`, `α` di skenario.
+        let mut boss = BossUi::open(&mut app, 1);
+        assert!(boss.active_symbol_id.is_none());
+        if let Some(fp) = app.state.boss_progress.get_mut(&1) {
+            fp.cleared_phases = vec![1, 2];
+            fp.last_variant_by_phase.insert(3, 0);
+        }
+
+        let fc1 = dungeon_data::content::floor_content(1).expect("floor 1 content");
+        let p3_v0 = &fc1.boss.phases[2].variants[0];
+        let detected = detect_symbols_in_texts([p3_v0.scenario.as_str()]);
+        assert!(
+            !detected.is_empty(),
+            "Floor 1 Phase 3 scenario must contain detectable symbols"
+        );
+        let first_sym_id = detected[0].id.clone();
+
+        // 1. Langkah 1 (`spell_cast_ok == false`): Dekoder Simbol belum tampil agar tidak membocorkan mantra.
+        app.state.learning_mode = LearningMode::Standard;
+        let step1_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(360.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        let mut step1_out = ctx.run_ui(step1_input, |ui| {
+            assert!(show_boss(&mut app, ui.ctx(), &mut boss));
+        });
+        step1_out.textures_delta.clear();
+        let step1_texts = assert_boss_no_overflow(&step1_out.shapes, 360.0, "boss L1 P3 step1");
+        assert!(
+            !step1_texts.iter().any(|t| t.contains("DEKODER SIMBOL")),
+            "Step 1 must not show Symbol Decoder before spell is cast"
+        );
+
+        // 2. Langkah 2 (`spell_cast_ok == true`): Dekoder Simbol aktif, non-spoiler (`allow_topic_jump = false`), 0 overflow.
+        boss.spell_cast_ok = true;
+        boss.active_symbol_id = Some(first_sym_id);
+
+        for mode in LearningMode::ALL {
+            app.state.learning_mode = mode;
+            for (width, height) in [(360.0_f32, 780.0_f32), (360.0, 640.0), (320.0, 1200.0)] {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, height),
+                    )),
+                    ..Default::default()
+                };
+                let mut texts = Vec::new();
+                for _ in 0..2 {
+                    let mut out = ctx.run_ui(input.clone(), |ui| {
+                        assert!(show_boss(&mut app, ui.ctx(), &mut boss));
+                    });
+                    out.textures_delta.clear();
+                    texts = assert_boss_no_overflow(
+                        &out.shapes,
+                        width,
+                        &format!("boss sym_decoder {mode:?} {width}x{height}"),
+                    );
+                }
+                assert!(
+                    !texts.iter().any(|t| t.contains("Pelajari T")),
+                    "Boss Symbol Decoder must NEVER render Pelajari T* topic jump buttons ({mode:?}): {texts:?}"
+                );
+                if matches!(mode, LearningMode::Beginner | LearningMode::Standard) && height >= 1000.0
+                {
+                    assert!(
+                        texts.iter().any(|t| t.contains("DEKODER SIMBOL")),
+                        "Boss Step 2 must render Symbol Decoder header in {mode:?}: {texts:?}"
+                    );
+                    assert!(
+                        texts.iter().any(|t| t.contains("ARTI SEDERHANA")),
+                        "Boss Step 2 must render active symbol detail card in {mode:?}: {texts:?}"
+                    );
+                }
+                assert!(
+                    app.dialog.is_none(),
+                    "Boss Symbol Decoder must never open a scroll dialog mid-fight"
+                );
+            }
+        }
+
+        // 3. Reset fase/retry wajib membersihkan `active_symbol_id`.
+        assert!(boss.active_symbol_id.is_some());
+        boss.reset_phase_step_state();
+        assert!(
+            boss.active_symbol_id.is_none(),
+            "reset_phase_step_state must clear active_symbol_id"
+        );
     }
 }

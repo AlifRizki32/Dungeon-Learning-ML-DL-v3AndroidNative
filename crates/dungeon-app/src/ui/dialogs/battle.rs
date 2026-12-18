@@ -23,6 +23,7 @@ use crate::{
     ui::{
         motion::{self, BurstKind, EdgeFlashKind},
         sprites::{self, SpriteMotion, UiIcon},
+        symbol_decoder,
         theme::{self, color, PixelBox},
     },
 };
@@ -71,6 +72,8 @@ pub struct BattleUi {
     pub lens_used: bool,
     /// Indeks opsi salah yang dieliminasi pada soal aktif (di-reset saat ganti soal).
     pub eliminated_option: Option<usize>,
+    /// ID simbol yang sedang dibuka pada Dekoder Simbol non-spoiler soal aktif.
+    pub active_symbol_id: Option<String>,
     /// Hati habis di soal aktif — tahan layar Pingsan agar penjelasan jawaban
     /// terakhir tetap terbaca sebelum pengguna mengetuk "Lihat Hasil (Pingsan)".
     pending_faint: bool,
@@ -115,6 +118,7 @@ impl BattleUi {
             active_hint: None,
             lens_used: false,
             eliminated_option: None,
+            active_symbol_id: None,
             pending_faint: false,
             scroll_to_feedback_frames: 0,
             scroll_to_top_frames: 2,
@@ -229,6 +233,7 @@ impl BattleUi {
         self.active_hint = None;
         self.lens_used = false;
         self.eliminated_option = None;
+        self.active_symbol_id = None;
         self.scroll_to_feedback_frames = 0;
         self.scroll_to_top_frames = 2;
         self.last_hit_at = None;
@@ -362,6 +367,7 @@ fn show_battle_footer(app: &mut App, ui: &mut Ui, battle: &mut BattleUi, close: 
                 if battle.scroll_checked {
                     app.play_sfx(SfxKind::Cast);
                     battle.retry_message = None;
+                    battle.active_symbol_id = None;
                     battle.step = BattleStep::Battle;
                     battle.scroll_to_top_frames = 2;
                 } else {
@@ -460,6 +466,7 @@ fn show_battle_footer(app: &mut App, ui: &mut Ui, battle: &mut BattleUi, close: 
                         app.play_sfx(SfxKind::Click);
                         battle.eliminated_option = None;
                         battle.active_hint = None;
+                        battle.active_symbol_id = None;
                         if last {
                             battle.quiz_completed = true;
                             let topic_total = battle.topic_question_count();
@@ -1015,6 +1022,27 @@ fn show_battle_step(app: &mut App, ui: &mut Ui, battle: &mut BattleUi) {
     ui.add_space(3.0);
     ui.add(egui::Label::new(theme::vt_text(&q.question, 20.5, color::CREAM)).wrap());
     ui.add_space(6.0);
+
+    // Dekoder Simbol non-spoiler (`allow_topic_jump = false`): pemain dapat mengecek
+    // arti simbol matematika pada soal tanpa meninggalkan pertarungan atau membuka scroll.
+    let sym_salt = format!("battle_sym_{}_{}", battle.topic_id, battle.index);
+    let sym_texts = [q.question.as_str()];
+    let sym_top = ui.cursor().top();
+    let sym_out = symbol_decoder::show_symbol_chip_bar(
+        ui,
+        &sym_salt,
+        &sym_texts,
+        &mut battle.active_symbol_id,
+        app.state.learning_mode,
+        false,
+    );
+    if sym_out.toggled_symbol {
+        app.play_sfx(SfxKind::Click);
+        ui.ctx().request_repaint();
+    }
+    if ui.cursor().top() > sym_top {
+        ui.add_space(6.0);
+    }
 
     // Tombol perk Ranger (Radar Petunjuk 1×) & Relik (Lensa Eliminasi 1×) ≥ 48 dp.
     if battle.can_use_hint_shield(app) {
@@ -1809,5 +1837,98 @@ mod tests {
         battle.submit_answer_at(&mut app, &q3, correct3, 4.0);
         assert_eq!(app.motion.particle_count(), 0);
         assert_eq!(app.motion.popup_count(), 0);
+    }
+
+    #[test]
+    fn battle_symbol_decoder_is_non_spoiler_and_resets_cleanly_at_360dp() {
+        use dungeon_core::{pedagogy::detect_symbols_in_texts, state::LearningMode};
+
+        let ctx = Context::default();
+        theme::install_theme(&ctx);
+        let mut app = App::new();
+        app.set_safe_insets(28.0, 20.0);
+
+        // Cari soal nyata dari katalog topik yang memuat simbol terdeteksi.
+        let mut found: Option<(String, BattleUi, String)> = None;
+        'outer: for tid in 1..=34u32 {
+            let topic_id = format!("topic-{tid}");
+            let mut b = BattleUi::open(&mut app, &topic_id);
+            assert!(b.active_symbol_id.is_none());
+            for (idx, q) in b.deck.iter().enumerate() {
+                let syms = detect_symbols_in_texts([q.question.as_str()]);
+                if let Some(first_sym) = syms.first() {
+                    b.step = BattleStep::Battle;
+                    b.index = idx;
+                    found = Some((topic_id, b, first_sym.id.clone()));
+                    break 'outer;
+                }
+            }
+        }
+        let (topic_id, mut battle, sym_id) =
+            found.expect("at least one battle question across topics 1..=34 must contain a symbol");
+
+        battle.active_symbol_id = Some(sym_id);
+
+        for mode in LearningMode::ALL {
+            app.state.learning_mode = mode;
+            for (width, height) in [
+                (360.0_f32, 780.0_f32),
+                (360.0, 640.0),
+                (320.0, 900.0),
+                (360.0, 1200.0),
+            ] {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, height),
+                    )),
+                    ..Default::default()
+                };
+                let mut texts = Vec::new();
+                for _ in 0..2 {
+                    let mut out = ctx.run_ui(input.clone(), |ui| {
+                        let _ = show_battle(&mut app, ui.ctx(), &mut battle);
+                    });
+                    out.textures_delta.clear();
+                    texts = assert_battle_no_overflow(
+                        &out.shapes,
+                        width,
+                        &format!("battle sym_decoder {topic_id} {mode:?} {width}x{height}"),
+                    );
+                }
+                // ATURAN KETAT NON-SPOILER: tombol lompat `Pelajari T*` TIDAK BOLEH muncul di Battle!
+                assert!(
+                    !texts.iter().any(|t| t.contains("Pelajari T")),
+                    "Battle Symbol Decoder must NEVER render topic jump buttons ({mode:?}): {texts:?}"
+                );
+                if matches!(mode, LearningMode::Beginner | LearningMode::Standard) && height >= 780.0
+                {
+                    assert!(
+                        texts.iter().any(|t| t.contains("DEKODER SIMBOL")),
+                        "Battle must render Symbol Decoder header in {mode:?}: {texts:?}"
+                    );
+                }
+                if matches!(mode, LearningMode::Beginner | LearningMode::Standard)
+                    && height >= 1200.0
+                {
+                    assert!(
+                        texts.iter().any(|t| t.contains("ARTI SEDERHANA")),
+                        "Active battle symbol detail card must render in {mode:?}: {texts:?}"
+                    );
+                }
+                assert!(
+                    app.dialog.is_none(),
+                    "Battle Symbol Decoder must never open a scroll dialog mid-fight"
+                );
+            }
+        }
+
+        // Retry wajib mereset `active_symbol_id` ke `None`.
+        assert!(battle.active_symbol_id.is_some());
+        battle.retry(&mut app);
+        assert!(
+            battle.active_symbol_id.is_none(),
+            "BattleUi::retry must clear active_symbol_id"
+        );
     }
 }
