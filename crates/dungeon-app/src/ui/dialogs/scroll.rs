@@ -1,75 +1,39 @@
-//! Penampil scroll materi (`ScrollView.tsx` v2, 1023 baris).
+//! Penampil scroll materi (`ScrollView.tsx` v2.1.0).
 //!
 //! Rumus mantra, paragraf scroll, contoh pengerjaan, kesalahan umum,
-//! referensi, dan 4 mini-lab interaktif v2: neuron, softmax, quant,
-//! latency. Seluruh perhitungan mini-lab mendelegasikan langsung ke
-//! `dungeon_core::spellbook::compute_*_mini_lab` (termasuk aturan v2
-//! `1 KB = 1000 B` untuk quant).
+//! referensi belajar gratis terverifikasi (dengan lencana `Pemula` / `Lanjutan`),
+//! serta seluruh **12 slider mini-lab** (`slider_labs::show_slider_lab_free_explore`)
+//! dan **7 interactive sandbox** (`interactive_engines::show_sandbox_free_explore`)
+//! dalam mode eksplorasi bebas (dipakai bersama oleh `scroll.rs` dan `lesson.rs`).
 
-use dungeon_core::spellbook::{
-    compute_latency_mini_lab, compute_neuron_mini_lab, compute_quant_mini_lab,
-    compute_softmax_mini_lab, get_topic_content, QuantDataType,
+use std::collections::BTreeMap;
+
+use dungeon_core::{
+    labs_engine::{
+        normalize_lab_id, param_map_from_value, SandboxKind, SandboxState, SliderLabKind,
+        SliderLabState,
+    },
+    spellbook::get_topic_content,
 };
-use egui::{Context, Ui};
+use dungeon_data::content::{ContentReference, ReferenceLevel};
+use egui::{Context, Stroke, Ui};
 
 use crate::{
     app::App,
     audio::SfxKind,
     ui::{
+        dialogs::{interactive_engines, slider_labs},
         sprites::{self, UiIcon},
         theme::{self, color, PixelBox},
     },
 };
 
-/// Nilai slider mini-lab (bertahan selama aplikasi jalan).
+/// State eksplorasi bebas untuk seluruh 12 slider lab + 7 predict sandbox
+/// (bertahan selama aplikasi berjalan, dibagi bersama antara `scroll.rs` dan `lesson.rs`).
+#[derive(Default)]
 pub struct ScrollUi {
-    // Neuron: z = w1·x1 + w2·x2 + b.
-    pub x1: f64,
-    pub x2: f64,
-    pub w1: f64,
-    pub w2: f64,
-    pub b: f64,
-    // Softmax: 3 skor.
-    pub s1: f64,
-    pub s2: f64,
-    pub s3: f64,
-    // Quant: jumlah parameter (juta), dtype, arena aktivasi, kapasitas.
-    pub quant_params_m: f64,
-    pub quant_int8: bool,
-    pub quant_arena_kb: f64,
-    pub quant_flash_kb: f64,
-    pub quant_ram_kb: f64,
-    // Latency: 4 tahap pipa (ms) + batas total.
-    pub lat_akuisisi: f64,
-    pub lat_pra: f64,
-    pub lat_inferensi: f64,
-    pub lat_kirim: f64,
-    pub lat_limit: f64,
-}
-
-impl Default for ScrollUi {
-    fn default() -> Self {
-        Self {
-            x1: 1.0,
-            x2: 0.5,
-            w1: 0.8,
-            w2: -0.6,
-            b: 0.1,
-            s1: 1.0,
-            s2: 2.0,
-            s3: 0.5,
-            quant_params_m: 1.0,
-            quant_int8: false,
-            quant_arena_kb: 50.0,
-            quant_flash_kb: 1024.0,
-            quant_ram_kb: 512.0,
-            lat_akuisisi: 20.0,
-            lat_pra: 15.0,
-            lat_inferensi: 40.0,
-            lat_kirim: 25.0,
-            lat_limit: 100.0,
-        }
-    }
+    pub slider_states: BTreeMap<String, SliderLabState>,
+    pub sandbox_states: BTreeMap<String, SandboxState>,
 }
 
 /// Gambar dialog scroll. Mengembalikan `true` bila dialog masih terbuka.
@@ -138,7 +102,7 @@ fn show_scroll_body(app: &mut App, ui: &mut Ui, topic_id: &str) {
     if !tc.topic.spell.formulas.is_empty() {
         egui::Frame::default()
             .fill(color::ABYSS)
-            .stroke(egui::Stroke::new(2.0, color::BORDER_LIGHT))
+            .stroke(Stroke::new(2.0, color::BORDER_LIGHT))
             .inner_margin(egui::Margin::same(8))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
@@ -184,478 +148,301 @@ fn show_scroll_body(app: &mut App, ui: &mut Ui, topic_id: &str) {
             .wrap(),
         );
     });
-    ui.add_space(4.0);
+    ui.add_space(6.0);
     if !tc.topic.references.is_empty() {
-        sprites::icon_pixel_label(ui, UiIcon::Sparkle, "REFERENSI", 10.0, color::GOLD);
-        for r in &tc.topic.references {
-            let text = match &r.url {
-                Some(url) => format!("• {} ({url})", r.label),
-                None => format!("• {}", r.label),
-            };
-            ui.add(egui::Label::new(theme::vt_text(&text, 18.0, color::CYAN)).wrap());
-        }
+        sprites::icon_pixel_label(
+            ui,
+            UiIcon::Sparkle,
+            "REFERENSI GRATIS TERVERIFIKASI",
+            10.0,
+            color::GOLD,
+        );
         ui.add_space(4.0);
+        for r in &tc.topic.references {
+            show_reference_item(ui, r);
+            ui.add_space(4.0);
+        }
+        ui.add_space(2.0);
     }
-    // Mini-lab interaktif (bila ada di topik ini).
+    // Mini-lab interaktif (mendukung seluruh 12 slider lab + 7 predict sandbox).
     if let Some(kind) = tc.topic.mini_lab.as_deref() {
         show_mini_lab_inline(kind, &mut app.scroll, ui);
     }
 }
 
-/// Render mini-lab interaktif secara inline (dipakai bersama oleh `scroll.rs`
-/// dan halaman Rumus di `lesson.rs`). Mendukung: `neuron`, `softmax`,
-/// `quant`, dan `latency`.
-pub fn show_mini_lab_inline(kind: &str, scroll: &mut ScrollUi, ui: &mut Ui) {
-    match kind.trim().to_ascii_lowercase().as_str() {
-        "neuron" => show_lab_neuron(scroll, ui),
-        "softmax" => show_lab_softmax(scroll, ui),
-        "quant" => show_lab_quant(scroll, ui),
-        "latency" => show_lab_latency(scroll, ui),
-        _ => {}
+/// Tampilkan satu entri referensi belajar gratis dengan lencana tingkat
+/// (`Pemula` hijau / `Lanjutan` emas) yang bebas overflow pada layar 320–360 dp.
+/// Dipakai bersama oleh `scroll.rs` dan `lesson.rs`.
+pub fn show_reference_item(ui: &mut Ui, r: &ContentReference) {
+    egui::Frame::default()
+        .fill(color::ABYSS)
+        .stroke(Stroke::new(1.5, color::BORDER_LIGHT))
+        .inner_margin(egui::Margin::same(8))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            if let Some(level) = r.level {
+                let (badge_label, bg, fg) = match level {
+                    ReferenceLevel::Pemula => ("PEMULA", color::GREEN_BOX_BG, color::GREEN),
+                    ReferenceLevel::Lanjutan => ("LANJUTAN", color::GOLD_BOX_BG, color::GOLD),
+                };
+                egui::Frame::default()
+                    .fill(bg)
+                    .stroke(Stroke::new(1.5, fg))
+                    .inner_margin(egui::Margin::symmetric(6, 2))
+                    .show(ui, |ui| {
+                        ui.label(theme::pixel_text(badge_label, 8.0, fg));
+                    });
+                ui.add_space(3.0);
+            }
+            ui.add(egui::Label::new(theme::vt_text(&r.label, 18.5, color::CREAM)).wrap());
+            if let Some(url) = r.url.as_deref() {
+                let trimmed = url.trim();
+                if !trimmed.is_empty() {
+                    ui.add_space(2.0);
+                    ui.add(egui::Label::new(theme::mono_text(trimmed, 11.5, color::CYAN)).wrap());
+                }
+            }
+        });
+}
+
+/// Memeriksa apakah string `raw` mengenali salah satu dari 12 `SliderLabKind`
+/// (mengikuti aturan alias `dungeon_core::labs_engine::normalize_lab_id`,
+/// namun mengembalikan `None` untuk string kosong / tak dikenal).
+pub fn try_resolve_slider_lab_kind(raw: &str) -> Option<SliderLabKind> {
+    let clean: String = raw
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '_' && *c != '-')
+        .collect();
+    if clean.is_empty() {
+        return None;
+    }
+    let known = clean.contains("neuron")
+        || clean.contains("relu")
+        || clean.contains("sigmoid")
+        || clean.contains("softmax")
+        || clean.contains("quant")
+        || clean.contains("latency")
+        || clean.contains("latensi")
+        || clean.contains("explog")
+        || clean.contains("log")
+        || clean.contains("exp")
+        || clean.contains("svd")
+        || clean.contains("rank")
+        || clean.contains("grad")
+        || clean.contains("overfit")
+        || clean.contains("reg")
+        || clean.contains("earlystop")
+        || clean.contains("lora")
+        || clean.contains("qlora")
+        || clean.contains("vram")
+        || clean.contains("rl")
+        || clean.contains("slime")
+        || clean.contains("grid")
+        || clean.contains("diffus")
+        || clean.contains("denois")
+        || clean.contains("sampl")
+        || clean.contains("temp")
+        || clean.contains("llm");
+    if known {
+        Some(normalize_lab_id(raw))
+    } else {
+        None
     }
 }
 
-fn lab_header(ui: &mut Ui, title: &str) {
-    ui.add_space(4.0);
-    sprites::icon_pixel_label(ui, UiIcon::Flask, title, 10.5, color::GOLD);
-    ui.add(
-        egui::Label::new(theme::vt_text(
-            "Eksperimen bebas (Tanpa XP · Tidak menghalangi progres)",
-            17.5,
-            color::MUTED,
-        ))
-        .wrap(),
-    );
+/// Render mini-lab interaktif secara inline (dipakai bersama oleh `scroll.rs`
+/// dan halaman Rumus di `lesson.rs`). Mendukung SELURUH **12 `SliderLabKind`**
+/// dan **7 `SandboxKind`** dalam mode eksplorasi bebas.
+pub fn show_mini_lab_inline(kind: &str, scroll: &mut ScrollUi, ui: &mut Ui) {
+    show_mini_lab_inline_with_config(kind, None, None, scroll, ui);
 }
 
-/// Slider piksel ringkas ramah sentuh seluler: label + nilai aktif pada satu baris
-/// diikuti `theme::pixel_slider` agar formula & output mini-lab tetap terlihat
-/// di layar potret 360×780 tanpa tertimbun kontrol tebal.
-fn touch_slider(
+/// Render mini-lab atau `LessonVisual::InteractiveLab` dengan judul/konfigurasi
+/// opsional untuk seluruh 12 slider lab + 7 predict sandbox.
+pub fn show_mini_lab_inline_with_config(
+    kind: &str,
+    title: Option<&str>,
+    config: Option<&serde_json::Value>,
+    scroll: &mut ScrollUi,
     ui: &mut Ui,
-    label: &str,
-    val: &mut f64,
-    range: std::ops::RangeInclusive<f64>,
-    step: f64,
-    value_text: &str,
 ) {
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.horizontal(|ui| {
-            ui.label(theme::vt_text(label, 18.0, color::CREAM));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(theme::mono_text(value_text, 13.5, color::GOLD));
-            });
-        });
-        theme::pixel_slider(ui, val, range, Some(step));
-    });
-    ui.add_space(2.0);
-}
+    let custom_title = title.map(str::trim).filter(|s| !s.is_empty());
+    let cfg_map = param_map_from_value(config);
 
-/// Warna & teks bar kapasitas (hijau saat muat, merah tegas saat melebihi batas).
-fn capacity_bar_style(used: f64, limit: f64, fits: bool, overflow_prefix: &str) -> (f32, egui::Color32, String) {
-    let pct = if limit > 0.0 {
-        (used / limit) * 100.0
-    } else {
-        100.0
-    };
-    let ratio = (pct / 100.0).clamp(0.0, 1.0) as f32;
-    let fill = if fits { color::GREEN } else { color::RED };
-    let label = if fits {
-        format!("{pct:.0}%")
-    } else {
-        format!("{overflow_prefix} {pct:.0}%")
-    };
-    (ratio, fill, label)
-}
-
-fn show_lab_neuron(scroll: &mut ScrollUi, ui: &mut Ui) {
-    lab_header(ui, "MINI-LAB: NEURON");
-    theme::pixel_box(ui, PixelBox::Normal, |ui| {
-        let mut sliders = [
-            ("Input x1", &mut scroll.x1),
-            ("Input x2", &mut scroll.x2),
-            ("Bobot w1", &mut scroll.w1),
-            ("Bobot w2", &mut scroll.w2),
-            ("Bias b", &mut scroll.b),
-        ];
-        for (label, val) in &mut sliders {
-            let formatted = format!("{:.1}", **val);
-            touch_slider(ui, label, val, -2.0..=2.0, 0.1, &formatted);
-        }
-        let res = compute_neuron_mini_lab(scroll.x1, scroll.x2, scroll.w1, scroll.w2, scroll.b);
-        ui.add_space(4.0);
-        egui::Frame::default()
-            .fill(color::ABYSS)
-            .stroke(egui::Stroke::new(1.5, color::BORDER_LIGHT))
-            .inner_margin(egui::Margin::same(8))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.add(
-                    egui::Label::new(theme::mono_text(
-                        &format!("z = w1·x1 + w2·x2 + b = {:.3}", res.z),
-                        13.5,
-                        color::GOLD,
-                    ))
-                    .wrap(),
-                );
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(theme::mono_text(
-                        &format!("ReLU(z) = {:.3}", res.relu),
-                        13.5,
-                        color::GREEN,
-                    ));
-                    ui.label(theme::mono_text("·", 13.5, color::MUTED));
-                    ui.label(theme::mono_text(
-                        &format!("sig(z) = {:.3}", res.sigmoid),
-                        13.5,
-                        color::CYAN,
-                    ));
-                });
-                ui.add_space(4.0);
-                theme::colored_bar(
-                    ui,
-                    res.sigmoid as f32,
-                    color::CYAN,
-                    &format!("sigmoid {:.0}%", res.sigmoid * 100.0),
-                );
-            });
-    });
-}
-
-fn show_lab_softmax(scroll: &mut ScrollUi, ui: &mut Ui) {
-    lab_header(ui, "MINI-LAB: SOFTMAX");
-    theme::pixel_box(ui, PixelBox::Normal, |ui| {
-        let mut scores = [
-            ("Skor s1", &mut scroll.s1),
-            ("Skor s2", &mut scroll.s2),
-            ("Skor s3", &mut scroll.s3),
-        ];
-        for (label, val) in &mut scores {
-            let formatted = format!("{:.1}", **val);
-            touch_slider(ui, label, val, -5.0..=5.0, 0.5, &formatted);
-        }
-        let res = compute_softmax_mini_lab(scroll.s1, scroll.s2, scroll.s3);
-        ui.add_space(4.0);
-        egui::Frame::default()
-            .fill(color::ABYSS)
-            .stroke(egui::Stroke::new(1.5, color::BORDER_LIGHT))
-            .inner_margin(egui::Margin::same(8))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.add(
-                    egui::Label::new(theme::mono_text(
-                        "softmax(s_i) = e^s_i / Σ e^s_j",
-                        13.5,
-                        color::GOLD,
-                    ))
-                    .wrap(),
-                );
-                ui.add_space(3.0);
-                let bar_colors = [color::CYAN, color::GOLD, color::GREEN];
-                for (i, p) in res.probabilities.iter().enumerate() {
-                    ui.label(theme::mono_text(
-                        &format!("p{} = {:.3} ({:.1}%)", i + 1, p, p * 100.0),
-                        13.0,
-                        color::CREAM,
-                    ));
-                    theme::colored_bar(
-                        ui,
-                        *p as f32,
-                        bar_colors[i % bar_colors.len()],
-                        &format!("{:.1}%", p * 100.0),
-                    );
-                    ui.add_space(2.0);
-                }
-                sprites::icon_label(
-                    ui,
-                    UiIcon::Check,
-                    &format!("Jumlah bobot = {:.3}", res.sum),
-                    18.5,
-                    color::GREEN,
-                );
-            });
-    });
-}
-
-fn show_lab_quant(scroll: &mut ScrollUi, ui: &mut Ui) {
-    lab_header(ui, "MINI-LAB: KUANTISASI");
-    theme::pixel_box(ui, PixelBox::Normal, |ui| {
-        let params_text = format!("{:.1} juta", scroll.quant_params_m);
-        touch_slider(
-            ui,
-            "Jumlah parameter",
-            &mut scroll.quant_params_m,
-            0.1..=10.0,
-            0.1,
-            &params_text,
-        );
-
-        ui.label(theme::vt_text("Tipe bobot (dtype):", 18.0, color::CREAM));
-        ui.horizontal_wrapped(|ui| {
-            let f32_on = !scroll.quant_int8;
-            if theme::pixel_icon_chip(
-                ui,
-                if f32_on { UiIcon::Check } else { UiIcon::Flask },
-                "float32 (4 B)",
-                f32_on,
-            )
-            .clicked()
-            {
-                scroll.quant_int8 = false;
-            }
-            if theme::pixel_icon_chip(
-                ui,
-                if scroll.quant_int8 {
-                    UiIcon::Check
-                } else {
-                    UiIcon::Flask
-                },
-                "int8 (1 B)",
-                scroll.quant_int8,
-            )
-            .clicked()
-            {
-                scroll.quant_int8 = true;
-            }
-        });
-        ui.add_space(4.0);
-
-        let arena_text = format!("{:.0} KB", scroll.quant_arena_kb);
-        touch_slider(
-            ui,
-            "Arena aktivasi RAM",
-            &mut scroll.quant_arena_kb,
-            0.0..=200.0,
-            5.0,
-            &arena_text,
-        );
-        let flash_text = format!("{:.0} KB", scroll.quant_flash_kb);
-        touch_slider(
-            ui,
-            "Kapasitas Flash",
-            &mut scroll.quant_flash_kb,
-            128.0..=4096.0,
-            128.0,
-            &flash_text,
-        );
-        let ram_text = format!("{:.0} KB", scroll.quant_ram_kb);
-        touch_slider(
-            ui,
-            "Kapasitas RAM",
-            &mut scroll.quant_ram_kb,
-            64.0..=1024.0,
-            64.0,
-            &ram_text,
-        );
-
-        let dtype = if scroll.quant_int8 {
-            QuantDataType::Int8
+    // 1. Cek 7 Predict Sandbox terlebih dahulu (agar nama seperti `regression-mse`
+    //    tidak tertangkap oleh alias `reg` pada slider lab `overfit`).
+    if let Some(sb_kind) = SandboxKind::parse(kind) {
+        let key = if config.is_some() || custom_title.is_some() {
+            format!("cfg:{}:{}", sb_kind.as_str(), custom_title.unwrap_or(""))
         } else {
-            QuantDataType::Float32
+            sb_kind.as_str().to_string()
         };
-        let parameter_count = scroll.quant_params_m * 1_000_000.0;
-        let res = compute_quant_mini_lab(
-            parameter_count,
-            dtype,
-            scroll.quant_flash_kb,
-            scroll.quant_ram_kb,
-            scroll.quant_arena_kb,
-        );
-
-        ui.add_space(4.0);
-        egui::Frame::default()
-            .fill(color::ABYSS)
-            .stroke(egui::Stroke::new(1.5, color::BORDER_LIGHT))
-            .inner_margin(egui::Margin::same(8))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.add(
-                    egui::Label::new(theme::mono_text(
-                        &format!(
-                            "Ukuran model: {:.0} KB ({} B/param, 1 KB = 1000 B)",
-                            res.model_size_kb, res.bytes_per_parameter
-                        ),
-                        13.0,
-                        color::CYAN,
-                    ))
-                    .wrap(),
-                );
-                ui.add_space(4.0);
-
-                let (flash_ratio, flash_bar_col, flash_bar_label) = capacity_bar_style(
-                    res.model_size_kb,
-                    scroll.quant_flash_kb,
-                    res.fits_in_flash,
-                    "PENUH",
-                );
-                sprites::icon_label(
-                    ui,
-                    if res.fits_in_flash {
-                        UiIcon::Check
-                    } else {
-                        UiIcon::Cross
-                    },
-                    &format!(
-                        "FLASH: {:.0} / {:.0} KB — {}",
-                        res.model_size_kb, scroll.quant_flash_kb, res.flash_status
-                    ),
-                    18.5,
-                    if res.fits_in_flash {
-                        color::GREEN
-                    } else {
-                        color::RED
-                    },
-                );
-                theme::colored_bar(ui, flash_ratio, flash_bar_col, &flash_bar_label);
-                ui.add_space(4.0);
-
-                let (ram_ratio, ram_bar_col, ram_bar_label) = capacity_bar_style(
-                    scroll.quant_arena_kb,
-                    scroll.quant_ram_kb,
-                    res.fits_in_ram,
-                    "PENUH",
-                );
-                sprites::icon_label(
-                    ui,
-                    if res.fits_in_ram {
-                        UiIcon::Check
-                    } else {
-                        UiIcon::Cross
-                    },
-                    &format!(
-                        "RAM: {:.0} / {:.0} KB — {}",
-                        scroll.quant_arena_kb, scroll.quant_ram_kb, res.ram_status
-                    ),
-                    18.5,
-                    if res.fits_in_ram {
-                        color::GREEN
-                    } else {
-                        color::RED
-                    },
-                );
-                theme::colored_bar(ui, ram_ratio, ram_bar_col, &ram_bar_label);
+        let state = scroll
+            .sandbox_states
+            .entry(key)
+            .or_insert_with(|| {
+                SandboxState::from_activity(sb_kind, cfg_map, custom_title.unwrap_or(""))
             });
-    });
-}
+        ui.push_id(("inline_sandbox", sb_kind.as_str(), custom_title.unwrap_or("")), |ui| {
+            ui.add_space(4.0);
+            if let Some(t) = custom_title {
+                sprites::icon_pixel_label(ui, UiIcon::Flask, t, 10.0, color::GOLD);
+            }
+            ui.add(
+                egui::Label::new(theme::vt_text(
+                    "Eksperimen bebas (Tanpa XP · Tidak menghalangi progres)",
+                    17.0,
+                    color::MUTED,
+                ))
+                .wrap(),
+            );
+            ui.add_space(4.0);
+            theme::pixel_box(ui, PixelBox::Normal, |ui| {
+                interactive_engines::show_sandbox_free_explore(ui, state);
+            });
+        });
+        return;
+    }
 
-fn show_lab_latency(scroll: &mut ScrollUi, ui: &mut Ui) {
-    lab_header(ui, "MINI-LAB: ANGGARAN LATENSI");
-    theme::pixel_box(ui, PixelBox::Normal, |ui| {
-        let mut stages = [
-            ("Akuisisi", &mut scroll.lat_akuisisi),
-            ("Pra-pemrosesan", &mut scroll.lat_pra),
-            ("Inferensi", &mut scroll.lat_inferensi),
-            ("Pengiriman", &mut scroll.lat_kirim),
-        ];
-        for (label, val) in &mut stages {
-            let formatted = format!("{:.0} ms", **val);
-            touch_slider(ui, label, val, 0.0..=200.0, 5.0, &formatted);
+    // 2. Cek seluruh 12 Slider Lab (canonical id & alias v2.1.0).
+    if let Some(sl_kind) = try_resolve_slider_lab_kind(kind) {
+        let key = if config.is_some() || custom_title.is_some() {
+            format!("cfg:{}:{}", sl_kind.as_str(), custom_title.unwrap_or(""))
+        } else {
+            sl_kind.as_str().to_string()
+        };
+        let state = scroll
+            .slider_states
+            .entry(key)
+            .or_insert_with(|| {
+                SliderLabState::from_activity(sl_kind.as_str(), cfg_map, custom_title.unwrap_or(""))
+            });
+        if let Some(t) = custom_title {
+            ui.add_space(4.0);
+            sprites::icon_pixel_label(ui, UiIcon::Sparkle, t, 9.5, color::CYAN);
         }
-        let limit_text = format!("{:.0} ms", scroll.lat_limit);
-        touch_slider(
-            ui,
-            "Batas total",
-            &mut scroll.lat_limit,
-            50.0..=500.0,
-            10.0,
-            &limit_text,
-        );
-
-        let res = compute_latency_mini_lab(
-            scroll.lat_akuisisi,
-            scroll.lat_pra,
-            scroll.lat_inferensi,
-            scroll.lat_kirim,
-            scroll.lat_limit,
-        );
-        let (ratio, bar_col, bar_label) =
-            capacity_bar_style(res.total_ms, res.limit_ms, res.within_budget, "LEWAT");
-        ui.add_space(4.0);
-        egui::Frame::default()
-            .fill(color::ABYSS)
-            .stroke(egui::Stroke::new(1.5, color::BORDER_LIGHT))
-            .inner_margin(egui::Margin::same(8))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                sprites::icon_label(
-                    ui,
-                    if res.within_budget {
-                        UiIcon::Check
-                    } else {
-                        UiIcon::Cross
-                    },
-                    &format!(
-                        "Total: {:.0} ms / batas {:.0} ms ({})",
-                        res.total_ms, res.limit_ms, res.status_text
-                    ),
-                    19.0,
-                    if res.within_budget {
-                        color::GREEN
-                    } else {
-                        color::RED
-                    },
-                );
-                theme::colored_bar(ui, ratio, bar_col, &bar_label);
-            });
-    });
+        slider_labs::show_slider_lab_free_explore(ui, state);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn quant_lab_uses_decimal_kb_parity_with_core() {
-        let s = ScrollUi::default();
-        // 1.0M params * 4 bytes (float32) / 1000.0 = 4000.0 KB (v2 spec 1 KB = 1000 B)
-        let res = compute_quant_mini_lab(
-            s.quant_params_m * 1_000_000.0,
-            QuantDataType::Float32,
-            s.quant_flash_kb,
-            s.quant_ram_kb,
-            s.quant_arena_kb,
+    fn assert_no_horizontal_overflow(
+        shapes: &[egui::epaint::ClippedShape],
+        screen_w: f32,
+        label: &str,
+    ) {
+        fn walk(shape: &egui::Shape, screen_w: f32, errs: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Vec(v) => {
+                    for s in v {
+                        walk(s, screen_w, errs);
+                    }
+                }
+                egui::Shape::Text(ts) => {
+                    let r = ts.visual_bounding_rect();
+                    if r.width() > 0.5 && (r.left() < -1.0 || r.right() > screen_w + 1.0) {
+                        errs.push(format!(
+                            "{:?} rect=[{:.1}..{:.1}]",
+                            ts.galley.text(),
+                            r.left(),
+                            r.right()
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut errs = Vec::new();
+        for cs in shapes {
+            walk(&cs.shape, screen_w, &mut errs);
+        }
+        assert!(
+            errs.is_empty(),
+            "{label} had horizontal overflow at {screen_w}dp:\n{}",
+            errs.join("\n")
         );
-        assert!((res.model_size_kb - 4000.0).abs() < 1e-6);
-        assert!(!res.fits_in_flash);
-        assert!(res.fits_in_ram);
-        let (flash_ratio, flash_col, flash_lbl) =
-            capacity_bar_style(res.model_size_kb, s.quant_flash_kb, res.fits_in_flash, "PENUH");
-        assert!((flash_ratio - 1.0).abs() < 1e-6);
-        assert_eq!(flash_col, color::RED, "overflowing flash must use RED bar");
-        assert!(flash_lbl.contains("PENUH"));
-        let (_, ram_col, _) =
-            capacity_bar_style(s.quant_arena_kb, s.quant_ram_kb, res.fits_in_ram, "PENUH");
-        assert_eq!(ram_col, color::GREEN, "fitting RAM must use GREEN bar");
     }
 
     #[test]
-    fn scroll_and_all_four_mini_labs_render_cleanly_at_360dp() {
+    fn resolves_all_12_slider_labs_and_7_sandboxes_without_collision() {
+        for kind in SliderLabKind::ALL {
+            assert!(
+                SandboxKind::parse(kind.as_str()).is_none(),
+                "slider lab {} must not collide with SandboxKind",
+                kind.as_str()
+            );
+            assert_eq!(try_resolve_slider_lab_kind(kind.as_str()), Some(kind));
+        }
+        for kind in SandboxKind::ALL {
+            assert_eq!(SandboxKind::parse(kind.as_str()), Some(kind));
+        }
+        assert!(try_resolve_slider_lab_kind("").is_none());
+        assert!(try_resolve_slider_lab_kind("unknown_xyz_lab").is_none());
+    }
+
+    #[test]
+    fn scroll_and_all_19_inline_labs_render_cleanly_at_320dp_and_360dp() {
         let ctx = Context::default();
         theme::install_theme(&ctx);
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(360.0, 640.0),
-            )),
-            ..Default::default()
-        };
-        let mut app = App::new();
-        app.set_safe_insets(32.0, 24.0);
-        for topic_id in ["topic-1", "topic-12", "topic-16", "topic-19", "topic-20"] {
-            let mut out = ctx.run_ui(input.clone(), |ui| {
-                assert!(show_scroll(&mut app, ui.ctx(), topic_id));
-            });
-            out.textures_delta.clear();
+
+        for width in [320.0_f32, 360.0_f32] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 780.0),
+                )),
+                ..Default::default()
+            };
+            let mut app = App::new();
+            app.set_safe_insets(32.0, 24.0);
+
+            // Topik lintas lantai inti (1–5) + Lantai 7 DLC (termasuk semua mini-lab & referensi Pemula/Lanjutan).
+            for topic_id in [
+                "topic-1", "topic-12", "topic-16", "topic-19", "topic-20", "topic-29", "topic-30",
+                "topic-32", "topic-33", "topic-34",
+            ] {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    assert!(show_scroll(&mut app, ui.ctx(), topic_id));
+                });
+                out.textures_delta.clear();
+                assert_no_horizontal_overflow(&out.shapes, width, &format!("scroll {topic_id}"));
+            }
+
+            // Seluruh 12 slider lab + 7 predict sandbox via show_mini_lab_inline.
+            let mut scroll_ui = ScrollUi::default();
+            for kind in SliderLabKind::ALL {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        show_mini_lab_inline(kind.as_str(), &mut scroll_ui, ui);
+                    });
+                });
+                out.textures_delta.clear();
+                assert_no_horizontal_overflow(
+                    &out.shapes,
+                    width,
+                    &format!("slider_free {}", kind.as_str()),
+                );
+            }
+            for kind in SandboxKind::ALL {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        show_mini_lab_inline(kind.as_str(), &mut scroll_ui, ui);
+                    });
+                });
+                out.textures_delta.clear();
+                assert_no_horizontal_overflow(
+                    &out.shapes,
+                    width,
+                    &format!("sandbox_free {}", kind.as_str()),
+                );
+            }
+            assert_eq!(scroll_ui.slider_states.len(), 12);
+            assert_eq!(scroll_ui.sandbox_states.len(), 7);
         }
-        let mut scroll_ui = ScrollUi::default();
-        let mut out = ctx.run_ui(input, |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                for kind in ["neuron", "softmax", "quant", "latency"] {
-                    show_mini_lab_inline(kind, &mut scroll_ui, ui);
-                }
-            });
-        });
-        out.textures_delta.clear();
     }
 }

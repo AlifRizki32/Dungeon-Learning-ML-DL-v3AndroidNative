@@ -11,6 +11,7 @@
 //! - Satuan: egui memakai point; di Android `pixels_per_point` = faktor densitas layar,
 //!   jadi 1 point ≈ 1 dp. Target sentuh minimum 48 dp = 48 point (lihat `TOUCH_MIN`).
 
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use egui::{
@@ -68,6 +69,8 @@ pub mod color {
     pub const CYAN: Color32 = Color32::from_rgb(0x3a, 0xc5, 0xeb);
     /// `#9b5de5`
     pub const PURPLE: Color32 = Color32::from_rgb(0x9b, 0x5d, 0xe5);
+    /// `#c084fc` (`--accent-purple` v2 `pixel.css`, aksen Sayap GenAI Lantai 7 DLC)
+    pub const PURPLE_LIGHT: Color32 = Color32::from_rgb(0xc0, 0x84, 0xfc);
     /// `#fb923c` (aksen oranye Lantai 5, dari DungeonMap v2)
     pub const ORANGE: Color32 = Color32::from_rgb(0xfb, 0x92, 0x3c);
     /// Varian latar pixel-box gold `#241b2f`
@@ -76,6 +79,10 @@ pub mod color {
     pub const RED_BOX_BG: Color32 = Color32::from_rgb(0x29, 0x13, 0x24);
     /// Varian latar pixel-box green `#132924`
     pub const GREEN_BOX_BG: Color32 = Color32::from_rgb(0x13, 0x29, 0x24);
+    /// Varian latar pixel-box cyan `#121e33` (Daily Micro-Quests & kartu GenAI)
+    pub const CYAN_BOX_BG: Color32 = Color32::from_rgb(0x12, 0x1e, 0x33);
+    /// Varian latar pixel-box purple `#21153b` (kartu ekspansi Lantai 7 DLC)
+    pub const PURPLE_BOX_BG: Color32 = Color32::from_rgb(0x21, 0x15, 0x3b);
 }
 
 /// Nama keluarga font kustom (dipakai sebagai `FontFamily::Name`).
@@ -347,25 +354,94 @@ pub fn apply_reading_font(ctx: &Context, mode: ReadingFont) {
     });
 }
 
+/// Kode poin Unicode yang belum tercakup di keempat font lokal terbundel
+/// (`PressStart2P`, `VT323`, `PlusJakartaSans`, `DejaVuSansMono`), seluruhnya
+/// muncul pada aset Floor 7 DLC (`dlc.content.json`, `lessons/dlc.lessons.json`).
+#[inline]
+fn needs_display_sanitization(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{226A}' | '\u{1F525}' | '\u{1F9D9}' | '\u{200D}' | '\u{FE0F}'
+    )
+}
+
+/// Bersihkan 5 kode poin tak-tergambar (`≪`, `🔥`, `🧙`, ZWJ `U+200D`, VS-16
+/// `U+FE0F`) dari teks tampilan sebelum diserahkan ke `egui`/`epaint`, sehingga
+/// seluruh konten JSON (termasuk rumus & grafik BPE Lantai 7 DLC) 100% bebas
+/// kotak tahu `□` tanpa menambah beban ukuran font APK.
+///
+/// Jalur cepat mengembalikan `Cow::Borrowed(text)` tanpa alokasi apa pun bila
+/// tidak ada satu pun dari 5 kode poin tersebut di dalam `text`.
+pub fn sanitize_display_text(text: &str) -> Cow<'_, str> {
+    if !text.chars().any(needs_display_sanitization) {
+        return Cow::Borrowed(text);
+    }
+
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(after) = rest
+            .strip_prefix("🔥🧙\u{200d}♂\u{fe0f}")
+            .or_else(|| rest.strip_prefix("🔥🧙\u{200d}♂"))
+        {
+            out.push_str("[Emoji Api+Penyihir]");
+            rest = after;
+            continue;
+        }
+
+        let mut chars = rest.chars();
+        if let Some(ch) = chars.next() {
+            match ch {
+                '\u{226A}' => out.push_str("<<"),
+                '\u{1F525}' => out.push_str("[Api]"),
+                '\u{1F9D9}' => out.push_str("[Penyihir]"),
+                '\u{200D}' | '\u{FE0F}' => {}
+                other => out.push(other),
+            }
+            rest = chars.as_str();
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// Tinggi baris standar untuk font piksel `PressStart2P` agar judul yang
+/// terbungkus 2–4 baris memiliki celah vertikal lega dan tidak saling menyentuh.
+#[inline]
+pub fn pixel_line_height(size: f32) -> f32 {
+    (size * 1.45).round()
+}
+
 /// Teks judul piksel (`PressStart2P` + fallback PlusJakartaSans & DejaVuSansMono).
+///
+/// Menambahkan `line_height` lega (`(size * 1.45).round()`) untuk judul yang
+/// berpotensi membungkus ke 2–4 baris, sambil membiarkan lencana/kata pendek
+/// satu baris (`<= 8` karakter tanpa baris baru) tetap ringkas.
 pub fn pixel_text(text: &str, size: f32, color: Color32) -> RichText {
-    RichText::new(text)
+    let clean = sanitize_display_text(text);
+    let needs_multiline_leading = clean.contains('\n') || clean.chars().count() > 8;
+    let rt = RichText::new(clean)
         .font(FontId::new(size, FontFamily::Name(FONT_PIXEL.into())))
-        .color(color)
+        .color(color);
+    if needs_multiline_leading {
+        rt.line_height(Some(pixel_line_height(size)))
+    } else {
+        rt
+    }
 }
 
 /// Teks isi utama (mengikuti `ReadingFont` aktif agar seluruh layar otomatis
 /// mendukung toggle Comfortable/Retro; ukuran `size` memakai skala VT323 v2
 /// 18–26 pt dan otomatis dinormalisasi ke dp nyaman saat `Comfortable`).
 pub fn vt_text(text: &str, size: f32, color: Color32) -> RichText {
+    let clean = sanitize_display_text(text);
     match current_reading_font() {
-        ReadingFont::Comfortable => RichText::new(text)
+        ReadingFont::Comfortable => RichText::new(clean)
             .font(FontId::new(
                 snap_half_pt(size * VT_TO_READABLE_SCALE).max(11.0),
                 FontFamily::Name(FONT_READABLE.into()),
             ))
             .color(color),
-        ReadingFont::Retro => RichText::new(text)
+        ReadingFont::Retro => RichText::new(clean)
             .font(FontId::new(size, FontFamily::Name(FONT_VT.into())))
             .color(color),
     }
@@ -373,7 +449,7 @@ pub fn vt_text(text: &str, size: f32, color: Color32) -> RichText {
 
 /// Teks baca nyaman (`PlusJakartaSans` + fallback matematika), ukuran langsung dalam dp.
 pub fn readable_text(text: &str, size: f32, color: Color32) -> RichText {
-    RichText::new(text)
+    RichText::new(sanitize_display_text(text))
         .font(FontId::new(size, FontFamily::Name(FONT_READABLE.into())))
         .color(color)
 }
@@ -381,7 +457,7 @@ pub fn readable_text(text: &str, size: f32, color: Color32) -> RichText {
 /// Teks retro eksplisit (`VT323` + fallback PlusJakartaSans & matematika), selalu
 /// memakai VT323 terlepas dari `ReadingFont`.
 pub fn retro_text(text: &str, size: f32, color: Color32) -> RichText {
-    RichText::new(text)
+    RichText::new(sanitize_display_text(text))
         .font(FontId::new(size, FontFamily::Name(FONT_VT.into())))
         .color(color)
 }
@@ -394,7 +470,7 @@ pub fn body_text(text: &str, size: f32, color: Color32) -> RichText {
         ReadingFont::Comfortable => size,
         ReadingFont::Retro => snap_half_pt(size * READABLE_TO_VT_SCALE),
     };
-    RichText::new(text)
+    RichText::new(sanitize_display_text(text))
         .font(FontId::new(effective, FontFamily::Proportional))
         .color(color)
 }
@@ -402,7 +478,7 @@ pub fn body_text(text: &str, size: f32, color: Color32) -> RichText {
 /// Teks monospace (`DejaVuSansMono` + fallback) untuk blok kode Python/PyTorch
 /// dan rumus sejajar.
 pub fn mono_text(text: &str, size: f32, color: Color32) -> RichText {
-    RichText::new(text)
+    RichText::new(sanitize_display_text(text))
         .font(FontId::new(size, FontFamily::Monospace))
         .color(color)
 }
@@ -421,7 +497,7 @@ fn active_button_font_id(vt_size: f32) -> FontId {
 /// Warna border standar `.pixel-box` autentik v2 (`#6d5db3`).
 const PIXEL_BOX_BORDER: Color32 = Color32::from_rgb(0x6d, 0x5d, 0xb3);
 
-/// Varian kotak piksel (`.pixel-box` + varian gold/red/green di pixel.css).
+/// Varian kotak piksel (`.pixel-box` + varian gold/red/green/cyan/purple v2.1.0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PixelBox {
     /// `.pixel-box`: panel `#1f193d`, border `#6d5db3`.
@@ -432,6 +508,12 @@ pub enum PixelBox {
     Red,
     /// `.pixel-box-green`: bg `#132924`, border hijau.
     Green,
+    /// Varian cyan v2.1.0 (Daily Micro-Quests, Review & aksen GenAI):
+    /// bg `#121e33`, border `#3ac5eb`.
+    Cyan,
+    /// Varian ungu v2.1.0 (kartu ekspansi Lantai 7 DLC "Sayap GenAI & Agen"):
+    /// bg `#21153b`, border `#c084fc`.
+    Purple,
 }
 
 impl PixelBox {
@@ -441,6 +523,8 @@ impl PixelBox {
             PixelBox::Gold => color::GOLD_BOX_BG,
             PixelBox::Red => color::RED_BOX_BG,
             PixelBox::Green => color::GREEN_BOX_BG,
+            PixelBox::Cyan => color::CYAN_BOX_BG,
+            PixelBox::Purple => color::PURPLE_BOX_BG,
         }
     }
 
@@ -450,6 +534,8 @@ impl PixelBox {
             PixelBox::Gold => color::GOLD,
             PixelBox::Red => color::RED,
             PixelBox::Green => color::GREEN,
+            PixelBox::Cyan => color::CYAN,
+            PixelBox::Purple => color::PURPLE_LIGHT,
         }
     }
 
@@ -459,6 +545,8 @@ impl PixelBox {
             PixelBox::Gold => Color32::from_rgb(0x52, 0x3d, 0x38),
             PixelBox::Red => Color32::from_rgb(0x52, 0x26, 0x42),
             PixelBox::Green => Color32::from_rgb(0x23, 0x4c, 0x41),
+            PixelBox::Cyan => Color32::from_rgb(0x1e, 0x3d, 0x5c),
+            PixelBox::Purple => Color32::from_rgb(0x45, 0x2a, 0x70),
         }
     }
 
@@ -467,6 +555,8 @@ impl PixelBox {
             PixelBox::Normal | PixelBox::Gold => color::PANEL_DARK,
             PixelBox::Red => Color32::from_rgb(0x18, 0x0b, 0x16),
             PixelBox::Green => Color32::from_rgb(0x0b, 0x1a, 0x17),
+            PixelBox::Cyan => Color32::from_rgb(0x0a, 0x12, 0x20),
+            PixelBox::Purple => Color32::from_rgb(0x14, 0x0b, 0x26),
         }
     }
 }
@@ -702,13 +792,20 @@ fn show_mobile_modal_internal<S>(
                         let title_max_w =
                             (inner_rect.width() - header_pad * 2.0 - TOUCH_MIN - title_gap)
                                 .max(80.0);
-                        let title_font = FontId::new(11.0, FontFamily::Name(FONT_PIXEL.into()));
-                        let title_galley = ui.painter().layout(
-                            title.to_owned(),
-                            title_font,
-                            color::GOLD,
-                            title_max_w,
+                        let title_size = 11.0_f32;
+                        let title_font =
+                            FontId::new(title_size, FontFamily::Name(FONT_PIXEL.into()));
+                        let mut title_job = egui::text::LayoutJob::single_section(
+                            sanitize_display_text(title).into_owned(),
+                            egui::TextFormat {
+                                font_id: title_font,
+                                color: color::GOLD,
+                                line_height: Some(pixel_line_height(title_size)),
+                                ..Default::default()
+                            },
                         );
+                        title_job.wrap.max_width = title_max_w;
+                        let title_galley = ui.painter().layout_job(title_job);
                         let header_content_h = title_galley.size().y.max(TOUCH_MIN);
                         let header_h = (header_content_h + header_pad * 2.0 + 2.0)
                             .min((inner_rect.height() * 0.35).max(TOUCH_MIN + 18.0));
@@ -1086,7 +1183,12 @@ fn render_pixel_button_internal(
     let galley = if label.is_empty() {
         None
     } else {
-        Some(ui.painter().layout(label.to_owned(), font_id, fg, max_text_w))
+        Some(ui.painter().layout(
+            sanitize_display_text(label).into_owned(),
+            font_id,
+            fg,
+            max_text_w,
+        ))
     };
 
     let text_w = galley.as_ref().map_or(0.0, |g| g.size().x);
@@ -1394,7 +1496,7 @@ pub fn pixel_icon_only_button(
     if tooltip.is_empty() {
         resp
     } else {
-        resp.on_hover_text(tooltip)
+        resp.on_hover_text(sanitize_display_text(tooltip).into_owned())
     }
 }
 
@@ -1444,6 +1546,7 @@ pub fn colored_bar(ui: &mut Ui, fraction: f32, fill_color: Color32, label: &str)
     );
 
     if !label.is_empty() {
+        let label = sanitize_display_text(label);
         let font = FontId::new(10.5, FontFamily::Name(FONT_PIXEL.into()));
         let outline = Color32::from_rgba_unmultiplied(0x08, 0x06, 0x12, 245);
         let center = rect.center();
@@ -1451,7 +1554,7 @@ pub fn colored_bar(ui: &mut Ui, fraction: f32, fill_color: Color32, label: &str)
             painter.text(
                 center + egui::vec2(dx, dy),
                 egui::Align2::CENTER_CENTER,
-                label,
+                label.as_ref(),
                 font.clone(),
                 outline,
             );
@@ -1459,7 +1562,7 @@ pub fn colored_bar(ui: &mut Ui, fraction: f32, fill_color: Color32, label: &str)
         painter.text(
             center,
             egui::Align2::CENTER_CENTER,
-            label,
+            label.as_ref(),
             font,
             color::CREAM,
         );
@@ -1781,28 +1884,66 @@ mod tests {
         let _guard = FONT_MODE_TEST_LOCK.lock().unwrap();
         let ctx = Context::default();
 
-        // Kumpulkan seluruh karakter non-kontrol dari seluruh JSON aset dungeon-data.
+        // Kumpulkan seluruh karakter non-kontrol dari seluruh JSON aset dungeon-data
+        // (termasuk Floor 7 DLC) setelah melewati `sanitize_display_text`.
         let mut all_chars = BTreeSet::new();
+        let mut json_file_count = 0usize;
         let assets_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../dungeon-data/assets");
-        fn collect_json_chars(dir: &std::path::Path, out: &mut BTreeSet<char>) {
-            for entry in std::fs::read_dir(dir).expect("read dungeon-data/assets") {
-                let path = entry.expect("dir entry").path();
-                if path.is_dir() {
-                    collect_json_chars(&path, out);
-                } else if path.extension().and_then(|s| s.to_str()) == Some("json") {
-                    let raw = std::fs::read_to_string(&path).expect("read json");
-                    for ch in raw.chars() {
+        fn collect_value_chars(val: &serde_json::Value, out: &mut BTreeSet<char>) {
+            match val {
+                serde_json::Value::String(s) => {
+                    for ch in sanitize_display_text(s).chars() {
                         if !ch.is_control() {
                             out.insert(ch);
                         }
                     }
                 }
+                serde_json::Value::Array(items) => {
+                    for item in items {
+                        collect_value_chars(item, out);
+                    }
+                }
+                serde_json::Value::Object(map) => {
+                    for v in map.values() {
+                        collect_value_chars(v, out);
+                    }
+                }
+                _ => {}
             }
         }
-        collect_json_chars(&assets_dir, &mut all_chars);
-        // Tambahkan seluruh karakter matematika/Yunani dari core & prompt.
-        for ch in "ΣΔαβγεηθλμσ←→↔▶▸∇∂∩⌊⌋ᵀᵢ⁰¹²³⁴⁸⁻ⁿ₂ₖ≤≥≠≈×÷·−—–…•°√∞ŷ✓✕✗✦↩".chars() {
+        fn collect_json_chars(
+            dir: &std::path::Path,
+            out: &mut BTreeSet<char>,
+            file_count: &mut usize,
+        ) {
+            for entry in std::fs::read_dir(dir).expect("read dungeon-data/assets") {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    collect_json_chars(&path, out, file_count);
+                } else if path.extension().and_then(|s| s.to_str()) == Some("json") {
+                    *file_count += 1;
+                    let raw = std::fs::read_to_string(&path).expect("read json");
+                    for ch in sanitize_display_text(&raw).chars() {
+                        if !ch.is_control() {
+                            out.insert(ch);
+                        }
+                    }
+                    let parsed: serde_json::Value =
+                        serde_json::from_str(&raw).expect("valid json asset");
+                    collect_value_chars(&parsed, out);
+                }
+            }
+        }
+        collect_json_chars(&assets_dir, &mut all_chars, &mut json_file_count);
+        assert!(
+            json_file_count >= 15,
+            "expected all 15 dungeon-data JSON files (incl. Floor 7 DLC), found {json_file_count}"
+        );
+        // Tambahkan seluruh karakter matematika/Yunani dari core, prompt, dan DLC.
+        for ch in "ΣΔαβγεηθλμσπ←→↔▶▸∇∂∩⌊⌋⌈⌉ᵀᵢ⁰¹²³⁴⁵⁸⁻ⁿ₁₂₃₄ₖ≤≥≠≈×÷·−—–…•°√∞ŷȳ‖∈♂✓✕✗✦↩"
+            .chars()
+        {
             all_chars.insert(ch);
         }
         assert!(all_chars.len() > 120, "expected full JSON character set");
@@ -1840,6 +1981,142 @@ mod tests {
         }
         // Kembalikan ke default Comfortable.
         ACTIVE_READING_FONT.store(ReadingFont::Comfortable.to_u8(), Ordering::Relaxed);
+    }
+
+    #[test]
+    fn sanitize_display_text_handles_floor7_dlc_glyphs_and_fast_path() {
+        let _guard = FONT_MODE_TEST_LOCK.lock().unwrap();
+
+        // Jalur cepat: tidak mengalokasikan bila 5 kode poin bermasalah tidak ada.
+        let clean_input = "y = γ·x̂ + β, Σ αᵢ ≤ ∞ (ȳ, π, ‖x‖, ⌈n/2⌉)";
+        let borrowed = sanitize_display_text(clean_input);
+        assert!(
+            matches!(borrowed, Cow::Borrowed(_)),
+            "clean text must stay Cow::Borrowed"
+        );
+        assert!(std::ptr::eq(borrowed.as_ref(), clean_input));
+
+        // 3 lokasi nyata di aset Floor 7 DLC (`dlc.content.json` & `dlc.lessons.json`).
+        let lora_formula = "r·(d + k) ≪ d·k";
+        let lora_clean = sanitize_display_text(lora_formula);
+        assert_eq!(lora_clean.as_ref(), "r·(d + k) << d·k");
+
+        let lora_lesson = "r × (baris + kolom) ≪ baris × kolom";
+        assert_eq!(
+            sanitize_display_text(lora_lesson).as_ref(),
+            "r × (baris + kolom) << baris × kolom"
+        );
+
+        let bpe_emoji_vs = "\"🔥🧙\u{200d}♂\u{fe0f}\"";
+        let bpe_clean = sanitize_display_text(bpe_emoji_vs);
+        assert_eq!(bpe_clean.as_ref(), "\"[Emoji Api+Penyihir]\"");
+
+        let bpe_emoji_no_vs = "🔥🧙\u{200d}♂";
+        assert_eq!(
+            sanitize_display_text(bpe_emoji_no_vs).as_ref(),
+            "[Emoji Api+Penyihir]"
+        );
+
+        // Penggantian individual & pembersihan ZWJ/VS-16 terpisah.
+        assert_eq!(
+            sanitize_display_text("Api 🔥 dan penyihir 🧙\u{200d}\u{fe0f}!").as_ref(),
+            "Api [Api] dan penyihir [Penyihir]!"
+        );
+
+        // Seluruh 6 pembangun RichText menyaring teks secara transparan.
+        assert_eq!(
+            pixel_text(lora_formula, 12.0, color::GOLD).text(),
+            "r·(d + k) << d·k"
+        );
+        assert_eq!(
+            vt_text(bpe_emoji_vs, 20.0, color::CREAM).text(),
+            "\"[Emoji Api+Penyihir]\""
+        );
+        assert_eq!(
+            readable_text(lora_formula, 16.0, color::CREAM).text(),
+            "r·(d + k) << d·k"
+        );
+        assert_eq!(
+            retro_text(bpe_emoji_vs, 20.0, color::CREAM).text(),
+            "\"[Emoji Api+Penyihir]\""
+        );
+        assert_eq!(
+            body_text(lora_formula, 16.0, color::CREAM).text(),
+            "r·(d + k) << d·k"
+        );
+        assert_eq!(
+            mono_text(bpe_emoji_vs, 14.0, color::CYAN).text(),
+            "\"[Emoji Api+Penyihir]\""
+        );
+
+        // Pastikan 100% karakter keluaran sanitizer tercakup oleh epaint di semua keluarga font.
+        let ctx = Context::default();
+        for mode in [ReadingFont::Comfortable, ReadingFont::Retro] {
+            install_theme_with_font(&ctx, mode);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.ctx().fonts_mut(|fonts| {
+                    for family in [
+                        FontFamily::Name(FONT_PIXEL.into()),
+                        FontFamily::Name(FONT_VT.into()),
+                        FontFamily::Name(FONT_READABLE.into()),
+                        FontFamily::Proportional,
+                        FontFamily::Monospace,
+                    ] {
+                        let font_id = FontId::new(16.0, family.clone());
+                        for sample in [lora_clean.as_ref(), bpe_clean.as_ref()] {
+                            for ch in sample.chars() {
+                                assert!(
+                                    fonts.has_glyph(&font_id, ch),
+                                    "mode {mode:?} family {family:?} missing sanitized glyph U+{:04X} ({ch})",
+                                    ch as u32
+                                );
+                            }
+                        }
+                    }
+                });
+            });
+            out.textures_delta.clear();
+        }
+        ACTIVE_READING_FONT.store(ReadingFont::Comfortable.to_u8(), Ordering::Relaxed);
+    }
+
+    #[test]
+    fn pixel_box_cyan_and_purple_render_cleanly() {
+        let _guard = FONT_MODE_TEST_LOCK.lock().unwrap();
+        assert_eq!(PixelBox::Cyan.bg(), Color32::from_rgb(0x12, 0x1e, 0x33));
+        assert_eq!(PixelBox::Cyan.border(), color::CYAN);
+        assert_eq!(PixelBox::Purple.bg(), Color32::from_rgb(0x21, 0x15, 0x3b));
+        assert_eq!(PixelBox::Purple.border(), Color32::from_rgb(0xc0, 0x84, 0xfc));
+
+        let ctx = Context::default();
+        install_theme(&ctx);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(360.0, 780.0),
+            )),
+            ..Default::default()
+        };
+        let mut max_right = 0.0_f32;
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                pixel_box(ui, PixelBox::Cyan, |ui| {
+                    ui.label(pixel_text("MISI HARIAN", 11.0, color::CYAN));
+                    ui.label(vt_text("Selesaikan 1 kuis harian.", 19.0, color::CREAM));
+                });
+                ui.add_space(8.0);
+                pixel_box(ui, PixelBox::Purple, |ui| {
+                    ui.label(pixel_text("SAYAP GENAI & AGEN", 11.0, color::PURPLE_LIGHT));
+                    ui.label(vt_text("r·(d + k) ≪ d·k — \"🔥🧙\u{200d}♂\u{fe0f}\"", 19.0, color::CREAM));
+                });
+                max_right = ui.min_rect().right();
+            });
+        });
+        out.textures_delta.clear();
+        assert!(
+            max_right <= 360.0,
+            "Cyan/Purple PixelBox must stay inside 360dp viewport, got {max_right}"
+        );
     }
 
     #[test]

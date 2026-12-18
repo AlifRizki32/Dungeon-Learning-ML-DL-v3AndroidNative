@@ -11,7 +11,9 @@ use dungeon_core::{
         calculate_projected_completion, get_campfire_stage, get_last8_weeks_buckets,
         get_week_start_date_key, StudySession, StudySessionSource,
     },
+    formulas::{get_display_streak_with_shield, is_streak_shield_available},
     reducer::Action,
+    spellbook::{get_active_relic_effects, get_tower_quest_by_id},
 };
 use egui::Ui;
 
@@ -23,6 +25,9 @@ use crate::{
         theme::{self, color, PixelBox},
     },
 };
+
+const MIN_WEEKLY_TARGET_HOURS: f64 = 1.0;
+const MAX_WEEKLY_TARGET_HOURS: f64 = 60.0;
 
 pub struct CampUi {
     pub duration_text: String,
@@ -115,12 +120,53 @@ pub fn show_camp(app: &mut App, ui: &mut Ui) {
     });
     ui.add_space(8.0);
 
-    // Target mingguan.
+    // Perisai Streak Mingguan (v2.1.0).
+    let relic_effects = get_active_relic_effects(&app.state.relics);
+    let display_streak = get_display_streak_with_shield(
+        app.state.streak,
+        app.state.last_active_date.as_deref(),
+        &today,
+        app.state.streak_shield.last_used_week.as_deref(),
+        relic_effects.streak_shield_enabled,
+    );
+    let shield_ready = is_streak_shield_available(
+        &today,
+        app.state.streak_shield.last_used_week.as_deref(),
+    );
+    theme::pixel_box(ui, PixelBox::Cyan, |ui| {
+        sprites::icon_pixel_label(ui, UiIcon::Shield, "PERISAI STREAK MINGGUAN", 11.0, color::CYAN);
+        ui.add_space(6.0);
+        ui.add(
+            egui::Label::new(theme::vt_text(
+                &format!("Streak aktif: {display_streak} hari"),
+                20.0,
+                color::GOLD,
+            ))
+            .wrap(),
+        );
+        ui.add_space(2.0);
+        let (status_label, status_color) = if shield_ready {
+            ("Status Perisai: Siap Dipakai", color::GREEN)
+        } else {
+            ("Status Perisai: Sudah Dipakai Minggu Ini", color::ORANGE)
+        };
+        ui.add(egui::Label::new(theme::vt_text(status_label, 19.0, status_color)).wrap());
+        ui.add_space(2.0);
+        let window_desc = if relic_effects.streak_shield_enabled {
+            "Jendela perlindungan: 2 hari jeda (Relik Perisai aktif · 1×/minggu)."
+        } else {
+            "Jendela perlindungan: 1 hari jeda (Standar · 1×/minggu)."
+        };
+        ui.add(egui::Label::new(theme::vt_text(window_desc, 18.5, color::CREAM)).wrap());
+    });
+    ui.add_space(8.0);
+
+    // Target mingguan (1–60 jam/minggu).
     theme::pixel_box(ui, PixelBox::Normal, |ui| {
         sprites::icon_pixel_label(ui, UiIcon::Fire, "TARGET MINGGUAN", 11.0, color::GOLD);
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
-            for hours in [3.0, 6.0, 9.0, 12.0] {
+            for hours in [3.0, 6.0, 9.0, 12.0, 20.0] {
                 let active = (app.state.weekly_target_hours - hours).abs() < 0.01;
                 if theme::pixel_chip(ui, &format!("{hours:.0} jam"), active).clicked() {
                     app.play_sfx(SfxKind::Click);
@@ -129,11 +175,43 @@ pub fn show_camp(app: &mut App, ui: &mut Ui) {
             }
         });
         ui.add_space(6.0);
-        ui.label(theme::vt_text(
-            "Bonus mingguan 50 XP otomatis diklaim saat target tercapai.",
-            19.0,
-            color::MUTED,
-        ));
+        let mut custom_hours = app
+            .state
+            .weekly_target_hours
+            .clamp(MIN_WEEKLY_TARGET_HOURS, MAX_WEEKLY_TARGET_HOURS)
+            .round();
+        ui.add(
+            egui::Label::new(theme::vt_text(
+                &format!(
+                    "Atur bebas ({:.0}–{:.0} jam/minggu): {:.0} jam",
+                    MIN_WEEKLY_TARGET_HOURS, MAX_WEEKLY_TARGET_HOURS, custom_hours
+                ),
+                18.5,
+                color::CREAM,
+            ))
+            .wrap(),
+        );
+        if theme::pixel_slider(
+            ui,
+            &mut custom_hours,
+            MIN_WEEKLY_TARGET_HOURS..=MAX_WEEKLY_TARGET_HOURS,
+            Some(1.0),
+        )
+        .changed()
+        {
+            app.apply(Action::SetWeeklyTargetHours {
+                hours: custom_hours,
+            });
+        }
+        ui.add_space(6.0);
+        ui.add(
+            egui::Label::new(theme::vt_text(
+                "Bonus mingguan 50 XP otomatis diklaim saat target tercapai.",
+                19.0,
+                color::MUTED,
+            ))
+            .wrap(),
+        );
     });
     ui.add_space(8.0);
 
@@ -178,13 +256,11 @@ pub fn show_camp(app: &mut App, ui: &mut Ui) {
             );
             ui.add_space(6.0);
 
-            ui.label(theme::vt_text("Topik:", 19.5, color::CREAM));
+            ui.label(theme::vt_text("Topik (T1–T34):", 19.5, color::CREAM));
             let selected_topic_label = if app.camp.topic_id.is_empty() {
                 "Topik: Pilih topik...".to_string()
             } else {
-                dungeon_data::roadmap::topic_by_id(&app.camp.topic_id)
-                    .map(|t| format!("Topik: T{} · {}", t.number, t.name))
-                    .unwrap_or_else(|| format!("Topik: {}", app.camp.topic_id))
+                format_camp_topic_label(&app.camp.topic_id)
             };
             if theme::pixel_icon_button_full_width(
                 ui,
@@ -220,27 +296,37 @@ pub fn show_camp(app: &mut App, ui: &mut Ui) {
                             .max_height(260.0)
                             .auto_shrink([false, true])
                             .show(ui, |ui| {
-                                for topic in dungeon_data::roadmap::all_topics() {
+                                for topic in dungeon_data::roadmap::all_topics_with_dlc() {
                                     let selected = app.camp.topic_id == topic.id;
-                                    let label = format!("T{} · {}", topic.number, topic.name);
+                                    let is_dlc = topic.number >= 29;
+                                    let label = if is_dlc {
+                                        format!("T{} [DLC] · {}", topic.number, topic.name)
+                                    } else {
+                                        format!("T{} · {}", topic.number, topic.name)
+                                    };
+                                    let icon = if selected {
+                                        UiIcon::Check
+                                    } else if is_dlc {
+                                        UiIcon::Dlc
+                                    } else {
+                                        UiIcon::Book
+                                    };
+                                    let bg = if selected {
+                                        color::GREEN_BOX_BG
+                                    } else if is_dlc {
+                                        color::PURPLE_BOX_BG
+                                    } else {
+                                        color::PANEL_INNER
+                                    };
+                                    let fg = if selected {
+                                        color::GREEN
+                                    } else if is_dlc {
+                                        color::PURPLE
+                                    } else {
+                                        color::CREAM
+                                    };
                                     if theme::pixel_icon_button_full_width(
-                                        ui,
-                                        if selected {
-                                            UiIcon::Check
-                                        } else {
-                                            UiIcon::Book
-                                        },
-                                        &label,
-                                        if selected {
-                                            color::GREEN_BOX_BG
-                                        } else {
-                                            color::PANEL_INNER
-                                        },
-                                        if selected {
-                                            color::GREEN
-                                        } else {
-                                            color::CREAM
-                                        },
+                                        ui, icon, &label, bg, fg,
                                     )
                                     .clicked()
                                     {
@@ -417,9 +503,7 @@ pub fn show_camp(app: &mut App, ui: &mut Ui) {
                 ui.separator();
                 ui.add_space(4.0);
             }
-            let topic_name = dungeon_data::roadmap::topic_by_id(&s.topic_id)
-                .map(|t| t.name.clone())
-                .unwrap_or_else(|| s.topic_id.clone());
+            let topic_name = resolve_session_topic_name(&s.topic_id);
             let source_label = match s.source {
                 StudySessionSource::Manual => "manual",
                 StudySessionSource::Pomodoro => "pomodoro",
@@ -455,6 +539,34 @@ pub fn show_camp(app: &mut App, ui: &mut Ui) {
         18.0,
         color::MUTED,
     );
+}
+
+fn format_camp_topic_label(topic_id: &str) -> String {
+    if let Some(t) = dungeon_data::roadmap::topic_by_id(topic_id) {
+        if t.number >= 29 {
+            format!("Topik: T{} [DLC] · {}", t.number, t.name)
+        } else {
+            format!("Topik: T{} · {}", t.number, t.name)
+        }
+    } else if let Some(q) = get_tower_quest_by_id(topic_id) {
+        format!("Topik: Menara · {}", q.title)
+    } else {
+        format!("Topik: {topic_id}")
+    }
+}
+
+fn resolve_session_topic_name(topic_id: &str) -> String {
+    if let Some(t) = dungeon_data::roadmap::topic_by_id(topic_id) {
+        if t.number >= 29 {
+            format!("T{} [DLC] {}", t.number, t.name)
+        } else {
+            t.name.clone()
+        }
+    } else if let Some(q) = get_tower_quest_by_id(topic_id) {
+        q.title.clone()
+    } else {
+        topic_id.to_string()
+    }
 }
 
 /// Timer pomodoro sederhana (25 menit bawaan): hemat baterai (repaint 1 Hz saat berjalan).
@@ -642,6 +754,50 @@ mod tests {
             mk_session("2026-12-21", 90.0), // minggu depan (Senin)
         ];
         assert!((weekly_study_minutes(&sessions, today) - 75.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn camp_topic_helpers_cover_all_34_topics_and_dlc_tags() {
+        let topics = dungeon_data::roadmap::all_topics_with_dlc();
+        assert_eq!(topics.len(), 34);
+        let core_label = format_camp_topic_label("topic-1");
+        assert!(core_label.contains("T1"));
+        assert!(!core_label.contains("[DLC]"));
+        let dlc_label = format_camp_topic_label("topic-29");
+        assert!(dlc_label.contains("T29 [DLC]"));
+        let dlc_session = resolve_session_topic_name("topic-34");
+        assert!(dlc_session.contains("T34 [DLC]"));
+    }
+
+    #[test]
+    fn headless_camp_renders_streak_shield_and_dlc_picker_at_320dp_and_360dp() {
+        let dir = std::env::temp_dir().join("dungeon_camp_v31_headless");
+        let _ = std::fs::remove_dir_all(&dir);
+        let storage = crate::storage::SaveStorage::new(dir.clone());
+        let mut app = App::new_with_storage(storage);
+        app.screen = crate::app::Screen::Camp;
+        app.state.streak = 5;
+        app.state.last_active_date = Some(app.cached_today_key().to_string());
+        app.state.relics.push("relic-boss-2".to_string());
+        app.camp.show_form = true;
+        app.camp.topic_picker_open = true;
+        app.camp.topic_id = "topic-30".to_string();
+
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+        for width in [320.0_f32, 360.0_f32] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::Vec2::new(width, 780.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.show(ui));
+            assert!(!out.shapes.is_empty());
+            out.textures_delta.clear();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

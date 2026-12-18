@@ -5,9 +5,9 @@
 //! gaya yang sama (pixel-art tajam, tanpa anti-alias), jauh lebih
 //! ringan. Setiap sprite adalah 8 baris × 8 kolom karakter:
 //! `.` transparan, `#` warna utama, `d` gelap, `l` terang,
-//! `e` mata gelap, `g` emas, `r` merah, `w` krem.
+//! `e` mata gelap, `g` emas, `r` merah, `w` krem, `c` cyan, `p` ungu terang.
 //!
-//! Selain sprite entitas/item, modul ini menyediakan `UiIcon` (32 ikon
+//! Selain sprite entitas/item, modul ini menyediakan `UiIcon` (37 ikon
 //! pixel-art 8×8) agar seluruh layar & dialog bebas dari emoji Unicode
 //! yang berisiko tampil sebagai kotak hilang (`□`).
 
@@ -40,6 +40,8 @@ fn draw_sprite(painter: &Painter, rect: Rect, sprite: &Sprite, main: Color32) {
                 'g' => Some(color::GOLD),
                 'r' => Some(color::RED),
                 'w' => Some(color::CREAM),
+                'c' => Some(color::CYAN),
+                'p' => Some(color::PURPLE_LIGHT),
                 _ => None,
             };
             if let Some(c) = c {
@@ -144,6 +146,21 @@ pub const DEADLINE: Sprite = Sprite {
         "..####..",
         ".#d##d#.",
         "..#..#..",
+    ],
+};
+
+/// Ilusionis GenAI (monster Lantai 7 DLC & Bos 7 Ilusionis Halusinasi Agung):
+/// mahkota prisma, topeng cermin bermata cyan/ungu, inti kristal, ekor etereal.
+pub const ILLUSIONIST: Sprite = Sprite {
+    rows: [
+        "..pggp..",
+        ".p####p.",
+        "#eceepe#",
+        "#p#ww#p#",
+        ".d#cc#d.",
+        ".d####d.",
+        "#d.##.d#",
+        "c..pp..c",
     ],
 };
 
@@ -274,14 +291,28 @@ pub const BOOK: Sprite = Sprite {
 };
 
 /// Sprite monster berdasarkan `monster_type` roadmap
-/// (`slime`/`golem`/`hydra`/`mechabot`/`deadline`, atau `boss-*`).
+/// (`slime`/`golem`/`hydra`/`mechabot`/`deadline`/`illusionist`, atau `boss-*`).
 pub fn monster_sprite(monster_type: &str) -> &'static Sprite {
     match monster_type {
-        "slime" | "boss-slime" => &SLIME,
-        "golem" | "boss-golem" => &GOLEM,
-        "hydra" | "boss-hydra" => &HYDRA,
-        "mechabot" | "boss-mechabot" => &MECHABOT,
-        "deadline" | "boss-deadline" => &DEADLINE,
+        "slime" | "boss-slime" | "boss-1" => &SLIME,
+        "golem" | "boss-golem" | "boss-2" => &GOLEM,
+        "hydra" | "boss-hydra" | "boss-3" => &HYDRA,
+        "mechabot" | "boss-mechabot" | "boss-4" => &MECHABOT,
+        "deadline" | "boss-deadline" | "boss-5" => &DEADLINE,
+        "illusionist" | "boss-illusionist" | "boss-7" => &ILLUSIONIST,
+        _ => &SLIME,
+    }
+}
+
+/// Sprite monster bawaan berdasarkan `floor_id` (Lantai 1–5 inti + Lantai 7 DLC).
+pub fn monster_sprite_for_floor(floor_id: u32) -> &'static Sprite {
+    match floor_id {
+        1 => &SLIME,
+        2 => &GOLEM,
+        3 => &HYDRA,
+        4 => &MECHABOT,
+        5 => &DEADLINE,
+        7 => &ILLUSIONIST,
         _ => &SLIME,
     }
 }
@@ -390,6 +421,16 @@ pub enum UiIcon {
     MoodUnsure,
     /// Rating review `Ingat` (`😊`).
     MoodHappy,
+    /// Lensa Eliminasi (kaca pembesar untuk eliminasi opsi salah).
+    Lens,
+    /// Ikon kutu piksel untuk latihan `spotTheBug`.
+    Bug,
+    /// Target / daftar misi untuk Daily Micro-Quests.
+    Quest,
+    /// Ikon unduh / ekspor untuk Jurnal Markdown.
+    ExportMd,
+    /// Sayap / kilau neural untuk Lantai 7 DLC "Sayap GenAI & Agen".
+    Dlc,
 }
 
 impl UiIcon {
@@ -427,6 +468,11 @@ impl UiIcon {
         UiIcon::MoodSad,
         UiIcon::MoodUnsure,
         UiIcon::MoodHappy,
+        UiIcon::Lens,
+        UiIcon::Bug,
+        UiIcon::Quest,
+        UiIcon::ExportMd,
+        UiIcon::Dlc,
     ];
 }
 
@@ -846,6 +892,71 @@ const ICON_MOOD_HAPPY: Sprite = Sprite {
     ],
 };
 
+const ICON_LENS: Sprite = Sprite {
+    rows: [
+        ".####...",
+        "#l...#..",
+        "#....#..",
+        "#....#..",
+        ".####...",
+        "....##..",
+        ".....##.",
+        "......##",
+    ],
+};
+
+const ICON_BUG: Sprite = Sprite {
+    rows: [
+        ".#....#.",
+        "..####..",
+        "#d####d#",
+        "..#ll#..",
+        "#d####d#",
+        "..####..",
+        "#d####d#",
+        "...##...",
+    ],
+};
+
+const ICON_QUEST: Sprite = Sprite {
+    rows: [
+        "...##...",
+        ".######.",
+        ".#....#.",
+        "##.ll.##",
+        "##.ll.##",
+        ".#....#.",
+        ".######.",
+        "...##...",
+    ],
+};
+
+const ICON_EXPORT_MD: Sprite = Sprite {
+    rows: [
+        "...##...",
+        "...##...",
+        ".######.",
+        "..####..",
+        "...##...",
+        "#......#",
+        "########",
+        ".dddddd.",
+    ],
+};
+
+const ICON_DLC: Sprite = Sprite {
+    rows: [
+        "#......#",
+        "##.##.##",
+        "###ll###",
+        ".##ll##.",
+        ".#d##d#.",
+        ".#....#.",
+        "...ll...",
+        "...##...",
+    ],
+};
+
 /// Kembalikan bitmap 8×8 untuk `UiIcon`.
 pub fn ui_icon_sprite(icon: UiIcon) -> &'static Sprite {
     match icon {
@@ -881,6 +992,11 @@ pub fn ui_icon_sprite(icon: UiIcon) -> &'static Sprite {
         UiIcon::MoodSad => &ICON_MOOD_SAD,
         UiIcon::MoodUnsure => &ICON_MOOD_UNSURE,
         UiIcon::MoodHappy => &ICON_MOOD_HAPPY,
+        UiIcon::Lens => &ICON_LENS,
+        UiIcon::Bug => &ICON_BUG,
+        UiIcon::Quest => &ICON_QUEST,
+        UiIcon::ExportMd => &ICON_EXPORT_MD,
+        UiIcon::Dlc => &ICON_DLC,
     }
 }
 
@@ -966,7 +1082,7 @@ mod tests {
             );
             for ch in row.chars() {
                 assert!(
-                    matches!(ch, '.' | '#' | 'd' | 'l' | 'e' | 'g' | 'r' | 'w'),
+                    matches!(ch, '.' | '#' | 'd' | 'l' | 'e' | 'g' | 'r' | 'w' | 'c' | 'p'),
                     "{name}: invalid pixel char {ch:?} at row {y}"
                 );
                 if ch != '.' {
@@ -979,6 +1095,7 @@ mod tests {
 
     #[test]
     fn all_entity_sprites_are_valid_8x8() {
+        let mut unique = std::collections::BTreeSet::new();
         for (name, sprite) in [
             ("AVATAR", &AVATAR),
             ("SLIME", &SLIME),
@@ -986,6 +1103,7 @@ mod tests {
             ("HYDRA", &HYDRA),
             ("MECHABOT", &MECHABOT),
             ("DEADLINE", &DEADLINE),
+            ("ILLUSIONIST", &ILLUSIONIST),
             ("DOOR", &DOOR),
             ("SWORD", &SWORD),
             ("LOCK", &LOCK),
@@ -998,14 +1116,43 @@ mod tests {
             ("MARKER", &MARKER),
         ] {
             assert_valid_8x8(name, sprite);
+            assert!(
+                unique.insert(sprite.rows),
+                "{name}: entity sprite bitmap collides with another sprite"
+            );
         }
     }
 
     #[test]
+    fn monster_sprite_and_floor_lookup_cover_floor7_dlc() {
+        assert_eq!(monster_sprite("illusionist").rows, ILLUSIONIST.rows);
+        assert_eq!(monster_sprite("boss-illusionist").rows, ILLUSIONIST.rows);
+        assert_eq!(monster_sprite("boss-7").rows, ILLUSIONIST.rows);
+        assert_eq!(monster_sprite_for_floor(1).rows, SLIME.rows);
+        assert_eq!(monster_sprite_for_floor(2).rows, GOLEM.rows);
+        assert_eq!(monster_sprite_for_floor(3).rows, HYDRA.rows);
+        assert_eq!(monster_sprite_for_floor(4).rows, MECHABOT.rows);
+        assert_eq!(monster_sprite_for_floor(5).rows, DEADLINE.rows);
+        assert_eq!(monster_sprite_for_floor(7).rows, ILLUSIONIST.rows);
+        assert_eq!(monster_sprite_for_floor(99).rows, SLIME.rows);
+    }
+
+    #[test]
     fn all_ui_icons_are_valid_8x8_and_distinct() {
-        assert_eq!(UiIcon::ALL.len(), 32);
+        assert_eq!(UiIcon::ALL.len(), 37);
+        let mut unique_icons = std::collections::BTreeSet::new();
+        let mut unique_bitmaps = std::collections::BTreeSet::new();
         for &icon in UiIcon::ALL {
-            assert_valid_8x8(&format!("{icon:?}"), ui_icon_sprite(icon));
+            assert!(
+                unique_icons.insert(format!("{icon:?}")),
+                "duplicate UiIcon variant in UiIcon::ALL: {icon:?}"
+            );
+            let sprite = ui_icon_sprite(icon);
+            assert_valid_8x8(&format!("{icon:?}"), sprite);
+            assert!(
+                unique_bitmaps.insert(sprite.rows),
+                "UiIcon::{icon:?} shares an identical 8x8 bitmap with another icon"
+            );
         }
     }
 

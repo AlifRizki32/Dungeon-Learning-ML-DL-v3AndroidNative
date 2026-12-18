@@ -1,23 +1,29 @@
-//! Pemain chunk pelajaran (`LessonChunkPlayer.tsx` v2, 2289 baris).
+//! Pemain chunk pelajaran (`LessonChunkPlayer.tsx` v2.1.0).
 //!
 //! Halaman berurutan: tujuan → istilah → adegan → tebakan (diacak) → [visual] →
 //! langkah (interaktif dengan sorotan visual) → rumus (+ mini-lab inline bila
-//! ada) → latihan (choice/fillNumber/order/match teracak) → kesalahan umum →
-//! [tugas nyata + ringkasan] → selesai (+ tombol Chunk Berikutnya).
+//! ada) → latihan (seluruh 9 format v2.1.0 + petunjuk + ungkap setelah 2× salah) →
+//! kesalahan umum → [tugas nyata + ringkasan] → selesai (+ tombol Chunk Berikutnya
+//! + referensi gratis terverifikasi berlencana `Pemula`/`Lanjutan`).
 //!
 //! Mendukung:
-//! - `LessonUi::open` & `LessonUi::open_with_rng` (mengacak Choice/Order/Match/Guess).
-//! - Sorotan istilah glosarium inline (`tokenize_text_with_glossary_terms`) ramah sentuh.
-//! - Painter grafis `egui::Painter` untuk semua 5 jenis `LessonVisual`
-//!   (`Bars`, `DotGrid`, `LinePlot`, `MatrixGrid`, `CodeBlock`).
+//! - `LessonUi::open` & `LessonUi::open_with_rng` (mengacak Choice/Order/Match/Guess
+//!   serta menginisialisasi 5 mesin latihan interaktif baru).
+//! - Sorotan istilah glosarium inline (`tokenize_text_with_glossary_terms`) ramah sentuh
+//!   dan disanitasi penuh terhadap glyph Floor 7 DLC.
+//! - Painter grafis `egui::Painter` untuk seluruh 6 jenis `LessonVisual`
+//!   (`Bars`, `DotGrid`, `LinePlot`, `MatrixGrid`, `CodeBlock` + lencana bahasa,
+//!   `InteractiveLab`).
 //! - Mini-lab interaktif tertanam langsung di halaman Rumus via
-//!   `scroll::show_mini_lab_inline`.
+//!   `scroll::show_mini_lab_inline` (seluruh 12 slider lab + 7 predict sandbox).
 //! - Navigasi antar-chunk (stepper atas + tombol "Chunk Berikutnya") untuk
-//!   seluruh 128 chunk (109 topik + 19 quest Menara Master).
+//!   seluruh 166 chunk (128 Lantai 1–5 + 20 quest Menara Master Lantai 6 +
+//!   18 Ekspansi Lantai 7 DLC `d29..d34`).
 
 use std::collections::BTreeMap;
 
 use dungeon_core::{
+    labs_engine::SandboxKind,
     lesson_engine::{
         evaluate_fill_number, evaluate_match_attempt, evaluate_order_attempt, format_bar_value,
         format_matrix_cell, get_lesson_chunk_by_id, is_chunk_complete, prepare_match_right_options,
@@ -27,10 +33,14 @@ use dungeon_core::{
     },
     reducer::Action,
     rng::XorShift64,
+    spellbook::{get_topic_content, get_tower_quest_by_id},
 };
-use dungeon_data::lessons::{
-    BarsItem, DotGridGroup, LessonChunk, LessonPracticeActivity, LessonTerm, LessonVisual, LineDef,
-    MatrixDef,
+use dungeon_data::{
+    content::ContentReference,
+    lessons::{
+        BarsItem, DotGridGroup, LessonChunk, LessonPracticeActivity, LessonTerm, LessonVisual,
+        LineDef, MatrixDef,
+    },
 };
 use egui::{
     text::LayoutJob, Align2, Color32, Context, FontFamily, FontId, Pos2, Rect, Shape, Stroke,
@@ -41,7 +51,11 @@ use crate::{
     app::App,
     audio::SfxKind,
     ui::{
-        dialogs::scroll,
+        dialogs::{
+            interactive_engines::{self, EngineOutcome, InteractiveEngineUi},
+            scroll,
+            slider_labs::{self, SliderLabOutcome, SliderLabUi},
+        },
         sprites::{self, UiIcon},
         theme::{self, color, PixelBox, ReadingFont},
     },
@@ -62,24 +76,38 @@ const VISUAL_PALETTE: [Color32; 6] = [
 enum PracticeState {
     Choice {
         shuffled: Vec<ShuffledChoiceOption>,
+        /// Indeks opsi salah yang pernah dipilih agar ditandai merah saat percobaan ulang.
+        wrong_picks: Vec<usize>,
         selected: Option<usize>,
+        wrong_tries: u32,
+        solved: bool,
+        revealed: bool,
     },
     Fill {
         input: String,
         result: Option<bool>,
         invalid_hint: bool,
+        wrong_tries: u32,
+        solved: bool,
+        revealed: bool,
     },
     Order {
         shuffled: Vec<ShuffledOrderItem>,
         /// Indeks ke dalam `shuffled` sesuai urutan ketukan pemain.
         picked: Vec<usize>,
         result: Option<OrderEvaluation>,
+        wrong_tries: u32,
+        solved: bool,
+        revealed: bool,
     },
     Match {
         rights: Vec<PreparedMatchRightOption>,
         picks: BTreeMap<usize, String>,
         active_left: Option<usize>,
         result: Option<MatchEvaluation>,
+        wrong_tries: u32,
+        solved: bool,
+        revealed: bool,
     },
 }
 
@@ -89,6 +117,10 @@ pub struct LessonUi {
     pub guess_selected: Option<usize>,
     guess_options: Vec<ShuffledChoiceOption>,
     practice: BTreeMap<String, PracticeState>,
+    /// State UI per-aktivitas untuk `LessonPracticeActivity::SliderChallenge` (dikunci indeks latihan).
+    slider_labs: BTreeMap<usize, SliderLabUi>,
+    /// State UI per-aktivitas untuk `PredictSandbox`, `SpotTheBug`, `PipelineBuilder`, `ScenarioBranch`.
+    interactive_engines: BTreeMap<usize, InteractiveEngineUi>,
     pub summary_text: String,
     pub completed: bool,
     /// Indeks langkah aktif pada halaman Langkah (menyorot elemen visual terkait).
@@ -113,15 +145,19 @@ impl LessonUi {
     }
 
     /// Buka chunk pelajaran dan acak seluruh latihan (`Guess`, `Choice`,
-    /// `Order`, `Match`) menggunakan RNG aplikasi.
+    /// `Order`, `Match`) serta inisialisasi 5 mesin latihan interaktif baru
+    /// (`SliderChallenge`, `PredictSandbox`, `SpotTheBug`, `PipelineBuilder`,
+    /// `ScenarioBranch`).
     pub fn open_with_rng(chunk_id: &str, rng: &mut XorShift64) -> Self {
         let mut guess_options = Vec::new();
         let mut practice = BTreeMap::new();
+        let mut slider_labs = BTreeMap::new();
+        let mut interactive_engines = BTreeMap::new();
 
         if let Some(chunk) = get_lesson_chunk_by_id(chunk_id) {
             guess_options =
                 shuffle_choice_options(&chunk.guess.options, chunk.guess.correct_index, rng);
-            for activity in &chunk.practice {
+            for (act_idx, activity) in chunk.practice.iter().enumerate() {
                 match activity {
                     LessonPracticeActivity::Choice {
                         id,
@@ -133,7 +169,11 @@ impl LessonUi {
                             id.clone(),
                             PracticeState::Choice {
                                 shuffled: shuffle_choice_options(options, *correct_index, rng),
+                                wrong_picks: Vec::new(),
                                 selected: None,
+                                wrong_tries: 0,
+                                solved: false,
+                                revealed: false,
                             },
                         );
                     }
@@ -144,6 +184,9 @@ impl LessonUi {
                                 input: String::new(),
                                 result: None,
                                 invalid_hint: false,
+                                wrong_tries: 0,
+                                solved: false,
+                                revealed: false,
                             },
                         );
                     }
@@ -154,6 +197,9 @@ impl LessonUi {
                                 shuffled: shuffle_order_items(items, rng),
                                 picked: Vec::new(),
                                 result: None,
+                                wrong_tries: 0,
+                                solved: false,
+                                revealed: false,
                             },
                         );
                     }
@@ -165,8 +211,22 @@ impl LessonUi {
                                 picks: BTreeMap::new(),
                                 active_left: if pairs.is_empty() { None } else { Some(0) },
                                 result: None,
+                                wrong_tries: 0,
+                                solved: false,
+                                revealed: false,
                             },
                         );
+                    }
+                    LessonPracticeActivity::SliderChallenge { .. } => {
+                        slider_labs.insert(act_idx, SliderLabUi::from_activity(activity));
+                    }
+                    LessonPracticeActivity::PredictSandbox { .. }
+                    | LessonPracticeActivity::SpotTheBug { .. }
+                    | LessonPracticeActivity::PipelineBuilder { .. }
+                    | LessonPracticeActivity::ScenarioBranch { .. } => {
+                        if let Some(eng) = InteractiveEngineUi::from_activity(activity) {
+                            interactive_engines.insert(act_idx, eng);
+                        }
                     }
                     LessonPracticeActivity::Unknown => {}
                 }
@@ -179,6 +239,8 @@ impl LessonUi {
             guess_selected: None,
             guess_options,
             practice,
+            slider_labs,
+            interactive_engines,
             summary_text: String::new(),
             completed: false,
             active_step: 0,
@@ -227,19 +289,36 @@ fn seed_from_chunk_id(chunk_id: &str) -> u64 {
     }
 }
 
+/// Sumber induk satu chunk (topik Lantai 1–5/7 DLC atau quest Menara Lantai 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChunkParent {
+    Topic { floor_id: u32, topic_id: u32 },
+    Quest { quest_id: &'static str },
+}
+
 /// Informasi chunk bersaudara (dalam topik atau quest yang sama).
 struct SiblingChunks {
+    parent: ChunkParent,
     context_label: String,
     chunks: Vec<&'static LessonChunk>,
     current_index: usize,
 }
 
 fn find_sibling_chunks(chunk_id: &str) -> Option<SiblingChunks> {
-    for file in dungeon_data::lessons::all_lesson_files() {
+    for file in dungeon_data::lessons::all_lesson_files_with_dlc() {
         for t in &file.topics {
             if let Some(pos) = t.chunks.iter().position(|c| c.chunk_id == chunk_id) {
+                let context_label = if file.floor == 7 {
+                    format!("DLC Topik {}", t.topic_id)
+                } else {
+                    format!("Topik {}", t.topic_id)
+                };
                 return Some(SiblingChunks {
-                    context_label: format!("Topik {}", t.topic_id),
+                    parent: ChunkParent::Topic {
+                        floor_id: file.floor,
+                        topic_id: t.topic_id,
+                    },
+                    context_label,
                     chunks: t.chunks.iter().collect(),
                     current_index: pos,
                 });
@@ -248,6 +327,9 @@ fn find_sibling_chunks(chunk_id: &str) -> Option<SiblingChunks> {
         for q in &file.quests {
             if let Some(pos) = q.chunks.iter().position(|c| c.chunk_id == chunk_id) {
                 return Some(SiblingChunks {
+                    parent: ChunkParent::Quest {
+                        quest_id: q.quest_id.as_str(),
+                    },
                     context_label: format!("Quest {}", q.quest_id.to_uppercase()),
                     chunks: q.chunks.iter().collect(),
                     current_index: pos,
@@ -256,6 +338,34 @@ fn find_sibling_chunks(chunk_id: &str) -> Option<SiblingChunks> {
         }
     }
     None
+}
+
+/// Referensi belajar gratis terverifikasi (`Pemula`/`Lanjutan`) milik topik/quest induk chunk.
+fn find_chunk_references(chunk_id: &str) -> &'static [ContentReference] {
+    let Some(siblings) = find_sibling_chunks(chunk_id) else {
+        return &[];
+    };
+    match siblings.parent {
+        ChunkParent::Topic { topic_id, .. } => {
+            let tid = format!("topic-{topic_id}");
+            get_topic_content(&tid)
+                .map(|tc| tc.topic.references.as_slice())
+                .unwrap_or(&[])
+        }
+        ChunkParent::Quest { quest_id } => get_tower_quest_by_id(quest_id)
+            .map(|q| q.references.as_slice())
+            .unwrap_or(&[]),
+    }
+}
+
+/// Resolusi ID mini-lab chunk (mendukung `miniLab` maupun alias `miniLabId`).
+fn chunk_mini_lab(chunk: &LessonChunk) -> Option<&str> {
+    chunk
+        .mini_lab
+        .as_deref()
+        .or(chunk.mini_lab_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
 }
 
 /// Simpan ringkasan yang sedang diketik (atau dikosongkan) sebelum berpindah chunk / menutup dialog.
@@ -361,8 +471,14 @@ fn show_chunk_stepper_bar(
         .get(idx)
         .map(|c| is_chunk_complete(c, &app.state.lesson_progress))
         .unwrap_or(false);
+    let is_dlc = matches!(siblings.parent, ChunkParent::Topic { floor_id: 7, .. });
+    let stepper_box = if is_dlc {
+        PixelBox::Purple
+    } else {
+        PixelBox::Normal
+    };
 
-    theme::pixel_box(ui, PixelBox::Normal, |ui| {
+    theme::pixel_box(ui, stepper_box, |ui| {
         let avail_w = ui.available_width();
         let has_prev = idx > 0;
         let has_next = idx + 1 < total;
@@ -398,6 +514,8 @@ fn show_chunk_stepper_bar(
                         ui.spacing_mut().item_spacing.x = 5.0;
                         if cur_done {
                             sprites::paint_ui_icon(ui, UiIcon::Check, 14.0, color::GREEN);
+                        } else if is_dlc {
+                            sprites::paint_ui_icon(ui, UiIcon::Dlc, 14.0, color::PURPLE_LIGHT);
                         } else {
                             sprites::paint_ui_icon(ui, UiIcon::Book, 14.0, color::GOLD);
                         }
@@ -405,7 +523,11 @@ fn show_chunk_stepper_bar(
                             egui::Label::new(theme::pixel_text(
                                 &format!("CHUNK {}/{}", idx + 1, total),
                                 10.0,
-                                color::GOLD,
+                                if is_dlc {
+                                    color::PURPLE_LIGHT
+                                } else {
+                                    color::GOLD
+                                },
                             ))
                             .wrap(),
                         );
@@ -480,9 +602,9 @@ fn show_lesson_body(
                     color::CREAM,
                 );
             });
-            if let Some(ml) = &chunk.mini_lab {
+            if let Some(ml) = chunk_mini_lab(chunk) {
                 ui.add_space(6.0);
-                theme::pixel_box(ui, PixelBox::Normal, |ui| {
+                theme::pixel_box(ui, PixelBox::Cyan, |ui| {
                     sprites::icon_label(
                         ui,
                         UiIcon::Flask,
@@ -555,7 +677,7 @@ fn show_lesson_body(
                     if let Some(visual) = &chunk.visual {
                         sprites::icon_pixel_label(ui, UiIcon::Eye, "VISUAL", 10.5, color::GOLD);
                         ui.add_space(4.0);
-                        show_visual_with_highlights(ui, visual, &[]);
+                        show_visual_with_highlights(ui, visual, &[], &mut app.scroll);
                     }
                     return;
                 }
@@ -635,7 +757,7 @@ fn show_steps_page(
     // sesuai langkah yang sedang dipilih pemain!
     if let Some(visual) = &chunk.visual {
         let active_hl = &chunk.steps[lesson.active_step].highlight;
-        show_visual_with_highlights(ui, visual, active_hl);
+        show_visual_with_highlights(ui, visual, active_hl, &mut app.scroll);
         ui.add_space(6.0);
         ui.add(
             egui::Label::new(theme::vt_text(
@@ -771,8 +893,9 @@ fn show_formula_page(
         color::MUTED,
     );
 
-    // Tanamkan mini-lab interaktif langsung di halaman Rumus bila chunk memilikinya!
-    if let Some(kind) = chunk.mini_lab.as_deref() {
+    // Tanamkan mini-lab interaktif langsung di halaman Rumus bila chunk memilikinya
+    // (mendukung `miniLab` & alias `miniLabId`, seluruh 12 slider lab + 7 predict sandbox)!
+    if let Some(kind) = chunk_mini_lab(chunk) {
         ui.add_space(6.0);
         scroll::show_mini_lab_inline(kind, &mut app.scroll, ui);
     }
@@ -900,10 +1023,11 @@ fn render_glossary_text(
     let font_id = active_glossary_font_id(size);
     let mut job = LayoutJob::default();
     for seg in segments {
+        let safe_text = theme::sanitize_display_text(&seg.text);
         match seg.kind {
             GlossarySegmentKind::Text => {
                 job.append(
-                    &seg.text,
+                    safe_text.as_ref(),
                     0.0,
                     TextFormat {
                         font_id: font_id.clone(),
@@ -914,7 +1038,7 @@ fn render_glossary_text(
             }
             GlossarySegmentKind::Term => {
                 job.append(
-                    &seg.text,
+                    safe_text.as_ref(),
                     0.0,
                     TextFormat {
                         font_id: font_id.clone(),
@@ -985,7 +1109,12 @@ fn show_page_glossary_bar(
 // PAINTER GRAFIS VISUAL PELAJARAN (`egui::Painter`)
 // ============================================================================
 
-fn show_visual_with_highlights(ui: &mut Ui, visual: &LessonVisual, highlights: &[String]) {
+fn show_visual_with_highlights(
+    ui: &mut Ui,
+    visual: &LessonVisual,
+    highlights: &[String],
+    scroll: &mut scroll::ScrollUi,
+) {
     match visual {
         LessonVisual::Bars { items } => paint_bars_visual(ui, items, highlights),
         LessonVisual::DotGrid {
@@ -997,10 +1126,48 @@ fn show_visual_with_highlights(ui: &mut Ui, visual: &LessonVisual, highlights: &
             paint_line_plot_visual(ui, points, line.as_ref(), highlights)
         }
         LessonVisual::MatrixGrid { matrices } => paint_matrix_grid_visual(ui, matrices, highlights),
-        LessonVisual::CodeBlock { lines } => paint_code_block_visual(ui, lines, highlights),
+        LessonVisual::CodeBlock { lines, language } => {
+            paint_code_block_visual(ui, lines, language.as_deref(), highlights)
+        }
+        LessonVisual::InteractiveLab {
+            lab_id,
+            title,
+            config,
+        } => paint_interactive_lab_visual(ui, lab_id, title.as_deref(), config.as_ref(), scroll),
         LessonVisual::Unknown => {
             ui.label(theme::vt_text("Visual tidak dikenal.", 20.0, color::MUTED));
         }
+    }
+}
+
+/// 6. Lab Interaktif (`InteractiveLab`): menampilkan judul opsional + lab eksplorasi bebas
+///    melalui `scroll::show_mini_lab_inline_with_config` (mendukung seluruh 12 slider lab & 7 sandbox).
+fn paint_interactive_lab_visual(
+    ui: &mut Ui,
+    lab_id: &str,
+    title: Option<&str>,
+    config: Option<&serde_json::Value>,
+    scroll: &mut scroll::ScrollUi,
+) {
+    let recognized = SandboxKind::parse(lab_id).is_some()
+        || scroll::try_resolve_slider_lab_kind(lab_id).is_some();
+    if recognized {
+        scroll::show_mini_lab_inline_with_config(lab_id, title, config, scroll, ui);
+    } else {
+        theme::pixel_box(ui, PixelBox::Normal, |ui| {
+            if let Some(t) = title.map(str::trim).filter(|s| !s.is_empty()) {
+                sprites::icon_pixel_label(ui, UiIcon::Flask, t, 10.0, color::GOLD);
+                ui.add_space(3.0);
+            }
+            ui.add(
+                egui::Label::new(theme::vt_text(
+                    &format!("Lab interaktif ({lab_id}) belum tersedia."),
+                    18.5,
+                    color::MUTED,
+                ))
+                .wrap(),
+            );
+        });
     }
 }
 
@@ -1823,8 +1990,9 @@ fn paint_single_labeled_matrix(
                     .clone()
                     .map(|ci| {
                         let txt = labels.get(ci).map(|s| s.as_str()).unwrap_or("");
+                        let safe = theme::sanitize_display_text(txt).into_owned();
                         ui.painter().layout(
-                            txt.to_owned(),
+                            safe,
                             header_font.clone(),
                             color::CYAN,
                             (col_w - 8.0).max(28.0),
@@ -1848,8 +2016,9 @@ fn paint_single_labeled_matrix(
                 .map(|ri| {
                     m.row_labels.as_ref().map(|labels| {
                         let txt = labels.get(ri).map(|s| s.as_str()).unwrap_or("");
+                        let safe = theme::sanitize_display_text(txt).into_owned();
                         ui.painter().layout(
-                            txt.to_owned(),
+                            safe,
                             header_font.clone(),
                             color::CYAN,
                             (row_hdr_w - 10.0).max(36.0),
@@ -1995,9 +2164,15 @@ fn wrap_code_line(line: &str, max_chars: usize) -> Vec<String> {
 }
 
 /// 5. Blok Kode (`CodeBlock`): latar `#0d0a1a`, `DejaVuSansMono` (`theme::mono_text`),
+///    bilah header lencana bahasa opsional (`PYTHON`, `BASH`, `YAML`, `MARKDOWN`, dst.),
 ///    nomor baris, pembungkusan baris otomatis dengan penanda lanjutan `↪`, dan
 ///    sorotan baris fokus (`l1`, `l2`, ...) — bebas perangkap gulir horizontal!
-fn paint_code_block_visual(ui: &mut Ui, lines: &[String], highlights: &[String]) {
+fn paint_code_block_visual(
+    ui: &mut Ui,
+    lines: &[String],
+    language: Option<&str>,
+    highlights: &[String],
+) {
     egui::Frame::default()
         .fill(color::ABYSS)
         .stroke(Stroke::new(2.0, color::BORDER_LIGHT))
@@ -2005,6 +2180,31 @@ fn paint_code_block_visual(ui: &mut Ui, lines: &[String], highlights: &[String])
         .show(ui, |ui| {
             let full_w = ui.available_width().max(160.0);
             ui.set_min_width(full_w);
+
+            if let Some(lang) = language.map(str::trim).filter(|s| !s.is_empty()) {
+                let badge = lang.to_uppercase();
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 2.0);
+                    egui::Frame::default()
+                        .fill(color::CYAN_BOX_BG)
+                        .stroke(Stroke::new(1.5, color::CYAN))
+                        .inner_margin(egui::Margin::symmetric(6, 2))
+                        .show(ui, |ui| {
+                            ui.label(theme::pixel_text(&badge, 8.0, color::CYAN));
+                        });
+                    ui.label(theme::mono_text(
+                        &format!("{} baris", lines.len()),
+                        11.0,
+                        color::MUTED,
+                    ));
+                });
+                ui.add_space(4.0);
+                let (sep_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(full_w, 1.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(sep_rect, 0.0, color::BORDER_LIGHT);
+                ui.add_space(4.0);
+            }
 
             let code_font_size = 12.5;
             let sample_w = ui
@@ -2096,8 +2296,25 @@ fn paint_code_block_visual(ui: &mut Ui, lines: &[String], highlights: &[String])
 }
 
 // ============================================================================
-// LATIHAN (CHOICE / FILL NUMBER / ORDER / MATCH — SELURUHNYA TERACAK)
+// LATIHAN — SELURUH 9 FORMAT v2.1.0 (TERACAK + PETUNJUK + UNGKAP 2× SALAH)
 // ============================================================================
+
+fn show_practice_hint_box(
+    ui: &mut Ui,
+    hint: Option<&str>,
+    terms: &[LessonTerm],
+    matched_terms: &mut Vec<LessonTerm>,
+) {
+    let Some(h) = hint.map(str::trim).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    ui.add_space(6.0);
+    theme::pixel_box(ui, PixelBox::Cyan, |ui| {
+        sprites::icon_pixel_label(ui, UiIcon::Sparkle, "PETUNJUK", 9.5, color::GOLD);
+        ui.add_space(2.0);
+        render_glossary_text(ui, h, terms, matched_terms, 18.5, color::CREAM);
+    });
+}
 
 fn show_practice(
     app: &mut App,
@@ -2107,113 +2324,208 @@ fn show_practice(
     matched_terms: &mut Vec<LessonTerm>,
 ) {
     sprites::icon_pixel_label(ui, UiIcon::Sword, "LATIHAN", 11.0, color::GOLD);
-    ui.label(theme::vt_text(
-        "Coba semua latihan — chunk selesai bila semuanya pernah dicoba.",
-        19.0,
-        color::MUTED,
-    ));
+    ui.add(
+        egui::Label::new(theme::vt_text(
+            "Selesaikan semua latihan (benar atau lihat jawaban setelah 2× salah) agar chunk tuntas.",
+            19.0,
+            color::MUTED,
+        ))
+        .wrap(),
+    );
     let all_ids: Vec<String> = chunk.practice.iter().map(|a| a.id().to_string()).collect();
 
     for (act_idx, activity) in chunk.practice.iter().enumerate() {
-        ui.add_space(6.0);
-        ui.label(theme::pixel_text(
-            &format!("LATIHAN {}/{}", act_idx + 1, chunk.practice.len()),
-            9.5,
-            color::CYAN,
-        ));
-        match activity {
-            LessonPracticeActivity::Choice {
-                id,
-                question,
-                options,
-                correct_index,
-                why,
-            } => {
-                render_glossary_text(ui, question, &chunk.terms, matched_terms, 20.5, color::CREAM);
-                ui.add_space(4.0);
-                // Pastikan entri state sudah tersedia (teracak via open_with_rng).
-                if !lesson.practice.contains_key(id) {
-                    let shuffled = shuffle_choice_options(options, *correct_index, &mut app.rng);
+        ui.add_space(8.0);
+        let act_done_saved = app
+            .state
+            .lesson_progress
+            .get(&lesson.chunk_id)
+            .map(|p| {
+                p.done || p.attempted_activities.iter().any(|a| a == activity.id())
+            })
+            .unwrap_or(false);
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 2.0);
+            ui.label(theme::pixel_text(
+                &format!("LATIHAN {}/{}", act_idx + 1, chunk.practice.len()),
+                9.5,
+                color::CYAN,
+            ));
+            if act_done_saved {
+                egui::Frame::default()
+                    .fill(color::GREEN_BOX_BG)
+                    .stroke(Stroke::new(1.5, color::GREEN))
+                    .inner_margin(egui::Margin::symmetric(6, 2))
+                    .show(ui, |ui| {
+                        ui.label(theme::pixel_text("SELESAI", 8.0, color::GREEN));
+                    });
+            }
+        });
+        ui.add_space(3.0);
+
+        ui.push_id(("lesson_practice_act", lesson.chunk_id.as_str(), act_idx), |ui| {
+            match activity {
+                LessonPracticeActivity::Choice {
+                    id,
+                    question,
+                    options,
+                    correct_index,
+                    hint,
+                    why,
+                } => {
+                    render_glossary_text(
+                        ui,
+                        question,
+                        &chunk.terms,
+                        matched_terms,
+                        20.5,
+                        color::CREAM,
+                    );
+                    ui.add_space(4.0);
+                    if !lesson.practice.contains_key(id) {
+                        let shuffled =
+                            shuffle_choice_options(options, *correct_index, &mut app.rng);
+                        lesson.practice.insert(
+                            id.clone(),
+                            PracticeState::Choice {
+                                shuffled,
+                                wrong_picks: Vec::new(),
+                                selected: None,
+                                wrong_tries: 0,
+                                solved: false,
+                                revealed: false,
+                            },
+                        );
+                    }
+                    let (
+                        shuffled,
+                        mut wrong_picks,
+                        mut selected,
+                        mut wrong_tries,
+                        mut solved,
+                        mut revealed,
+                    ) = match lesson.practice.get(id) {
+                        Some(PracticeState::Choice {
+                            shuffled,
+                            wrong_picks,
+                            selected,
+                            wrong_tries,
+                            solved,
+                            revealed,
+                        }) => (
+                            shuffled.clone(),
+                            wrong_picks.clone(),
+                            *selected,
+                            *wrong_tries,
+                            *solved,
+                            *revealed,
+                        ),
+                        _ => (Vec::new(), Vec::new(), None, 0, false, false),
+                    };
+
+                    let locked = solved || revealed;
+                    for (i, opt) in shuffled.iter().enumerate() {
+                        let is_wrong_pick = wrong_picks.contains(&i);
+                        let is_selected = selected == Some(i);
+                        let bg = if locked {
+                            if opt.is_correct {
+                                if is_selected && solved {
+                                    color::GREEN_DARK
+                                } else {
+                                    color::GREEN_BOX_BG
+                                }
+                            } else if is_wrong_pick {
+                                color::RED_DARK
+                            } else {
+                                color::DUNGEON
+                            }
+                        } else if is_wrong_pick {
+                            color::RED_DARK
+                        } else {
+                            color::DUNGEON
+                        };
+                        let label = format!("{}. {}", (b'A' + i as u8) as char, opt.text);
+                        if theme::pixel_button_full_width(ui, &label, bg, color::CREAM).clicked()
+                            && !locked
+                            && !is_wrong_pick
+                        {
+                            selected = Some(i);
+                            if opt.is_correct {
+                                solved = true;
+                                record_attempt(app, &lesson.chunk_id, id, true, false, &all_ids);
+                                app.play_sfx(SfxKind::Attack);
+                            } else {
+                                wrong_picks.push(i);
+                                wrong_tries = wrong_tries.saturating_add(1);
+                                app.play_sfx(SfxKind::PlayerHit);
+                            }
+                        }
+                        ui.add_space(4.0);
+                    }
+
+                    if !solved && !revealed && wrong_tries >= 1 {
+                        theme::pixel_box(ui, PixelBox::Red, |ui| {
+                            sprites::icon_label(
+                                ui,
+                                UiIcon::Cross,
+                                "Belum tepat — coba pilihan lain!",
+                                19.5,
+                                color::RED,
+                            );
+                        });
+                        show_practice_hint_box(ui, hint.as_deref(), &chunk.terms, matched_terms);
+                        if wrong_tries >= 2 {
+                            ui.add_space(6.0);
+                            if theme::pixel_icon_button_full_width(
+                                ui,
+                                UiIcon::Eye,
+                                "Lihat Jawaban",
+                                color::GOLD_DARK,
+                                color::CREAM,
+                            )
+                            .clicked()
+                            {
+                                revealed = true;
+                                selected = shuffled.iter().position(|o| o.is_correct);
+                                record_attempt(app, &lesson.chunk_id, id, false, true, &all_ids);
+                                app.play_sfx(SfxKind::Click);
+                            }
+                        }
+                    }
+
                     lesson.practice.insert(
                         id.clone(),
                         PracticeState::Choice {
                             shuffled,
-                            selected: None,
+                            wrong_picks,
+                            selected,
+                            wrong_tries,
+                            solved,
+                            revealed,
                         },
                     );
-                }
-                let (shuffled, selected) = match lesson.practice.get(id) {
-                    Some(PracticeState::Choice { shuffled, selected }) => {
-                        (shuffled.clone(), *selected)
-                    }
-                    _ => (Vec::new(), None),
-                };
 
-                for (i, opt) in shuffled.iter().enumerate() {
-                    let chosen = selected == Some(i);
-                    let bg = if selected.is_some() {
-                        if chosen {
-                            if opt.is_correct {
-                                color::GREEN_DARK
-                            } else {
-                                color::RED_DARK
-                            }
-                        } else if opt.is_correct {
-                            color::GREEN_BOX_BG
-                        } else {
-                            color::DUNGEON
-                        }
-                    } else {
-                        color::DUNGEON
-                    };
-                    let label = format!("{}. {}", (b'A' + i as u8) as char, opt.text);
-                    if theme::pixel_button_full_width(ui, &label, bg, color::CREAM).clicked()
-                        && selected.is_none()
-                    {
-                        record_attempt(app, &lesson.chunk_id, id, &all_ids);
-                        app.play_sfx(if opt.is_correct {
-                            SfxKind::Attack
-                        } else {
-                            SfxKind::PlayerHit
-                        });
-                        lesson.practice.insert(
-                            id.clone(),
-                            PracticeState::Choice {
-                                shuffled: shuffled.clone(),
-                                selected: Some(i),
-                            },
-                        );
-                    }
-                    ui.add_space(4.0);
-                }
-                if let Some(PracticeState::Choice {
-                    shuffled,
-                    selected: Some(i),
-                }) = lesson.practice.get(id)
-                {
-                    if let Some(opt) = shuffled.get(*i) {
+                    if solved || revealed {
+                        ui.add_space(4.0);
                         theme::pixel_box(
                             ui,
-                            if opt.is_correct {
+                            if solved {
                                 PixelBox::Green
                             } else {
-                                PixelBox::Red
+                                PixelBox::Gold
                             },
                             |ui| {
                                 sprites::icon_label(
                                     ui,
-                                    if opt.is_correct {
-                                        UiIcon::Check
+                                    if solved { UiIcon::Check } else { UiIcon::Eye },
+                                    if solved {
+                                        "Benar!"
                                     } else {
-                                        UiIcon::Cross
+                                        "Jawaban diungkap:"
                                     },
-                                    if opt.is_correct { "Benar!" } else { "Salah." },
                                     20.0,
-                                    if opt.is_correct {
-                                        color::GREEN
-                                    } else {
-                                        color::RED
-                                    },
+                                    if solved { color::GREEN } else { color::GOLD },
                                 );
                                 render_glossary_text(
                                     ui,
@@ -2227,495 +2539,874 @@ fn show_practice(
                         );
                     }
                 }
-            }
-            LessonPracticeActivity::FillNumber {
-                id,
-                question,
-                answer,
-                tolerance,
-                unit,
-                why,
-            } => {
-                render_glossary_text(ui, question, &chunk.terms, matched_terms, 20.5, color::CREAM);
-                ui.add_space(4.0);
-                let (mut input, mut result, mut invalid_hint) = match lesson.practice.get(id) {
-                    Some(PracticeState::Fill {
-                        input,
-                        result,
-                        invalid_hint,
-                    }) => (input.clone(), *result, *invalid_hint),
-                    _ => (String::new(), None, false),
-                };
-
-                ui.horizontal_wrapped(|ui| {
-                    let edit_w = if unit.is_empty() {
-                        ui.available_width().clamp(140.0, 260.0)
-                    } else {
-                        (ui.available_width() - 90.0).clamp(110.0, 210.0)
-                    };
-                    ui.add_sized(
-                        Vec2::new(edit_w, theme::TOUCH_MIN),
-                        egui::TextEdit::singleline(&mut input)
-                            .id_salt(format!("lesson_fill_{}_{}", lesson.chunk_id, act_idx))
-                            .hint_text("Jawaban angka"),
-                    );
-                    if !unit.is_empty() {
-                        ui.add(egui::Label::new(theme::vt_text(unit, 19.0, color::MUTED)).wrap());
-                    }
-                });
-                ui.add_space(4.0);
-                if theme::pixel_icon_button_full_width(
-                    ui,
-                    UiIcon::Check,
-                    "Periksa Jawaban",
-                    color::GREEN_DARK,
-                    color::CREAM,
-                )
-                .clicked()
-                {
-                    let eval = evaluate_fill_number(&input, *answer, *tolerance);
-                    if eval.valid {
-                        record_attempt(app, &lesson.chunk_id, id, &all_ids);
-                        result = Some(eval.is_correct);
-                        invalid_hint = false;
-                        app.play_sfx(if eval.is_correct {
-                            SfxKind::Attack
-                        } else {
-                            SfxKind::PlayerHit
-                        });
-                    } else {
-                        invalid_hint = true;
-                        app.play_sfx(SfxKind::Fizzle);
-                    }
-                }
-
-                lesson.practice.insert(
-                    id.clone(),
-                    PracticeState::Fill {
-                        input,
-                        result,
-                        invalid_hint,
-                    },
-                );
-
-                if invalid_hint {
-                    sprites::icon_label(
+                LessonPracticeActivity::FillNumber {
+                    id,
+                    question,
+                    answer,
+                    tolerance,
+                    unit,
+                    hint,
+                    why,
+                } => {
+                    render_glossary_text(
                         ui,
-                        UiIcon::Cross,
-                        "Masukkan angka yang valid (contoh: 12,5 atau 120.000).",
-                        19.0,
-                        color::GOLD,
+                        question,
+                        &chunk.terms,
+                        matched_terms,
+                        20.5,
+                        color::CREAM,
                     );
-                }
-                if let Some(ok) = result {
                     ui.add_space(4.0);
-                    let ans_str = format_bar_value(*answer);
-                    let suffix = if unit.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" {unit}")
+                    let (
+                        mut input,
+                        mut result,
+                        mut invalid_hint,
+                        mut wrong_tries,
+                        mut solved,
+                        mut revealed,
+                    ) = match lesson.practice.get(id) {
+                        Some(PracticeState::Fill {
+                            input,
+                            result,
+                            invalid_hint,
+                            wrong_tries,
+                            solved,
+                            revealed,
+                        }) => (
+                            input.clone(),
+                            *result,
+                            *invalid_hint,
+                            *wrong_tries,
+                            *solved,
+                            *revealed,
+                        ),
+                        _ => (String::new(), None, false, 0, false, false),
                     };
-                    let msg = if ok {
-                        format!("Benar! Jawaban: {ans_str}{suffix}")
-                    } else {
-                        format!("Belum tepat. Jawaban: {ans_str}{suffix}")
-                    };
-                    theme::pixel_box(ui, if ok { PixelBox::Green } else { PixelBox::Red }, |ui| {
-                        sprites::icon_label(
-                            ui,
-                            if ok { UiIcon::Check } else { UiIcon::Cross },
-                            &msg,
-                            20.0,
-                            if ok { color::GREEN } else { color::RED },
-                        );
-                        render_glossary_text(
-                            ui,
-                            why,
-                            &chunk.terms,
-                            matched_terms,
-                            19.0,
-                            color::CREAM,
-                        );
-                    });
-                }
-            }
-            LessonPracticeActivity::Order {
-                id,
-                question,
-                items,
-                why,
-            } => {
-                render_glossary_text(ui, question, &chunk.terms, matched_terms, 20.5, color::CREAM);
-                ui.label(theme::vt_text(
-                    "Ketuk item sesuai urutan yang benar:",
-                    18.5,
-                    color::MUTED,
-                ));
-                ui.add_space(4.0);
-                if !lesson.practice.contains_key(id) {
-                    lesson.practice.insert(
-                        id.clone(),
-                        PracticeState::Order {
-                            shuffled: shuffle_order_items(items, &mut app.rng),
-                            picked: Vec::new(),
-                            result: None,
-                        },
-                    );
-                }
-                let (shuffled, mut picked, mut result) = match lesson.practice.get(id) {
-                    Some(PracticeState::Order {
-                        shuffled,
-                        picked,
-                        result,
-                    }) => (shuffled.clone(), picked.clone(), result.clone()),
-                    _ => (Vec::new(), Vec::new(), None),
-                };
 
-                if !picked.is_empty() {
-                    theme::pixel_box(ui, PixelBox::Normal, |ui| {
-                        ui.label(theme::pixel_text("URUTANMU:", 9.5, color::GOLD));
-                        for (pos, &s_idx) in picked.iter().enumerate() {
-                            if let Some(it) = shuffled.get(s_idx) {
-                                let wrong_here = result
-                                    .as_ref()
-                                    .map(|ev| ev.wrong_positions.contains(&pos))
-                                    .unwrap_or(false);
-                                let col = if result.is_some() {
-                                    if wrong_here {
-                                        color::RED
-                                    } else {
-                                        color::GREEN
-                                    }
+                    if !solved && !revealed {
+                        ui.horizontal_wrapped(|ui| {
+                            let edit_w = if unit.is_empty() {
+                                ui.available_width().clamp(140.0, 260.0)
+                            } else {
+                                (ui.available_width() - 90.0).clamp(110.0, 210.0)
+                            };
+                            ui.add_sized(
+                                Vec2::new(edit_w, theme::TOUCH_MIN),
+                                egui::TextEdit::singleline(&mut input)
+                                    .id_salt(format!(
+                                        "lesson_fill_{}_{}",
+                                        lesson.chunk_id, act_idx
+                                    ))
+                                    .hint_text("Jawaban angka"),
+                            );
+                            if !unit.is_empty() {
+                                ui.add(
+                                    egui::Label::new(theme::vt_text(unit, 19.0, color::MUTED))
+                                        .wrap(),
+                                );
+                            }
+                        });
+                        ui.add_space(4.0);
+                        if theme::pixel_icon_button_full_width(
+                            ui,
+                            UiIcon::Check,
+                            "Periksa Jawaban",
+                            color::GREEN_DARK,
+                            color::CREAM,
+                        )
+                        .clicked()
+                        {
+                            let eval = evaluate_fill_number(&input, *answer, *tolerance);
+                            if eval.valid {
+                                invalid_hint = false;
+                                result = Some(eval.is_correct);
+                                if eval.is_correct {
+                                    solved = true;
+                                    record_attempt(
+                                        app,
+                                        &lesson.chunk_id,
+                                        id,
+                                        true,
+                                        false,
+                                        &all_ids,
+                                    );
+                                    app.play_sfx(SfxKind::Attack);
                                 } else {
-                                    color::CREAM
-                                };
-                                ui.label(theme::vt_text(
-                                    &format!("{}. {}", pos + 1, it.text),
-                                    19.5,
-                                    col,
-                                ));
+                                    wrong_tries = wrong_tries.saturating_add(1);
+                                    app.play_sfx(SfxKind::PlayerHit);
+                                }
+                            } else {
+                                invalid_hint = true;
+                                app.play_sfx(SfxKind::Fizzle);
                             }
                         }
-                    });
-                    ui.add_space(4.0);
-                }
 
-                // Tampilkan item yang belum dipilih (dalam urutan TERACAK!).
-                for (s_idx, item) in shuffled.iter().enumerate() {
-                    if picked.contains(&s_idx) {
-                        continue;
-                    }
-                    if theme::pixel_button_full_width(
-                        ui,
-                        &item.text,
-                        color::DUNGEON,
-                        color::CREAM,
-                    )
-                    .clicked()
-                    {
-                        picked.push(s_idx);
-                        result = None;
-                        app.play_sfx(SfxKind::Click);
-                    }
-                    ui.add_space(4.0);
-                }
-
-                if !picked.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        if theme::pixel_icon_button(
-                            ui,
-                            UiIcon::Back,
-                            "Hapus Terakhir",
-                            color::DUNGEON,
-                            color::RED,
-                        )
-                        .clicked()
-                        {
-                            picked.pop();
-                            result = None;
-                            app.play_sfx(SfxKind::Click);
-                        }
-                        if theme::pixel_icon_button(
-                            ui,
-                            UiIcon::Refresh,
-                            "Reset",
-                            color::DUNGEON,
-                            color::MUTED,
-                        )
-                        .clicked()
-                        {
-                            picked.clear();
-                            result = None;
-                            app.play_sfx(SfxKind::Click);
-                        }
-                    });
-                    ui.add_space(4.0);
-                }
-
-                if picked.len() == items.len()
-                    && theme::pixel_icon_button_full_width(
-                        ui,
-                        UiIcon::Check,
-                        "Periksa Urutan",
-                        color::GREEN_DARK,
-                        color::CREAM,
-                    )
-                    .clicked()
-                {
-                    let built: Vec<String> = picked
-                        .iter()
-                        .filter_map(|&idx| shuffled.get(idx).map(|s| s.text.clone()))
-                        .collect();
-                    let eval = evaluate_order_attempt(&built, items);
-                    record_attempt(app, &lesson.chunk_id, id, &all_ids);
-                    app.play_sfx(if eval.is_correct {
-                        SfxKind::Attack
-                    } else {
-                        SfxKind::PlayerHit
-                    });
-                    result = Some(eval);
-                }
-
-                lesson.practice.insert(
-                    id.clone(),
-                    PracticeState::Order {
-                        shuffled,
-                        picked,
-                        result: result.clone(),
-                    },
-                );
-
-                if let Some(ev) = result {
-                    ui.add_space(4.0);
-                    theme::pixel_box(
-                        ui,
-                        if ev.is_correct {
-                            PixelBox::Green
-                        } else {
-                            PixelBox::Red
-                        },
-                        |ui| {
+                        if invalid_hint {
+                            ui.add_space(4.0);
                             sprites::icon_label(
                                 ui,
-                                if ev.is_correct {
-                                    UiIcon::Check
-                                } else {
-                                    UiIcon::Cross
-                                },
-                                if ev.is_correct {
-                                    "Urutan benar!"
-                                } else {
-                                    "Urutan belum tepat — perbaiki posisi merah lalu coba lagi."
-                                },
-                                20.0,
-                                if ev.is_correct {
-                                    color::GREEN
-                                } else {
-                                    color::RED
-                                },
+                                UiIcon::Cross,
+                                "Masukkan angka yang valid (contoh: 12,5 atau 120.000).",
+                                19.0,
+                                color::GOLD,
                             );
-                            render_glossary_text(
+                        }
+
+                        if !solved && wrong_tries >= 1 {
+                            ui.add_space(4.0);
+                            theme::pixel_box(ui, PixelBox::Red, |ui| {
+                                sprites::icon_label(
+                                    ui,
+                                    UiIcon::Cross,
+                                    "Belum tepat — coba periksa kembali perhitunganmu!",
+                                    19.5,
+                                    color::RED,
+                                );
+                            });
+                            show_practice_hint_box(
                                 ui,
-                                why,
+                                hint.as_deref(),
                                 &chunk.terms,
                                 matched_terms,
-                                19.0,
-                                color::CREAM,
                             );
-                        },
-                    );
-                }
-            }
-            LessonPracticeActivity::Match {
-                id,
-                question,
-                pairs,
-                why,
-            } => {
-                render_glossary_text(ui, question, &chunk.terms, matched_terms, 20.5, color::CREAM);
-                ui.label(theme::vt_text(
-                    "Ketuk item kiri lalu pilih pasangannya di bawah:",
-                    18.5,
-                    color::MUTED,
-                ));
-                ui.add_space(4.0);
-                if !lesson.practice.contains_key(id) {
+                            if wrong_tries >= 2 {
+                                ui.add_space(6.0);
+                                if theme::pixel_icon_button_full_width(
+                                    ui,
+                                    UiIcon::Eye,
+                                    "Lihat Jawaban",
+                                    color::GOLD_DARK,
+                                    color::CREAM,
+                                )
+                                .clicked()
+                                {
+                                    revealed = true;
+                                    input = format_bar_value(*answer);
+                                    result = Some(false);
+                                    invalid_hint = false;
+                                    record_attempt(
+                                        app,
+                                        &lesson.chunk_id,
+                                        id,
+                                        false,
+                                        true,
+                                        &all_ids,
+                                    );
+                                    app.play_sfx(SfxKind::Click);
+                                }
+                            }
+                        }
+                    }
+
                     lesson.practice.insert(
                         id.clone(),
-                        PracticeState::Match {
-                            rights: prepare_match_right_options(pairs, &mut app.rng),
-                            picks: BTreeMap::new(),
-                            active_left: if pairs.is_empty() { None } else { Some(0) },
-                            result: None,
+                        PracticeState::Fill {
+                            input,
+                            result,
+                            invalid_hint,
+                            wrong_tries,
+                            solved,
+                            revealed,
                         },
                     );
-                }
-                let (rights, mut picks, mut active_left, mut result) = match lesson.practice.get(id)
-                {
-                    Some(PracticeState::Match {
-                        rights,
-                        picks,
-                        active_left,
-                        result,
-                    }) => (rights.clone(), picks.clone(), *active_left, result.clone()),
-                    _ => (Vec::new(), BTreeMap::new(), None, None),
-                };
 
-                // Daftar item kiri (ramah sentuh ≥ 48 dp, membungkus teks panjang).
-                for (li, pair) in pairs.iter().enumerate() {
-                    let is_active = active_left == Some(li);
-                    let chosen_right = picks.get(&li).cloned();
-                    let wrong_here = result
-                        .as_ref()
-                        .map(|ev| ev.wrong_left_indices.contains(&li))
-                        .unwrap_or(false);
-                    let bg = if result.is_some() {
-                        if wrong_here {
-                            color::RED_DARK
+                    if solved || revealed {
+                        ui.add_space(4.0);
+                        let ans_str = format_bar_value(*answer);
+                        let suffix = if unit.is_empty() {
+                            String::new()
                         } else {
-                            color::GREEN_DARK
-                        }
-                    } else if is_active {
-                        color::GOLD_DARK
-                    } else if chosen_right.is_some() {
-                        color::PANEL_LIGHT
-                    } else {
-                        color::DUNGEON
-                    };
-                    let right_preview = chosen_right
-                        .as_deref()
-                        .unwrap_or("[Ketuk untuk memilih pasangan]");
-                    let label = format!("{}. {}  →  {}", li + 1, pair.left, right_preview);
-                    if theme::pixel_button_full_width(ui, &label, bg, color::CREAM).clicked() {
-                        active_left = Some(li);
-                        app.play_sfx(SfxKind::Click);
+                            format!(" {unit}")
+                        };
+                        let msg = if solved {
+                            format!("Benar! Jawaban: {ans_str}{suffix}")
+                        } else {
+                            format!("Jawaban diungkap: {ans_str}{suffix}")
+                        };
+                        theme::pixel_box(
+                            ui,
+                            if solved {
+                                PixelBox::Green
+                            } else {
+                                PixelBox::Gold
+                            },
+                            |ui| {
+                                sprites::icon_label(
+                                    ui,
+                                    if solved { UiIcon::Check } else { UiIcon::Eye },
+                                    &msg,
+                                    20.0,
+                                    if solved { color::GREEN } else { color::GOLD },
+                                );
+                                render_glossary_text(
+                                    ui,
+                                    why,
+                                    &chunk.terms,
+                                    matched_terms,
+                                    19.0,
+                                    color::CREAM,
+                                );
+                            },
+                        );
                     }
-                    ui.add_space(4.0);
                 }
+                LessonPracticeActivity::Order {
+                    id,
+                    question,
+                    items,
+                    hint,
+                    why,
+                } => {
+                    render_glossary_text(
+                        ui,
+                        question,
+                        &chunk.terms,
+                        matched_terms,
+                        20.5,
+                        color::CREAM,
+                    );
+                    ui.add(
+                        egui::Label::new(theme::vt_text(
+                            "Ketuk item sesuai urutan yang benar:",
+                            18.5,
+                            color::MUTED,
+                        ))
+                        .wrap(),
+                    );
+                    ui.add_space(4.0);
+                    if !lesson.practice.contains_key(id) {
+                        lesson.practice.insert(
+                            id.clone(),
+                            PracticeState::Order {
+                                shuffled: shuffle_order_items(items, &mut app.rng),
+                                picked: Vec::new(),
+                                result: None,
+                                wrong_tries: 0,
+                                solved: false,
+                                revealed: false,
+                            },
+                        );
+                    }
+                    let (
+                        shuffled,
+                        mut picked,
+                        mut result,
+                        mut wrong_tries,
+                        mut solved,
+                        mut revealed,
+                    ) = match lesson.practice.get(id) {
+                        Some(PracticeState::Order {
+                            shuffled,
+                            picked,
+                            result,
+                            wrong_tries,
+                            solved,
+                            revealed,
+                        }) => (
+                            shuffled.clone(),
+                            picked.clone(),
+                            result.clone(),
+                            *wrong_tries,
+                            *solved,
+                            *revealed,
+                        ),
+                        _ => (Vec::new(), Vec::new(), None, 0, false, false),
+                    };
 
-                // Panel pilihan kanan (dalam urutan TERACAK dari `prepare_match_right_options`).
-                if let Some(li) = active_left {
-                    if let Some(pair) = pairs.get(li) {
-                        theme::pixel_box(ui, PixelBox::Gold, |ui| {
+                    let locked = solved || revealed;
+
+                    if !picked.is_empty() {
+                        theme::pixel_box(ui, PixelBox::Normal, |ui| {
                             ui.label(theme::pixel_text(
-                                &format!("PILIH PASANGAN UNTUK \"{}\":", pair.left),
+                                if revealed {
+                                    "URUTAN BENAR:"
+                                } else {
+                                    "URUTANMU:"
+                                },
                                 9.5,
                                 color::GOLD,
                             ));
-                            ui.add_space(4.0);
-                            for r in &rights {
-                                let selected_for_this =
-                                    picks.get(&li).map(|s| s == &r.text).unwrap_or(false);
-                                let used_elsewhere = picks
-                                    .iter()
-                                    .any(|(&k, v)| k != li && v == &r.text);
-                                let bg = if selected_for_this {
-                                    color::GREEN_DARK
-                                } else if used_elsewhere {
-                                    color::PANEL_DARK
-                                } else {
-                                    color::DUNGEON
-                                };
-                                if theme::pixel_button_full_width(ui, &r.text, bg, color::CREAM)
-                                    .clicked()
-                                {
-                                    picks.insert(li, r.text.clone());
-                                    result = None;
-                                    // Lanjut otomatis ke item kiri berikutnya yang belum dipasangkan.
-                                    active_left = (0..pairs.len())
-                                        .find(|idx| !picks.contains_key(idx))
-                                        .or(Some(li));
-                                    app.play_sfx(SfxKind::Click);
+                            for (pos, &s_idx) in picked.iter().enumerate() {
+                                if let Some(it) = shuffled.get(s_idx) {
+                                    let wrong_here = result
+                                        .as_ref()
+                                        .map(|ev| ev.wrong_positions.contains(&pos))
+                                        .unwrap_or(false);
+                                    let col = if result.is_some() || locked {
+                                        if wrong_here {
+                                            color::RED
+                                        } else {
+                                            color::GREEN
+                                        }
+                                    } else {
+                                        color::CREAM
+                                    };
+                                    ui.add(
+                                        egui::Label::new(theme::vt_text(
+                                            &format!("{}. {}", pos + 1, it.text),
+                                            19.5,
+                                            col,
+                                        ))
+                                        .wrap(),
+                                    );
                                 }
-                                ui.add_space(3.0);
                             }
                         });
                         ui.add_space(4.0);
                     }
-                }
 
-                if picks.len() == pairs.len()
-                    && theme::pixel_icon_button_full_width(
-                        ui,
-                        UiIcon::Check,
-                        "Periksa Pasangan",
-                        color::GREEN_DARK,
-                        color::CREAM,
-                    )
-                    .clicked()
-                {
-                    let eval = evaluate_match_attempt(&picks, pairs);
-                    record_attempt(app, &lesson.chunk_id, id, &all_ids);
-                    app.play_sfx(if eval.is_correct {
-                        SfxKind::Attack
-                    } else {
-                        SfxKind::PlayerHit
-                    });
-                    result = Some(eval);
-                }
-
-                lesson.practice.insert(
-                    id.clone(),
-                    PracticeState::Match {
-                        rights,
-                        picks,
-                        active_left,
-                        result: result.clone(),
-                    },
-                );
-
-                if let Some(ev) = result {
-                    ui.add_space(4.0);
-                    theme::pixel_box(
-                        ui,
-                        if ev.is_correct {
-                            PixelBox::Green
-                        } else {
-                            PixelBox::Red
-                        },
-                        |ui| {
-                            sprites::icon_label(
+                    if !locked {
+                        // Tampilkan item yang belum dipilih (dalam urutan TERACAK!).
+                        for (s_idx, item) in shuffled.iter().enumerate() {
+                            if picked.contains(&s_idx) {
+                                continue;
+                            }
+                            if theme::pixel_button_full_width(
                                 ui,
-                                if ev.is_correct {
-                                    UiIcon::Check
-                                } else {
-                                    UiIcon::Cross
-                                },
-                                if ev.is_correct {
-                                    "Semua pasangan benar!"
-                                } else {
-                                    "Ada pasangan yang belum tepat — ketuk yang merah untuk mengganti."
-                                },
-                                20.0,
-                                if ev.is_correct {
-                                    color::GREEN
-                                } else {
-                                    color::RED
-                                },
-                            );
-                            render_glossary_text(
+                                &item.text,
+                                color::DUNGEON,
+                                color::CREAM,
+                            )
+                            .clicked()
+                            {
+                                picked.push(s_idx);
+                                result = None;
+                                app.play_sfx(SfxKind::Click);
+                            }
+                            ui.add_space(4.0);
+                        }
+
+                        if !picked.is_empty() {
+                            ui.horizontal_wrapped(|ui| {
+                                if theme::pixel_icon_button(
+                                    ui,
+                                    UiIcon::Back,
+                                    "Hapus Terakhir",
+                                    color::DUNGEON,
+                                    color::RED,
+                                )
+                                .clicked()
+                                {
+                                    picked.pop();
+                                    result = None;
+                                    app.play_sfx(SfxKind::Click);
+                                }
+                                if theme::pixel_icon_button(
+                                    ui,
+                                    UiIcon::Refresh,
+                                    "Reset",
+                                    color::DUNGEON,
+                                    color::MUTED,
+                                )
+                                .clicked()
+                                {
+                                    picked.clear();
+                                    result = None;
+                                    app.play_sfx(SfxKind::Click);
+                                }
+                            });
+                            ui.add_space(4.0);
+                        }
+
+                        if picked.len() == items.len()
+                            && theme::pixel_icon_button_full_width(
                                 ui,
-                                why,
+                                UiIcon::Check,
+                                "Periksa Urutan",
+                                color::GREEN_DARK,
+                                color::CREAM,
+                            )
+                            .clicked()
+                        {
+                            let built: Vec<String> = picked
+                                .iter()
+                                .filter_map(|&idx| shuffled.get(idx).map(|s| s.text.clone()))
+                                .collect();
+                            let eval = evaluate_order_attempt(&built, items);
+                            if eval.is_correct {
+                                solved = true;
+                                record_attempt(
+                                    app,
+                                    &lesson.chunk_id,
+                                    id,
+                                    true,
+                                    false,
+                                    &all_ids,
+                                );
+                                app.play_sfx(SfxKind::Attack);
+                            } else {
+                                wrong_tries = wrong_tries.saturating_add(1);
+                                app.play_sfx(SfxKind::PlayerHit);
+                            }
+                            result = Some(eval);
+                        }
+
+                        if !solved && wrong_tries >= 1 {
+                            if let Some(ev) = &result {
+                                if !ev.is_correct {
+                                    ui.add_space(4.0);
+                                    theme::pixel_box(ui, PixelBox::Red, |ui| {
+                                        sprites::icon_label(
+                                            ui,
+                                            UiIcon::Cross,
+                                            "Urutan belum tepat — perbaiki posisi merah lalu coba lagi.",
+                                            19.5,
+                                            color::RED,
+                                        );
+                                    });
+                                }
+                            }
+                            show_practice_hint_box(
+                                ui,
+                                hint.as_deref(),
                                 &chunk.terms,
                                 matched_terms,
-                                19.0,
-                                color::CREAM,
                             );
+                            if wrong_tries >= 2 {
+                                ui.add_space(6.0);
+                                if theme::pixel_icon_button_full_width(
+                                    ui,
+                                    UiIcon::Eye,
+                                    "Lihat Jawaban",
+                                    color::GOLD_DARK,
+                                    color::CREAM,
+                                )
+                                .clicked()
+                                {
+                                    let mut sol_picked = Vec::with_capacity(items.len());
+                                    for orig_idx in 0..items.len() {
+                                        if let Some(s_idx) = shuffled
+                                            .iter()
+                                            .position(|it| it.correct_index == orig_idx)
+                                        {
+                                            sol_picked.push(s_idx);
+                                        }
+                                    }
+                                    picked = sol_picked;
+                                    let built: Vec<String> = picked
+                                        .iter()
+                                        .filter_map(|&idx| {
+                                            shuffled.get(idx).map(|s| s.text.clone())
+                                        })
+                                        .collect();
+                                    result = Some(evaluate_order_attempt(&built, items));
+                                    revealed = true;
+                                    record_attempt(
+                                        app,
+                                        &lesson.chunk_id,
+                                        id,
+                                        false,
+                                        true,
+                                        &all_ids,
+                                    );
+                                    app.play_sfx(SfxKind::Click);
+                                }
+                            }
+                        }
+                    }
+
+                    lesson.practice.insert(
+                        id.clone(),
+                        PracticeState::Order {
+                            shuffled,
+                            picked,
+                            result,
+                            wrong_tries,
+                            solved,
+                            revealed,
                         },
                     );
+
+                    if solved || revealed {
+                        ui.add_space(4.0);
+                        theme::pixel_box(
+                            ui,
+                            if solved {
+                                PixelBox::Green
+                            } else {
+                                PixelBox::Gold
+                            },
+                            |ui| {
+                                sprites::icon_label(
+                                    ui,
+                                    if solved { UiIcon::Check } else { UiIcon::Eye },
+                                    if solved {
+                                        "Urutan benar!"
+                                    } else {
+                                        "Urutan benar diungkap:"
+                                    },
+                                    20.0,
+                                    if solved { color::GREEN } else { color::GOLD },
+                                );
+                                render_glossary_text(
+                                    ui,
+                                    why,
+                                    &chunk.terms,
+                                    matched_terms,
+                                    19.0,
+                                    color::CREAM,
+                                );
+                            },
+                        );
+                    }
+                }
+                LessonPracticeActivity::Match {
+                    id,
+                    question,
+                    pairs,
+                    hint,
+                    why,
+                } => {
+                    render_glossary_text(
+                        ui,
+                        question,
+                        &chunk.terms,
+                        matched_terms,
+                        20.5,
+                        color::CREAM,
+                    );
+                    ui.add(
+                        egui::Label::new(theme::vt_text(
+                            "Ketuk item kiri lalu pilih pasangannya di bawah:",
+                            18.5,
+                            color::MUTED,
+                        ))
+                        .wrap(),
+                    );
+                    ui.add_space(4.0);
+                    if !lesson.practice.contains_key(id) {
+                        lesson.practice.insert(
+                            id.clone(),
+                            PracticeState::Match {
+                                rights: prepare_match_right_options(pairs, &mut app.rng),
+                                picks: BTreeMap::new(),
+                                active_left: if pairs.is_empty() { None } else { Some(0) },
+                                result: None,
+                                wrong_tries: 0,
+                                solved: false,
+                                revealed: false,
+                            },
+                        );
+                    }
+                    let (
+                        rights,
+                        mut picks,
+                        mut active_left,
+                        mut result,
+                        mut wrong_tries,
+                        mut solved,
+                        mut revealed,
+                    ) = match lesson.practice.get(id) {
+                        Some(PracticeState::Match {
+                            rights,
+                            picks,
+                            active_left,
+                            result,
+                            wrong_tries,
+                            solved,
+                            revealed,
+                        }) => (
+                            rights.clone(),
+                            picks.clone(),
+                            *active_left,
+                            result.clone(),
+                            *wrong_tries,
+                            *solved,
+                            *revealed,
+                        ),
+                        _ => (Vec::new(), BTreeMap::new(), None, None, 0, false, false),
+                    };
+
+                    let locked = solved || revealed;
+
+                    // Daftar item kiri (ramah sentuh ≥ 48 dp, membungkus teks panjang).
+                    for (li, pair) in pairs.iter().enumerate() {
+                        let is_active = !locked && active_left == Some(li);
+                        let chosen_right = picks.get(&li).cloned();
+                        let wrong_here = result
+                            .as_ref()
+                            .map(|ev| ev.wrong_left_indices.contains(&li))
+                            .unwrap_or(false);
+                        let bg = if locked {
+                            color::GREEN_DARK
+                        } else if result.is_some() {
+                            if wrong_here {
+                                color::RED_DARK
+                            } else {
+                                color::GREEN_DARK
+                            }
+                        } else if is_active {
+                            color::GOLD_DARK
+                        } else if chosen_right.is_some() {
+                            color::PANEL_LIGHT
+                        } else {
+                            color::DUNGEON
+                        };
+                        let right_preview = chosen_right
+                            .as_deref()
+                            .unwrap_or("[Ketuk untuk memilih pasangan]");
+                        let label = format!("{}. {}  →  {}", li + 1, pair.left, right_preview);
+                        if theme::pixel_button_full_width(ui, &label, bg, color::CREAM).clicked()
+                            && !locked
+                        {
+                            active_left = Some(li);
+                            app.play_sfx(SfxKind::Click);
+                        }
+                        ui.add_space(4.0);
+                    }
+
+                    if !locked {
+                        // Panel pilihan kanan (dalam urutan TERACAK dari `prepare_match_right_options`).
+                        if let Some(li) = active_left {
+                            if let Some(pair) = pairs.get(li) {
+                                theme::pixel_box(ui, PixelBox::Gold, |ui| {
+                                    ui.add(
+                                        egui::Label::new(theme::pixel_text(
+                                            &format!("PILIH PASANGAN UNTUK \"{}\":", pair.left),
+                                            9.5,
+                                            color::GOLD,
+                                        ))
+                                        .wrap(),
+                                    );
+                                    ui.add_space(4.0);
+                                    for r in &rights {
+                                        let selected_for_this = picks
+                                            .get(&li)
+                                            .map(|s| s == &r.text)
+                                            .unwrap_or(false);
+                                        let used_elsewhere = picks
+                                            .iter()
+                                            .any(|(&k, v)| k != li && v == &r.text);
+                                        let bg = if selected_for_this {
+                                            color::GREEN_DARK
+                                        } else if used_elsewhere {
+                                            color::PANEL_DARK
+                                        } else {
+                                            color::DUNGEON
+                                        };
+                                        if theme::pixel_button_full_width(
+                                            ui,
+                                            &r.text,
+                                            bg,
+                                            color::CREAM,
+                                        )
+                                        .clicked()
+                                        {
+                                            picks.insert(li, r.text.clone());
+                                            result = None;
+                                            // Lanjut otomatis ke item kiri berikutnya yang belum dipasangkan.
+                                            active_left = (0..pairs.len())
+                                                .find(|idx| !picks.contains_key(idx))
+                                                .or(Some(li));
+                                            app.play_sfx(SfxKind::Click);
+                                        }
+                                        ui.add_space(3.0);
+                                    }
+                                });
+                                ui.add_space(4.0);
+                            }
+                        }
+
+                        if picks.len() == pairs.len()
+                            && theme::pixel_icon_button_full_width(
+                                ui,
+                                UiIcon::Check,
+                                "Periksa Pasangan",
+                                color::GREEN_DARK,
+                                color::CREAM,
+                            )
+                            .clicked()
+                        {
+                            let eval = evaluate_match_attempt(&picks, pairs);
+                            if eval.is_correct {
+                                solved = true;
+                                active_left = None;
+                                record_attempt(
+                                    app,
+                                    &lesson.chunk_id,
+                                    id,
+                                    true,
+                                    false,
+                                    &all_ids,
+                                );
+                                app.play_sfx(SfxKind::Attack);
+                            } else {
+                                wrong_tries = wrong_tries.saturating_add(1);
+                                app.play_sfx(SfxKind::PlayerHit);
+                            }
+                            result = Some(eval);
+                        }
+
+                        if !solved && wrong_tries >= 1 {
+                            if let Some(ev) = &result {
+                                if !ev.is_correct {
+                                    ui.add_space(4.0);
+                                    theme::pixel_box(ui, PixelBox::Red, |ui| {
+                                        sprites::icon_label(
+                                            ui,
+                                            UiIcon::Cross,
+                                            "Ada pasangan yang belum tepat — ketuk yang merah untuk mengganti.",
+                                            19.5,
+                                            color::RED,
+                                        );
+                                    });
+                                }
+                            }
+                            show_practice_hint_box(
+                                ui,
+                                hint.as_deref(),
+                                &chunk.terms,
+                                matched_terms,
+                            );
+                            if wrong_tries >= 2 {
+                                ui.add_space(6.0);
+                                if theme::pixel_icon_button_full_width(
+                                    ui,
+                                    UiIcon::Eye,
+                                    "Lihat Jawaban",
+                                    color::GOLD_DARK,
+                                    color::CREAM,
+                                )
+                                .clicked()
+                                {
+                                    picks.clear();
+                                    for (li, pair) in pairs.iter().enumerate() {
+                                        picks.insert(li, pair.right.clone());
+                                    }
+                                    active_left = None;
+                                    result = Some(evaluate_match_attempt(&picks, pairs));
+                                    revealed = true;
+                                    record_attempt(
+                                        app,
+                                        &lesson.chunk_id,
+                                        id,
+                                        false,
+                                        true,
+                                        &all_ids,
+                                    );
+                                    app.play_sfx(SfxKind::Click);
+                                }
+                            }
+                        }
+                    }
+
+                    lesson.practice.insert(
+                        id.clone(),
+                        PracticeState::Match {
+                            rights,
+                            picks,
+                            active_left,
+                            result,
+                            wrong_tries,
+                            solved,
+                            revealed,
+                        },
+                    );
+
+                    if solved || revealed {
+                        ui.add_space(4.0);
+                        theme::pixel_box(
+                            ui,
+                            if solved {
+                                PixelBox::Green
+                            } else {
+                                PixelBox::Gold
+                            },
+                            |ui| {
+                                sprites::icon_label(
+                                    ui,
+                                    if solved { UiIcon::Check } else { UiIcon::Eye },
+                                    if solved {
+                                        "Semua pasangan benar!"
+                                    } else {
+                                        "Pasangan benar diungkap:"
+                                    },
+                                    20.0,
+                                    if solved { color::GREEN } else { color::GOLD },
+                                );
+                                render_glossary_text(
+                                    ui,
+                                    why,
+                                    &chunk.terms,
+                                    matched_terms,
+                                    19.0,
+                                    color::CREAM,
+                                );
+                            },
+                        );
+                    }
+                }
+                LessonPracticeActivity::SliderChallenge { id, .. } => {
+                    let lab_ui = lesson
+                        .slider_labs
+                        .entry(act_idx)
+                        .or_insert_with(|| SliderLabUi::from_activity(activity));
+                    match slider_labs::show_slider_lab_challenge(ui, lab_ui, activity, false) {
+                        SliderLabOutcome::Pending => {}
+                        SliderLabOutcome::Passed => {
+                            record_attempt(app, &lesson.chunk_id, id, true, false, &all_ids);
+                            app.play_sfx(SfxKind::Attack);
+                        }
+                        SliderLabOutcome::FailedAttempt => {
+                            app.play_sfx(SfxKind::PlayerHit);
+                        }
+                        SliderLabOutcome::Revealed => {
+                            record_attempt(app, &lesson.chunk_id, id, false, true, &all_ids);
+                            app.play_sfx(SfxKind::Click);
+                        }
+                    }
+                }
+                LessonPracticeActivity::PredictSandbox { id, .. }
+                | LessonPracticeActivity::SpotTheBug { id, .. }
+                | LessonPracticeActivity::PipelineBuilder { id, .. }
+                | LessonPracticeActivity::ScenarioBranch { id, .. } => {
+                    if let std::collections::btree_map::Entry::Vacant(slot) =
+                        lesson.interactive_engines.entry(act_idx)
+                    {
+                        if let Some(eng) = InteractiveEngineUi::from_activity(activity) {
+                            slot.insert(eng);
+                        }
+                    }
+                    if let Some(eng_ui) = lesson.interactive_engines.get_mut(&act_idx) {
+                        match interactive_engines::show_interactive_engine(
+                            ui, eng_ui, activity, false,
+                        ) {
+                            EngineOutcome::Pending => {}
+                            EngineOutcome::Passed => {
+                                record_attempt(app, &lesson.chunk_id, id, true, false, &all_ids);
+                                app.play_sfx(SfxKind::Attack);
+                            }
+                            EngineOutcome::FailedAttempt => {
+                                app.play_sfx(SfxKind::PlayerHit);
+                            }
+                            EngineOutcome::Revealed => {
+                                record_attempt(app, &lesson.chunk_id, id, false, true, &all_ids);
+                                app.play_sfx(SfxKind::Click);
+                            }
+                        }
+                    }
+                }
+                LessonPracticeActivity::Unknown => {
+                    ui.label(theme::vt_text("Latihan tidak dikenal.", 20.0, color::MUTED));
                 }
             }
-            LessonPracticeActivity::Unknown => {
-                ui.label(theme::vt_text("Latihan tidak dikenal.", 20.0, color::MUTED));
-            }
-        }
+        });
     }
 }
 
-fn record_attempt(app: &mut App, chunk_id: &str, activity_id: &str, all_ids: &[String]) {
+fn record_attempt(
+    app: &mut App,
+    chunk_id: &str,
+    activity_id: &str,
+    is_correct: bool,
+    revealed_after_two_tries: bool,
+    all_ids: &[String],
+) {
     app.apply(Action::RecordChunkPracticeAttempt {
         chunk_id: chunk_id.to_string(),
         activity_id: activity_id.to_string(),
+        is_correct,
+        revealed_after_two_tries,
         total_practice_ids: Some(all_ids.to_vec()),
     });
 }
@@ -2731,6 +3422,19 @@ fn show_real_task(
     ui.add_space(4.0);
     if let Some(task) = &chunk.real_task {
         render_glossary_text(ui, task, &chunk.terms, matched_terms, 20.0, color::CREAM);
+    }
+    if let Some(eh) = chunk
+        .evidence_hint
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        ui.add_space(4.0);
+        theme::pixel_box(ui, PixelBox::Cyan, |ui| {
+            sprites::icon_pixel_label(ui, UiIcon::Sparkle, "PETUNJUK BUKTI", 9.0, color::CYAN);
+            ui.add_space(2.0);
+            ui.add(egui::Label::new(theme::vt_text(eh, 18.5, color::CREAM)).wrap());
+        });
     }
     ui.add_space(6.0);
     let done = app
@@ -2819,7 +3523,7 @@ fn show_finish(
             sprites::icon_label(
                 ui,
                 UiIcon::Sparkle,
-                "Semua latihan sudah dicoba — chunk siap diselesaikan.",
+                "Semua latihan sudah tuntas — chunk siap diselesaikan.",
                 19.5,
                 color::GOLD,
             );
@@ -2842,19 +3546,25 @@ fn show_finish(
             }
         });
     } else {
-        let attempted = app
+        let completed_count = app
             .state
             .lesson_progress
             .get(&lesson.chunk_id)
-            .map(|p| p.attempted_activities.len())
+            .map(|p| {
+                chunk
+                    .practice
+                    .iter()
+                    .filter(|act| p.attempted_activities.iter().any(|a| a == act.id()))
+                    .count()
+            })
             .unwrap_or(0);
         theme::pixel_box(ui, PixelBox::Normal, |ui| {
             sprites::icon_label(
                 ui,
                 UiIcon::Book,
                 &format!(
-                    "Belum semua latihan dicoba ({}/{}). Kembali ke halaman Latihan untuk menyelesaikan chunk.",
-                    attempted,
+                    "Belum semua latihan selesai ({}/{}). Kembali ke halaman Latihan untuk menyelesaikan chunk.",
+                    completed_count,
                     chunk.practice.len()
                 ),
                 19.0,
@@ -2919,6 +3629,24 @@ fn show_finish(
             );
         }
     }
+
+    // Referensi belajar gratis terverifikasi (dengan lencana Pemula hijau / Lanjutan emas).
+    let refs = find_chunk_references(&lesson.chunk_id);
+    if !refs.is_empty() {
+        ui.add_space(10.0);
+        sprites::icon_pixel_label(
+            ui,
+            UiIcon::Sparkle,
+            "REFERENSI GRATIS TERVERIFIKASI",
+            10.0,
+            color::GOLD,
+        );
+        ui.add_space(4.0);
+        for r in refs {
+            scroll::show_reference_item(ui, r);
+            ui.add_space(4.0);
+        }
+    }
 }
 
 /// Tombol footer piksel berlebar tetap (`width × 48 dp`) agar bar navigasi
@@ -2964,7 +3692,8 @@ fn compact_footer_button(
             ReadingFont::Retro => FontId::new(18.0, FontFamily::Name(theme::FONT_VT.into())),
         };
         let max_text_w = (rect.width() - 12.0 - icon_size - gap).max(24.0);
-        let galley = painter.layout(label.to_owned(), font_id, fg, max_text_w);
+        let safe_label = theme::sanitize_display_text(label).into_owned();
+        let galley = painter.layout(safe_label, font_id, fg, max_text_w);
         let content_w = icon_size + gap + galley.size().x;
         let start_x = (rect.center().x - content_w * 0.5).max(rect.left() + 6.0);
         let icon_rect = Rect::from_center_size(
@@ -3204,10 +3933,13 @@ mod tests {
     }
 
     #[test]
-    fn open_with_rng_shuffles_all_128_chunks_and_siblings_resolve() {
+    fn open_with_rng_shuffles_all_166_chunks_and_siblings_resolve() {
         let mut rng = XorShift64::new(0x1234_5678_9abc_def0);
         let mut chunk_count = 0usize;
-        for file in dungeon_data::lessons::all_lesson_files() {
+        let mut slider_count = 0usize;
+        let mut engine_count = 0usize;
+
+        for file in dungeon_data::lessons::all_lesson_files_with_dlc() {
             for t in &file.topics {
                 for (expected_idx, c) in t.chunks.iter().enumerate() {
                     chunk_count += 1;
@@ -3215,11 +3947,16 @@ mod tests {
                         .expect("topic chunk must resolve siblings");
                     assert_eq!(sib.current_index, expected_idx);
                     assert_eq!(sib.chunks.len(), t.chunks.len());
+                    assert!(
+                        !find_chunk_references(&c.chunk_id).is_empty(),
+                        "topic chunk {} must expose verified references",
+                        c.chunk_id
+                    );
 
                     let ui = LessonUi::open_with_rng(&c.chunk_id, &mut rng);
                     assert_eq!(ui.guess_options.len(), c.guess.options.len());
                     assert_eq!(ui.guess_options.iter().filter(|o| o.is_correct).count(), 1);
-                    for act in &c.practice {
+                    for (act_idx, act) in c.practice.iter().enumerate() {
                         match act {
                             LessonPracticeActivity::Order { id, items, .. } if items.len() >= 2 => {
                                 let Some(PracticeState::Order { shuffled, .. }) =
@@ -3245,6 +3982,25 @@ mod tests {
                                     .all(|(i, r)| r.original_pair_index == i);
                                 assert!(!same, "Match {id} must never appear in solution order");
                             }
+                            LessonPracticeActivity::SliderChallenge { .. } => {
+                                slider_count += 1;
+                                assert!(
+                                    ui.slider_labs.contains_key(&act_idx),
+                                    "missing SliderLabUi state for {}[{act_idx}]",
+                                    c.chunk_id
+                                );
+                            }
+                            LessonPracticeActivity::PredictSandbox { .. }
+                            | LessonPracticeActivity::SpotTheBug { .. }
+                            | LessonPracticeActivity::PipelineBuilder { .. }
+                            | LessonPracticeActivity::ScenarioBranch { .. } => {
+                                engine_count += 1;
+                                assert!(
+                                    ui.interactive_engines.contains_key(&act_idx),
+                                    "missing InteractiveEngineUi state for {}[{act_idx}]",
+                                    c.chunk_id
+                                );
+                            }
                             _ => {}
                         }
                     }
@@ -3257,12 +4013,35 @@ mod tests {
                         .expect("quest chunk must resolve siblings");
                     assert_eq!(sib.current_index, expected_idx);
                     assert_eq!(sib.chunks.len(), q.chunks.len());
+                    assert!(
+                        !find_chunk_references(&c.chunk_id).is_empty(),
+                        "quest chunk {} must expose verified references",
+                        c.chunk_id
+                    );
                     let ui = LessonUi::open_with_rng(&c.chunk_id, &mut rng);
                     assert_eq!(ui.guess_options.len(), c.guess.options.len());
+                    for (act_idx, act) in c.practice.iter().enumerate() {
+                        match act {
+                            LessonPracticeActivity::SliderChallenge { .. } => {
+                                slider_count += 1;
+                                assert!(ui.slider_labs.contains_key(&act_idx));
+                            }
+                            LessonPracticeActivity::PredictSandbox { .. }
+                            | LessonPracticeActivity::SpotTheBug { .. }
+                            | LessonPracticeActivity::PipelineBuilder { .. }
+                            | LessonPracticeActivity::ScenarioBranch { .. } => {
+                                engine_count += 1;
+                                assert!(ui.interactive_engines.contains_key(&act_idx));
+                            }
+                            _ => {}
+                        }
+                    }
                 }
             }
         }
-        assert_eq!(chunk_count, 128);
+        assert_eq!(chunk_count, 166);
+        assert_eq!(slider_count, 15);
+        assert_eq!(engine_count, 8 + 41 + 39 + 30);
     }
 
     #[test]
@@ -3303,8 +4082,9 @@ mod tests {
         let mut app = App::new();
         app.set_safe_insets(32.0, 24.0);
 
-        // Sampel yang mencakup seluruh 5 visual (termasuk dotGrid 2000 titik & subsetOf),
-        // 4 mini-lab tertanam, 4 tipe latihan, realTask Lantai 5, dan quest Menara Lantai 6.
+        // Sampel yang mencakup seluruh 6 visual (termasuk dotGrid 2000 titik & subsetOf,
+        // codeBlock + language badge), seluruh mini-lab tertanam (inti + Floor 7 DLC),
+        // seluruh 9 format latihan, realTask Lantai 5 & 7, dan quest Menara Lantai 6.
         let sample_chunks = [
             "t1c1",  // dotGrid kecil
             "t2c3",  // dotGrid + subsetOf
@@ -3315,7 +4095,7 @@ mod tests {
             "t8c3",  // linePlot tanpa line (kurva sigmoid)
             "t4c1",  // matrixGrid tanpa header (1-col & 1x1)
             "m6c1",  // matrixGrid dengan row/colLabels panjang (Lantai 6)
-            "t6c1",  // codeBlock + focus lines
+            "t6c1",  // codeBlock + focus lines + language badge
             "t6c2",  // codeBlock 99-char pandas line
             "t12c1", // miniLab: neuron
             "t16c1", // miniLab: softmax
@@ -3323,6 +4103,9 @@ mod tests {
             "t20c2", // miniLab: latency
             "t21c1", // Floor 5 + realTask
             "m1c2",  // Floor 6 + Match panjang
+            "d30c2", // Floor 7 DLC + miniLab llmSampling + SliderChallenge
+            "d33c1", // Floor 7 DLC + miniLab lora + SliderChallenge
+            "d34c2", // Floor 7 DLC + miniLab rlGrid + SliderChallenge
         ];
 
         for cid in sample_chunks {
@@ -3337,6 +4120,204 @@ mod tests {
                 out.textures_delta.clear();
                 assert_no_horizontal_text_overflow(&out.shapes, 360.0, &format!("{cid} p{p}"));
             }
+        }
+    }
+
+    #[test]
+    fn floor7_dlc_and_all_five_new_practice_formats_render_cleanly_at_320dp_and_360dp() {
+        let ctx = Context::default();
+        theme::install_theme(&ctx);
+
+        // Chunks mencakup seluruh 5 format latihan baru + Floor 7 DLC + CodeBlock language badge:
+        // - d30c2: SliderChallenge (llmSampling) + miniLab llmSampling
+        // - d33c1: SliderChallenge (lora) + miniLab lora
+        // - d34c2: SliderChallenge (rlGrid) + miniLab rlGrid
+        // - t4c2:  PredictSandbox (matrix-mult)
+        // - t8c1:  PredictSandbox (regression-mse)
+        // - t9c2b: PredictSandbox (threshold-roc-pr)
+        // - d31c1: SpotTheBug
+        // - d31c3: ScenarioBranch + SpotTheBug + CodeBlock (python)
+        // - d32c1: PipelineBuilder + CodeBlock (text)
+        let chunks = [
+            "d30c2", "d33c1", "d34c2", "t4c2", "t8c1", "t9c2b", "d31c1", "d31c3", "d32c1",
+        ];
+
+        for width in [320.0_f32, 360.0_f32] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 780.0))),
+                ..Default::default()
+            };
+            let mut app = App::new();
+            app.set_safe_insets(32.0, 24.0);
+
+            for cid in chunks {
+                let chunk = get_lesson_chunk_by_id(cid).expect("chunk exists");
+                let total_pages = LessonUi::page_count(chunk);
+                let mut lesson = LessonUi::open_with_rng(cid, &mut app.rng);
+                for p in 0..total_pages {
+                    lesson.page = p;
+                    let mut out = ctx.run_ui(input.clone(), |ui| {
+                        assert!(show_lesson(&mut app, ui.ctx(), &mut lesson));
+                    });
+                    out.textures_delta.clear();
+                    assert_no_horizontal_text_overflow(
+                        &out.shapes,
+                        width,
+                        &format!("v31 {cid} p{p}"),
+                    );
+                }
+            }
+
+            // Uji pula LessonVisual::InteractiveLab (slider lab, sandbox, dan fallback tak dikenal).
+            let mut scroll_ui = scroll::ScrollUi::default();
+            let ilab_cases = [
+                LessonVisual::InteractiveLab {
+                    lab_id: "lora".to_string(),
+                    title: Some("Eksplorasi Memori LoRA & QLoRA".to_string()),
+                    config: None,
+                },
+                LessonVisual::InteractiveLab {
+                    lab_id: "regression-mse".to_string(),
+                    title: Some("Eksplorasi Kotak Galat MSE".to_string()),
+                    config: None,
+                },
+                LessonVisual::InteractiveLab {
+                    lab_id: "unknown_lab_future".to_string(),
+                    title: Some("Lab Masa Depan".to_string()),
+                    config: None,
+                },
+            ];
+            for (idx, vis) in ilab_cases.iter().enumerate() {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        show_visual_with_highlights(ui, vis, &[], &mut scroll_ui);
+                    });
+                });
+                out.textures_delta.clear();
+                assert_no_horizontal_text_overflow(
+                    &out.shapes,
+                    width,
+                    &format!("interactive_lab_{idx}"),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn practice_completion_tracking_covers_floor7_dlc_and_five_new_formats_with_anti_bypass() {
+        // Uji kombinasi seluruh 5 format baru + klasik di chunk nyata:
+        // - d30c2: SliderChallenge + FillNumber + Choice
+        // - d31c3: ScenarioBranch + SpotTheBug + Choice
+        // - d32c1: PipelineBuilder + Choice + Match
+        // - t8c1:  PredictSandbox + FillNumber + Choice
+        for cid in ["d30c2", "d31c3", "d32c1", "t8c1"] {
+            let mut app = App::new();
+            let chunk = get_lesson_chunk_by_id(cid).expect("chunk exists");
+            let all_ids: Vec<String> = chunk.practice.iter().map(|a| a.id().to_string()).collect();
+            assert!(!all_ids.is_empty());
+
+            // 1. Anti-bypass: CompleteLessonChunk ditolak sebelum latihan tuntas.
+            app.apply(Action::CompleteLessonChunk {
+                chunk_id: cid.to_string(),
+                review_items: chunk.review_items.clone(),
+            });
+            assert!(
+                !is_chunk_complete(chunk, &app.state.lesson_progress),
+                "{cid} must not complete before practice"
+            );
+
+            // 2. Anti-spam: percobaan salah (false, false) TIDAK menuntaskan aktivitas.
+            record_attempt(&mut app, cid, &all_ids[0], false, false, &all_ids);
+            assert!(
+                !is_chunk_complete(chunk, &app.state.lesson_progress),
+                "{cid} wrong attempt must not mark activity done"
+            );
+
+            // 3. Aktivitas pertama lewat reveal setelah 2× salah (false, true), sisanya lulus (true, false).
+            for (idx, aid) in all_ids.iter().enumerate() {
+                let (is_correct, revealed) = if idx == 0 {
+                    (false, true)
+                } else {
+                    (true, false)
+                };
+                record_attempt(&mut app, cid, aid, is_correct, revealed, &all_ids);
+            }
+
+            assert!(
+                is_chunk_complete(chunk, &app.state.lesson_progress),
+                "{cid} must be complete after all activities passed or revealed"
+            );
+
+            // 4. CompleteLessonChunk berhasil & menjadwalkan seluruh kartu review.
+            app.apply(Action::CompleteLessonChunk {
+                chunk_id: cid.to_string(),
+                review_items: chunk.review_items.clone(),
+            });
+            assert!(app
+                .state
+                .lesson_progress
+                .get(cid)
+                .is_some_and(|p| p.done));
+            for item in &chunk.review_items {
+                assert!(
+                    app.state.review_queue.contains_key(&item.id),
+                    "review item {} of {cid} must be enqueued",
+                    item.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn classic_practice_hints_and_reveal_states_render_cleanly_at_320dp() {
+        let ctx = Context::default();
+        theme::install_theme(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 780.0))),
+            ..Default::default()
+        };
+        let mut app = App::new();
+        app.set_safe_insets(32.0, 24.0);
+
+        // d29c1: FillNumber + Choice + Match; d30c1: Order + FillNumber + Choice (keduanya Floor 7 DLC).
+        for cid in ["d29c1", "d30c1"] {
+            let chunk = get_lesson_chunk_by_id(cid).expect("dlc chunk exists");
+            let mut lesson = LessonUi::open_with_rng(cid, &mut app.rng);
+            lesson.page = LessonUi::practice_page_index(chunk);
+
+            // Simulasikan 2× salah pada seluruh latihan klasik agar kotak PETUNJUK & tombol "Lihat Jawaban" tampil.
+            for state in lesson.practice.values_mut() {
+                match state {
+                    PracticeState::Choice { wrong_tries, .. }
+                    | PracticeState::Fill { wrong_tries, .. }
+                    | PracticeState::Order { wrong_tries, .. }
+                    | PracticeState::Match { wrong_tries, .. } => {
+                        *wrong_tries = 2;
+                    }
+                }
+            }
+            let mut out = ctx.run_ui(input.clone(), |ui| {
+                assert!(show_lesson(&mut app, ui.ctx(), &mut lesson));
+            });
+            out.textures_delta.clear();
+            assert_no_horizontal_text_overflow(&out.shapes, 320.0, &format!("{cid} hint+reveal"));
+
+            // Simulasikan status diungkap (revealed) agar kotak emas & penjelasan `why` ikut diverifikasi.
+            for state in lesson.practice.values_mut() {
+                match state {
+                    PracticeState::Choice { revealed, .. }
+                    | PracticeState::Fill { revealed, .. }
+                    | PracticeState::Order { revealed, .. }
+                    | PracticeState::Match { revealed, .. } => {
+                        *revealed = true;
+                    }
+                }
+            }
+            let mut out = ctx.run_ui(input.clone(), |ui| {
+                assert!(show_lesson(&mut app, ui.ctx(), &mut lesson));
+            });
+            out.textures_delta.clear();
+            assert_no_horizontal_text_overflow(&out.shapes, 320.0, &format!("{cid} revealed"));
         }
     }
 
@@ -3439,8 +4420,8 @@ mod tests {
                     assert_no_horizontal_text_overflow(&out.shapes, w, &format!("scroll quant {mode:?} {w}"));
                 }
 
-                // 4. Lesson tricky chunks (matrix 1-col, matrix labeled, 99-char code, neuron lab)
-                for cid in ["t4c1", "m6c1", "t6c2", "t12c1", "t21c1"] {
+                // 4. Lesson tricky chunks (matrix 1-col, matrix labeled, 99-char code, neuron lab, Floor 7 DLC)
+                for cid in ["t4c1", "m6c1", "t6c2", "t12c1", "t21c1", "d30c2", "d31c3"] {
                     let chunk = get_lesson_chunk_by_id(cid).expect("chunk exists");
                     let mut l = LessonUi::open_with_rng(cid, &mut app.rng);
                     for p in 0..LessonUi::page_count(chunk) {

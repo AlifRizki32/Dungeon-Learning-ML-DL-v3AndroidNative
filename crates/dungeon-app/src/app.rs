@@ -18,10 +18,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dungeon_core::{
     dates::{civil_from_days, format_date_key},
-    formulas::{get_display_streak, get_level_progress, is_floor_unlocked},
-    lesson_engine::get_due_review_items,
+    formulas::{
+        get_display_streak_with_shield, get_level_progress, is_floor_unlocked,
+        is_floor_unlocked_with_dlc,
+    },
+    lesson_engine::{get_due_review_items, MAX_REVIEW_MEMORY_POTIONS},
     reducer::{Action, ActionContext, Effect, Reducer},
-    state::GameState,
+    spellbook::{format_journal_markdown, get_active_relic_effects, journal_export_filename},
+    state::{DailyQuestId, GameState, PerformanceMode, ReadingFontMode},
 };
 use egui::{Align, Color32, Layout, Pos2, Rect, Stroke, Ui, Vec2};
 
@@ -53,6 +57,22 @@ const TOP_BAR_HEIGHT: f32 = 48.0;
 
 /// Tinggi bilah navigasi bawah (tanpa inset safe-area bawah).
 const BOTTOM_NAV_HEIGHT: f32 = 52.0;
+
+#[inline]
+fn reading_font_from_mode(mode: ReadingFontMode) -> ReadingFont {
+    match mode {
+        ReadingFontMode::Comfortable => ReadingFont::Comfortable,
+        ReadingFontMode::Pixel => ReadingFont::Retro,
+    }
+}
+
+#[inline]
+fn reading_font_to_mode(font: ReadingFont) -> ReadingFontMode {
+    match font {
+        ReadingFont::Comfortable => ReadingFontMode::Comfortable,
+        ReadingFont::Retro => ReadingFontMode::Pixel,
+    }
+}
 
 /// Layar aplikasi (9 view v2 — SDD Bagian 9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,6 +181,7 @@ pub struct App {
     pub menu_open: bool,
 
     // --- State internal terkelola ---
+    applied_reading_font: Option<ReadingFont>,
     toast_shown_at: Option<Instant>,
     toast_last_text: Option<String>,
     pending_import_raw: Option<String>,
@@ -203,6 +224,8 @@ impl App {
         } else {
             state.avatar_id.clone()
         };
+        let reading_font = reading_font_from_mode(state.reading_font);
+        let crt_enabled = state.crt_scanlines;
 
         let today = today_key();
         let due_count = get_due_review_items(&state.review_queue, &today, 10).total_due_count;
@@ -240,10 +263,11 @@ impl App {
             storage,
             persist_scheduler: PersistScheduler::new(),
             audio,
-            reading_font: theme::current_reading_font(),
-            crt_enabled: false,
+            reading_font,
+            crt_enabled,
             pending_import: None,
             menu_open: false,
+            applied_reading_font: None,
             toast_shown_at: None,
             toast_last_text: None,
             pending_import_raw: None,
@@ -317,14 +341,23 @@ impl App {
             self.sync_audio_state();
             return;
         }
-        if (1..=5).contains(&floor_id) {
-            if is_floor_unlocked(floor_id, &self.state.defeated_bosses) {
+        if (1..=5).contains(&floor_id) || floor_id == 7 {
+            if is_floor_unlocked_with_dlc(
+                floor_id,
+                &self.state.defeated_bosses,
+                self.state.unlocked_dlc_preview,
+            ) {
                 self.menu_open = false;
                 self.close_dialog();
                 self.apply(Action::SelectFloor { floor_id });
                 self.screen = Screen::Dungeon;
                 self.audio.play_sfx(SfxKind::Click);
                 self.sync_audio_state();
+            } else if floor_id == 7 {
+                self.show_toast(
+                    "Sayap GenAI (Lantai 7 DLC) masih terkunci. Kalahkan Boss Lantai 3 atau aktifkan Pratinjau DLC di Pengaturan!",
+                );
+                self.audio.play_sfx(SfxKind::Fizzle);
             } else {
                 let prev = floor_id.saturating_sub(1);
                 self.show_toast(format!(
@@ -460,10 +493,38 @@ impl App {
         (base_w - 24.0).clamp(260.0, 420.0)
     }
 
-    /// Ganti font baca aktif (`Comfortable` = Plus Jakarta Sans vs `Retro` = VT323) saat runtime.
+    /// Ganti font baca aktif (`Comfortable` = Plus Jakarta Sans vs `Retro` = VT323) saat runtime
+    /// sekaligus menyimpannya secara persisten di `GameState`.
     pub fn set_reading_font(&mut self, ctx: &egui::Context, mode: ReadingFont) {
+        self.apply(Action::SetReadingFont(reading_font_to_mode(mode)));
         self.reading_font = mode;
         theme::apply_reading_font(ctx, mode);
+        self.applied_reading_font = Some(mode);
+    }
+
+    /// Aktifkan atau matikan overlay scanline CRT satu-mesh sekaligus menyimpannya secara persisten.
+    pub fn set_crt_scanlines(&mut self, enabled: bool) {
+        self.apply(Action::SetCrtScanlines(enabled));
+        self.crt_enabled = self.state.crt_scanlines;
+    }
+
+    /// Sinkronkan field runtime `reading_font` dan `crt_enabled` dari `self.state`.
+    fn sync_visual_settings_from_state(&mut self) {
+        self.reading_font = reading_font_from_mode(self.state.reading_font);
+        self.crt_enabled = self.state.crt_scanlines;
+    }
+
+    /// Pastikan `egui::Context` menerapkan font baca yang dipersist (saat startup,
+    /// setelah impor save, atau setelah reset progres).
+    pub fn sync_reading_font_to_ctx(&mut self, ctx: &egui::Context) {
+        let desired = self.reading_font;
+        let needs_apply = theme::current_reading_font() != desired
+            || (self.applied_reading_font.is_some() && self.applied_reading_font != Some(desired));
+        if needs_apply {
+            theme::apply_reading_font(ctx, desired);
+            ctx.request_repaint();
+        }
+        self.applied_reading_font = Some(desired);
     }
 
     /// Putar efek suara chiptune prosedural (no-op jika SFX dimatikan).
@@ -474,6 +535,35 @@ impl App {
     /// Serialisasi state saat ini ke JSON save yang kompatibel dengan v2/v3.
     pub fn export_json_string(&self) -> Result<String, String> {
         storage::export_for_user(&self.state)
+    }
+
+    /// Format seluruh ringkasan chunk pribadi menjadi dokumen Markdown v2.1.0.
+    pub fn export_journal_markdown_string(&self) -> String {
+        format_journal_markdown(&self.state, self.cached_today_key())
+    }
+
+    /// Luncurkan dialog SAF Android (`ACTION_CREATE_DOCUMENT`) untuk ekspor jurnal Markdown (`.md`).
+    pub fn trigger_saf_export_markdown(&mut self) {
+        let md = self.export_journal_markdown_string();
+        let filename = journal_export_filename(self.cached_today_key());
+        match android_bridge::request_saf_export(&filename, &md) {
+            Ok(()) => {
+                self.show_toast(format!("Membuka dialog simpan jurnal ({filename})..."));
+                self.audio.play_sfx(SfxKind::Click);
+            }
+            Err(err) => {
+                if android_bridge::copy_to_clipboard(&md) {
+                    self.show_toast(format!(
+                        "Ekspor SAF tidak tersedia ({err}). Jurnal Markdown disalin ke clipboard!"
+                    ));
+                    self.audio.play_sfx(SfxKind::Click);
+                } else {
+                    self.show_toast(format!(
+                        "Ekspor berkas SAF hanya tersedia di Android ({err}). Gunakan 'Salin Markdown'."
+                    ));
+                }
+            }
+        }
     }
 
     /// Luncurkan dialog SAF Android (`ACTION_CREATE_DOCUMENT`) untuk ekspor file `.json`.
@@ -577,6 +667,11 @@ impl App {
     /// Susun payload JSON kontrak M6 (`window.__DUNGEON_3D_STATE__`) untuk WebView Dungeon 3D offline.
     pub fn build_dungeon_3d_payload(&self) -> String {
         let level = get_level_progress(self.state.xp).level;
+        let performance_mode = match self.state.performance_mode {
+            PerformanceMode::Auto => "auto",
+            PerformanceMode::Low => "low",
+            PerformanceMode::High => "high",
+        };
         serde_json::json!({
             "playerName": self.state.player_name,
             "level": level,
@@ -588,7 +683,7 @@ impl App {
             "completedTowerQuests": self.state.completed_tower_quests,
             "reduceMotion": self.state.reduce_motion,
             "specialization": self.state.specialization,
-            "performanceMode": "auto",
+            "performanceMode": performance_mode,
         })
         .to_string()
     }
@@ -631,13 +726,17 @@ impl App {
         let is_debounced = PersistScheduler::is_debounced_action(&action);
         let sync_profile = matches!(
             action,
-            Action::StartAdventure { .. } | Action::ResetProgress | Action::ImportSave { .. }
+            Action::StartAdventure { .. }
+                | Action::UpdateProfile { .. }
+                | Action::ResetProgress
+                | Action::ImportSave { .. }
         );
 
         let ctx = self.ctx();
         let old = std::mem::take(&mut self.state);
         let (new_state, effects) = Reducer::apply(old, action, &ctx);
         self.state = new_state;
+        self.sync_visual_settings_from_state();
 
         let mut should_persist = false;
         for effect in effects {
@@ -675,6 +774,35 @@ impl App {
             } => {
                 self.level_up = Some((old_level, new_level, new_title));
                 self.audio.play_sfx(SfxKind::LevelUp);
+            }
+            Effect::DailyQuestClaimed {
+                quest_id,
+                xp_gained,
+            } => {
+                let label = match quest_id {
+                    DailyQuestId::Chunk => "1 Chunk Pelajaran",
+                    DailyQuestId::Review => "5 Kartu Ulasan",
+                    DailyQuestId::Battle => "1 Pertarungan/Dojo",
+                };
+                self.audio.play_sfx(SfxKind::Victory);
+                self.show_toast(format!("Misi Harian selesai ({label})! +{xp_gained} XP"));
+            }
+            Effect::ReviewPotionRefilled { total_potions } => {
+                self.audio.play_sfx(SfxKind::Victory);
+                self.show_toast(format!(
+                    "Ramuan Memori terisi! ({total_potions}/{MAX_REVIEW_MEMORY_POTIONS})"
+                ));
+            }
+            Effect::StreakShieldConsumed {
+                preserved_streak, ..
+            } => {
+                self.show_toast(format!(
+                    "Perisai Streak aktif! Streak {preserved_streak} hari terjaga."
+                ));
+            }
+            Effect::ChunkCompletionDenied { .. } => {
+                self.audio.play_sfx(SfxKind::Fizzle);
+                self.show_toast("Selesaikan semua latihan chunk terlebih dahulu.");
             }
             Effect::RoomDefeated {
                 xp_gained,
@@ -885,6 +1013,8 @@ impl App {
 
     /// Gambar seluruh UI untuk satu frame (`egui 0.37`: panel & konten di dalam `Ui` root).
     pub fn show(&mut self, ui: &mut Ui) {
+        // 0. Pastikan font baca yang dipersist sudah sinkron dengan `egui::Context`.
+        self.sync_reading_font_to_ctx(ui.ctx());
         // 1. Flush simpanan lokal bila jadwal immediate / debounce 400 ms sudah jatuh tempo.
         if self.persist_scheduler.should_flush(Instant::now()) {
             self.flush_save_now();
@@ -985,10 +1115,13 @@ impl App {
     /// + celah 4 dp + Baris 2 (15 dp slim XP bar berbayang) + tombol `☰` 48×48 dp.
     fn show_top_bar(&mut self, ui: &mut Ui) {
         let level = get_level_progress(self.state.xp);
-        let streak = get_display_streak(
+        let relic_effects = get_active_relic_effects(&self.state.relics);
+        let streak = get_display_streak_with_shield(
             self.state.streak,
             self.state.last_active_date.as_deref(),
             &self.cached_today_key,
+            self.state.streak_shield.last_used_week.as_deref(),
+            relic_effects.streak_shield_enabled,
         );
         let pomodoro_pill = if self.camp.pomodoro_running {
             self.camp.pomodoro_left.map(|left| {
@@ -1355,6 +1488,11 @@ impl App {
         let bottom_offset = -(BOTTOM_NAV_HEIGHT + safe_bottom + 10.0);
         let tower_unlocked = is_floor_unlocked(6, &self.state.defeated_bosses);
         let guild_unlocked = is_floor_unlocked(5, &self.state.defeated_bosses);
+        let dlc_unlocked = is_floor_unlocked_with_dlc(
+            7,
+            &self.state.defeated_bosses,
+            self.state.unlocked_dlc_preview,
+        );
         let cur_screen = self.screen;
         let cur_font = self.reading_font;
         let sound_on = self.state.sound_enabled;
@@ -1362,6 +1500,7 @@ impl App {
         let mut nav_target: Option<Screen> = None;
         let mut launch_3d = false;
         let mut open_guild = false;
+        let mut open_dlc = false;
         let mut toggle_font = false;
         let mut toggle_sound = false;
 
@@ -1619,15 +1758,35 @@ impl App {
                                     );
                                     ui.end_row();
                                 });
+
+                            if dlc_unlocked {
+                                ui.add_space(8.0);
+                                if theme::pixel_icon_button_full_width(
+                                    ui,
+                                    UiIcon::Dlc,
+                                    "Sayap GenAI (L7 DLC)",
+                                    color::PURPLE_BOX_BG,
+                                    color::PURPLE,
+                                )
+                                .clicked()
+                                {
+                                    open_dlc = true;
+                                }
+                            }
                         });
 
+                    let core_rooms = crate::ui::screens::tower::count_core_rooms_completed(
+                        &self.state.completed_rooms,
+                    );
+                    let core_bosses = crate::ui::screens::tower::count_core_bosses_defeated(
+                        &self.state.defeated_bosses,
+                    );
+                    let total_relics = crate::ui::screens::tower::count_all_relics();
                     ui.add_space(8.0);
                     ui.add(
                         egui::Label::new(theme::readable_text(
                             &format!(
-                                "Progres: {}/28 Ruangan · {}/5 Boss · {}/20 Relik",
-                                self.state.completed_rooms.len(),
-                                self.state.defeated_bosses.len(),
+                                "Progres: {core_rooms}/28 Inti · {core_bosses}/5 Boss · {}/{total_relics} Relik",
                                 self.state.relics.len(),
                             ),
                             12.5,
@@ -1668,6 +1827,12 @@ impl App {
                 );
                 self.audio.play_sfx(SfxKind::Fizzle);
             }
+        }
+        if open_dlc {
+            self.menu_open = false;
+            self.apply(Action::SelectFloor { floor_id: 7 });
+            self.screen = Screen::Dungeon;
+            self.audio.play_sfx(SfxKind::Click);
         }
         if toggle_font {
             let next = match cur_font {
@@ -2534,12 +2699,13 @@ mod tests {
         }
 
         // Reload in a brand-new App instance and verify state persisted atomically
+        // (legacy avatar "mage" ternormalisasi menjadi "alchemist" di v2.1.0).
         let reloaded = App::new_with_storage(store);
         assert!(reloaded.state.has_started);
         assert_eq!(reloaded.state.player_name, "Jamal");
-        assert_eq!(reloaded.state.avatar_id, "mage");
+        assert_eq!(reloaded.state.avatar_id, "alchemist");
         assert_eq!(reloaded.title_name, "Jamal");
-        assert_eq!(reloaded.title_avatar, "mage");
+        assert_eq!(reloaded.title_avatar, "alchemist");
         assert_eq!(reloaded.screen, Screen::Title);
 
         let _ = std::fs::remove_dir_all(dir);
@@ -2732,6 +2898,72 @@ mod tests {
         let mut output = ctx.run_ui(make_input(), |ui| app.show(ui));
         assert!(!output.shapes.is_empty());
         output.textures_delta.clear();
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn v31_app_shell_persists_visual_settings_exports_markdown_and_routes_floor7() {
+        let (store, dir) = temp_storage("v31_app_shell");
+        let mut app = App::new_with_storage(store);
+
+        // 1. PerformanceMode terpantul di payload WebView 3D.
+        app.apply(Action::SetPerformanceMode(PerformanceMode::Low));
+        let payload_low: serde_json::Value =
+            serde_json::from_str(&app.build_dungeon_3d_payload()).expect("valid json");
+        assert_eq!(payload_low["performanceMode"], "low");
+
+        app.apply(Action::SetPerformanceMode(PerformanceMode::High));
+        let payload_high: serde_json::Value =
+            serde_json::from_str(&app.build_dungeon_3d_payload()).expect("valid json");
+        assert_eq!(payload_high["performanceMode"], "high");
+
+        // 2. CRT scanlines & ReadingFont persisten + sinkron.
+        app.set_crt_scanlines(true);
+        assert!(app.crt_enabled);
+        assert!(app.state.crt_scanlines);
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+        app.set_reading_font(&ctx, ReadingFont::Retro);
+        assert_eq!(app.reading_font, ReadingFont::Retro);
+        assert_eq!(app.state.reading_font, ReadingFontMode::Pixel);
+        app.set_reading_font(&ctx, ReadingFont::Comfortable);
+        assert_eq!(app.reading_font, ReadingFont::Comfortable);
+        assert_eq!(app.state.reading_font, ReadingFontMode::Comfortable);
+
+        // 3. Ekspor Jurnal Markdown memuat ringkasan pribadi.
+        app.apply(Action::SetChunkSummary {
+            chunk_id: "d29c1".to_string(),
+            summary: "Attention menghitung bobot konteks antar token.".to_string(),
+        });
+        let md = app.export_journal_markdown_string();
+        assert!(md.contains("Attention menghitung bobot konteks antar token."));
+
+        // 4. Dungeon3DSelectFloor(7) menolak saat terkunci & menerima setelah DLC Preview aktif.
+        app.handle_android_events(vec![AndroidEvent::Dungeon3DSelectFloor(7)]);
+        assert_ne!(app.state.active_floor_id, 7);
+        app.apply(Action::SetUnlockedDlcPreview(true));
+        app.handle_android_events(vec![AndroidEvent::Dungeon3DSelectFloor(7)]);
+        assert_eq!(app.state.active_floor_id, 7);
+        assert_eq!(app.screen, Screen::Dungeon);
+
+        // 5. Effect v2.1.0 menghasilkan toast informatif.
+        app.handle_effect(Effect::DailyQuestClaimed {
+            quest_id: DailyQuestId::Chunk,
+            xp_gained: 15,
+        });
+        assert!(app.toast.as_deref().unwrap_or("").contains("+15 XP"));
+        app.handle_effect(Effect::ReviewPotionRefilled { total_potions: 2 });
+        assert!(app.toast.as_deref().unwrap_or("").contains("2/5"));
+        app.handle_effect(Effect::StreakShieldConsumed {
+            week_key: "2026-12-14".to_string(),
+            preserved_streak: 4,
+        });
+        assert!(app.toast.as_deref().unwrap_or("").contains("4 hari"));
+        app.handle_effect(Effect::ChunkCompletionDenied {
+            chunk_id: "t1c1".to_string(),
+        });
+        assert!(app.toast.as_deref().unwrap_or("").contains("latihan"));
 
         let _ = std::fs::remove_dir_all(dir);
     }

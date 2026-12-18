@@ -1,30 +1,49 @@
-//! Modal pertarungan boss (`BossModal.tsx` v2, 1687 baris).
+//! Modal pertarungan boss (`BossModal.tsx` v2.1.0).
 //!
-//! Multi-fase (satu fase = pilih mantra yang tepat → jawab varian soal A/B),
-//! hati maks 3, ramuan 2 (Lantai 3 & 5: 3 — dari core), pingsan lalu pulih
-//! (fase terakhir yang sudah lolos ikut hilang — `recover_boss_after_faint`).
-//! Pada jawaban salah, varian soal TIDAK langsung diganti sebelum pemain
-//! mengetuk tombol "Soal Berikutnya / Coba Lagi" agar penjelasan tetap tampil
-//! dan tidak pernah terjadi soft-lock.
+//! Multi-fase untuk SEMUA 6 bos (Lantai 1–5 inti + Bos 7 DLC *Ilusionis Halusinasi Agung*):
+//! satu fase = pilih mantra yang tepat → jawab varian soal A/B (pilihan ganda ATAU
+//! salah satu dari 30 tantangan interaktif `sliderChallenge` / `spotTheBug` /
+//! `pipelineBuilder` / `scenarioBranch` / `predictSandbox`).
+//!
+//! Fitur v2.1.0:
+//! - `Action::ApplyBossPerksIfFresh` saat membuka bos baru (Tinker +1 & Relik +1..3 ramuan).
+//! - Total ramuan = `boss_progress.potions + state.review_memory_potions`.
+//! - Perk Alchemist *Mata Grimoire*: 1× `"Intip Rumus Gratis (1×)"` per sesi bos sebelum memakai ramuan.
+//! - Relik *Lensa Eliminasi*: `elimination_lens_uses` pakai per sesi bos pada soal MCQ Langkah 2
+//!   (otomatis dinonaktifkan pada tantangan interaktif sesuai aturan v2.1.0).
+//! - Pada jawaban salah (MCQ maupun tantangan interaktif), varian TIDAK langsung diganti sebelum
+//!   pemain mengetuk `"Soal Berikutnya / Coba Lagi"` atau `"Pulih & Coba Lagi"` (anti soft-lock).
 
 use dungeon_core::{
     reducer::Action,
+    rng::Rng,
     spellbook::{
-        get_all_spells, get_effective_boss_spell_id, get_spells_by_floor, spell_visual,
-        EnrichedSpell,
+        get_active_relic_effects, get_all_spells, get_avatar_perk, get_effective_boss_spell_id,
+        get_spells_by_floor, get_topic_content, spell_visual, EnrichedSpell,
     },
     state::create_default_boss_progress_for_floor,
 };
-use egui::{Context, Ui};
+use dungeon_data::{content::BossVariant, lessons::LessonPracticeActivity};
+use egui::{Color32, Context, Ui};
 
 use crate::{
     app::App,
     audio::SfxKind,
     ui::{
+        dialogs::{
+            interactive_engines::{self, EngineOutcome, InteractiveEngineUi},
+            slider_labs::{self, SliderLabOutcome, SliderLabUi},
+        },
         sprites::{self, UiIcon},
         theme::{self, color, PixelBox},
     },
 };
+
+/// State UI tantangan interaktif aktif di Langkah 2/2 bos.
+enum BossInteractiveUi {
+    Slider(SliderLabUi),
+    Engine(InteractiveEngineUi),
+}
 
 pub struct BossUi {
     pub floor_id: u32,
@@ -38,8 +57,23 @@ pub struct BossUi {
     spell_error: Option<String>,
     /// Nomor fase yang baru saja dijawab benar, menunggu tombol "Lanjut Fase".
     cleared_phase_pending: Option<u32>,
-    /// Notifikasi singkat setelah menggunakan ramuan.
+    /// Notifikasi singkat setelah menggunakan ramuan atau intipan rumus.
     potion_notice: Option<String>,
+    /// Perk Alchemist *Mata Grimoire*: 1× intip rumus gratis per sesi bos.
+    pub free_peek_used: bool,
+    /// Panel intipan rumus aktif terbuka pada fase & percobaan saat ini.
+    pub formula_peek_visible: bool,
+    /// Sisa pemakaian relik *Lensa Eliminasi* pada sesi pertarungan bos ini.
+    pub lens_uses_left: u32,
+    /// Indeks opsi MCQ yang dieliminasi pada fase+varian aktif.
+    pub eliminated_options: Vec<usize>,
+    /// Kunci `(phase_num, variant_idx)` untuk tantangan interaktif yang sedang dimuat.
+    interactive_key: Option<(u32, usize)>,
+    /// State UI stateful untuk tantangan interaktif (`SliderLabUi` / `InteractiveEngineUi`).
+    interactive_ui: Option<BossInteractiveUi>,
+    /// Hasil percobaan tantangan interaktif aktif (`Some(true)` = lulus fase,
+    /// `Some(false)` = gagal — tahan umpan balik & cegah ganti varian sebelum tombol ditekan).
+    pub interactive_result: Option<bool>,
     /// Hati habis — tahan transisi ke layar Pingsan agar penjelasan / pesan
     /// terakhir tetap terbaca sebelum pengguna mengetuk "Lihat Hasil (Pingsan)".
     pending_faint: bool,
@@ -51,7 +85,9 @@ pub struct BossUi {
 
 impl BossUi {
     pub fn open(app: &mut App, floor_id: u32) -> Self {
+        app.apply(Action::ApplyBossPerksIfFresh { floor_id });
         app.play_sfx(SfxKind::BossAppear);
+        let relic_effects = get_active_relic_effects(&app.state.relics);
         Self {
             floor_id,
             hearts: 3,
@@ -62,9 +98,186 @@ impl BossUi {
             spell_error: None,
             cleared_phase_pending: None,
             potion_notice: None,
+            free_peek_used: false,
+            formula_peek_visible: false,
+            lens_uses_left: relic_effects.elimination_lens_uses,
+            eliminated_options: Vec::new(),
+            interactive_key: None,
+            interactive_ui: None,
+            interactive_result: None,
             pending_faint: false,
             scroll_to_feedback_frames: 0,
             scroll_to_top_frames: 2,
+        }
+    }
+
+    /// Total ramuan tersedia (`boss_progress.potions + review_memory_potions`).
+    pub fn total_available_potions(&self, app: &App) -> u32 {
+        let boss_potions = app
+            .state
+            .boss_progress
+            .get(&self.floor_id)
+            .map(|p| p.potions)
+            .unwrap_or_else(|| create_default_boss_progress_for_floor(self.floor_id).potions);
+        boss_potions.saturating_add(app.state.review_memory_potions)
+    }
+
+    /// Reset state per-fase/varian (tanpa mereset kuota perk/lensa tingkat sesi bos).
+    fn reset_phase_step_state(&mut self) {
+        self.selected = None;
+        self.spell_cast_ok = false;
+        self.spell_error = None;
+        self.potion_notice = None;
+        self.formula_peek_visible = false;
+        self.eliminated_options.clear();
+        self.interactive_key = None;
+        self.interactive_ui = None;
+        self.interactive_result = None;
+        self.scroll_to_top_frames = 2;
+    }
+
+    /// Apakah perk Alchemist *Mata Grimoire* (`Intip Rumus Gratis (1×)`) siap dipakai.
+    pub fn can_use_free_peek(&self, app: &App) -> bool {
+        !self.free_peek_used
+            && !self.formula_peek_visible
+            && !self.fainted
+            && !self.pending_faint
+            && self.cleared_phase_pending.is_none()
+            && self.selected.is_none()
+            && self.interactive_result.is_none()
+            && get_avatar_perk(&app.state.avatar_id).free_formula_peek_per_boss > 0
+    }
+
+    /// Aktifkan intip rumus gratis Alchemist (1× per sesi bos, tanpa mengurangi ramuan).
+    pub fn activate_free_formula_peek(&mut self, app: &mut App) -> bool {
+        if !self.can_use_free_peek(app) {
+            return false;
+        }
+        self.free_peek_used = true;
+        self.formula_peek_visible = true;
+        self.potion_notice =
+            Some("Mata Grimoire membuka rumus fase ini gratis (tanpa mengurangi ramuan)!".to_string());
+        app.play_sfx(SfxKind::Cast);
+        true
+    }
+
+    /// Apakah pemain dapat memakai 1 Ramuan Ingatan untuk mengintip rumus fase aktif.
+    pub fn can_use_potion_peek(&self, app: &App) -> bool {
+        !self.formula_peek_visible
+            && !self.fainted
+            && !self.pending_faint
+            && self.cleared_phase_pending.is_none()
+            && self.selected.is_none()
+            && self.interactive_result.is_none()
+            && !self.can_use_free_peek(app)
+            && self.total_available_potions(app) > 0
+    }
+
+    /// Pakai 1 Ramuan Ingatan (dari `boss_progress` lalu `review_memory_potions`) untuk mengintip rumus.
+    pub fn activate_potion_formula_peek(&mut self, app: &mut App) -> bool {
+        if !self.can_use_potion_peek(app) {
+            return false;
+        }
+        let boss_potions_before = app
+            .state
+            .boss_progress
+            .get(&self.floor_id)
+            .map(|p| p.potions)
+            .unwrap_or_else(|| create_default_boss_progress_for_floor(self.floor_id).potions);
+        app.apply(Action::UseBossPotion {
+            floor_id: self.floor_id,
+        });
+        self.formula_peek_visible = true;
+        self.potion_notice = Some(if boss_potions_before == 0 {
+            "Ramuan Ulasan membuka intipan rumus fase ini!".to_string()
+        } else {
+            "Ramuan Ingatan membuka intipan rumus fase ini!".to_string()
+        });
+        true
+    }
+
+    /// Indeks opsi MCQ salah yang belum dieliminasi pada varian aktif.
+    fn remaining_wrong_options(&self, variant: &BossVariant) -> Vec<usize> {
+        (0..variant.options.len())
+            .filter(|&i| i != variant.correct_index && !self.eliminated_options.contains(&i))
+            .collect()
+    }
+
+    /// Apakah relik *Lensa Eliminasi* dapat dipakai pada Langkah 2/2 non-interaktif.
+    /// Otomatis `false` untuk varian `interactive_challenge` sesuai aturan v2.1.0.
+    pub fn can_use_elimination_lens(&self, variant: &BossVariant) -> bool {
+        self.spell_cast_ok
+            && variant.interactive_challenge.is_none()
+            && self.lens_uses_left > 0
+            && self.selected.is_none()
+            && !self.fainted
+            && !self.pending_faint
+            && self.cleared_phase_pending.is_none()
+            && self.remaining_wrong_options(variant).len() >= 2
+    }
+
+    /// Eliminasi 1 opsi salah pada soal MCQ Langkah 2/2 (memakai 1 kuota `lens_uses_left`).
+    pub fn activate_elimination_lens(
+        &mut self,
+        app: &mut App,
+        variant: &BossVariant,
+    ) -> Option<usize> {
+        if !self.can_use_elimination_lens(variant) {
+            return None;
+        }
+        let wrong_indices = self.remaining_wrong_options(variant);
+        if wrong_indices.len() < 2 {
+            return None;
+        }
+        let pick_pos = (app.rng.next_u64() as usize) % wrong_indices.len();
+        let chosen = wrong_indices.get(pick_pos).copied()?;
+        self.eliminated_options.push(chosen);
+        self.lens_uses_left = self.lens_uses_left.saturating_sub(1);
+        app.play_sfx(SfxKind::Cast);
+        Some(chosen)
+    }
+
+    /// Muat atau ambil state UI tantangan interaktif yang dikunci oleh `(phase_num, variant_idx)`.
+    fn ensure_interactive_ui(
+        &mut self,
+        phase_num: u32,
+        variant_idx: usize,
+        activity: &LessonPracticeActivity,
+    ) -> Option<&mut BossInteractiveUi> {
+        let key = (phase_num, variant_idx);
+        if self.interactive_key != Some(key) || self.interactive_ui.is_none() {
+            let next_ui = match activity {
+                LessonPracticeActivity::SliderChallenge { .. } => {
+                    Some(BossInteractiveUi::Slider(SliderLabUi::from_activity(activity)))
+                }
+                _ => InteractiveEngineUi::from_activity(activity).map(BossInteractiveUi::Engine),
+            };
+            self.interactive_key = Some(key);
+            self.interactive_ui = next_ui;
+        }
+        self.interactive_ui.as_mut()
+    }
+
+    /// Catat hasil percobaan tantangan interaktif pada Langkah 2/2.
+    fn handle_interactive_result(&mut self, app: &mut App, phase_num: u32, passed: bool) {
+        if self.interactive_result.is_some() || self.pending_faint || self.fainted {
+            return;
+        }
+        self.interactive_result = Some(passed);
+        self.potion_notice = None;
+        self.scroll_to_feedback_frames = 4;
+        if passed {
+            self.cleared_phase_pending = Some(phase_num);
+            app.play_sfx(SfxKind::BossSegmentBreak);
+        } else {
+            // PERBAIKAN SOFT-LOCK: JANGAN panggil AdvanceBossPhaseVariant di sini!
+            // Varian tetap dipertahankan sampai pengguna mengetuk tombol
+            // "Soal Berikutnya / Coba Lagi" atau "Pulih & Coba Lagi".
+            self.hearts = (self.hearts - 1).max(0);
+            app.play_sfx(SfxKind::PlayerHit);
+            if self.hearts == 0 {
+                self.pending_faint = true;
+            }
         }
     }
 
@@ -99,7 +312,7 @@ impl BossUi {
         }
     }
 
-    /// Catat jawaban soal varian fase pada Langkah 2/2.
+    /// Catat jawaban soal varian fase pada Langkah 2/2 (MCQ).
     fn submit_phase_answer(
         &mut self,
         app: &mut App,
@@ -107,7 +320,11 @@ impl BossUi {
         chosen_idx: usize,
         correct_idx: usize,
     ) {
-        if self.selected.is_some() || self.pending_faint || self.fainted {
+        if self.selected.is_some()
+            || self.eliminated_options.contains(&chosen_idx)
+            || self.pending_faint
+            || self.fainted
+        {
             return;
         }
         self.selected = Some(chosen_idx);
@@ -215,6 +432,9 @@ fn show_boss_footer(app: &mut App, ui: &mut Ui, boss: &mut BossUi, close: &mut b
         .get(&floor_id)
         .cloned()
         .unwrap_or_else(|| create_default_boss_progress_for_floor(floor_id));
+    let total_potions = progress
+        .potions
+        .saturating_add(app.state.review_memory_potions);
     let active_phase = content
         .boss
         .phases
@@ -231,8 +451,8 @@ fn show_boss_footer(app: &mut App, ui: &mut Ui, boss: &mut BossUi, close: &mut b
         )
         .clicked()
         {
-            // Bila pingsan akibat jawaban soal salah, geser varian fase aktif saat pulih.
-            if boss.selected.is_some() {
+            // Bila pingsan akibat jawaban soal / tantangan interaktif salah, geser varian fase aktif saat pulih.
+            if boss.selected.is_some() || boss.interactive_result.is_some() {
                 if let Some(p) = active_phase {
                     app.apply(Action::AdvanceBossPhaseVariant {
                         floor_id,
@@ -244,12 +464,8 @@ fn show_boss_footer(app: &mut App, ui: &mut Ui, boss: &mut BossUi, close: &mut b
             boss.hearts = 3;
             boss.fainted = false;
             boss.pending_faint = false;
-            boss.selected = None;
-            boss.spell_cast_ok = false;
-            boss.spell_error = None;
             boss.cleared_phase_pending = None;
-            boss.potion_notice = None;
-            boss.scroll_to_top_frames = 2;
+            boss.reset_phase_step_state();
             app.play_sfx(SfxKind::Click);
         }
         return;
@@ -301,11 +517,18 @@ fn show_boss_footer(app: &mut App, ui: &mut Ui, boss: &mut BossUi, close: &mut b
         .get(variant_idx)
         .or_else(|| phase.variants.first());
 
-    let can_use_potion = progress.potions > 0 && boss.hearts < 3;
+    let can_use_potion = total_potions > 0 && boss.hearts < 3;
 
     if boss.spell_cast_ok {
-        if let (Some(sel), Some(var)) = (boss.selected, variant) {
-            let correct = sel == var.correct_index;
+        let step2_outcome = if let Some(res) = boss.interactive_result {
+            Some(res)
+        } else if let (Some(sel), Some(var)) = (boss.selected, variant) {
+            Some(sel == var.correct_index)
+        } else {
+            None
+        };
+
+        if let Some(correct) = step2_outcome {
             if correct {
                 if theme::pixel_icon_button_full_width(
                     ui,
@@ -321,35 +544,25 @@ fn show_boss_footer(app: &mut App, ui: &mut Ui, boss: &mut BossUi, close: &mut b
                         floor_id,
                         phase: completed_phase,
                     });
-                    boss.selected = None;
-                    boss.spell_cast_ok = false;
-                    boss.spell_error = None;
-                    boss.potion_notice = None;
-                    boss.scroll_to_top_frames = 2;
+                    boss.reset_phase_step_state();
                     app.play_sfx(SfxKind::Click);
                 }
-            } else {
-                if theme::pixel_icon_button_full_width(
-                    ui,
-                    UiIcon::Refresh,
-                    "Soal Berikutnya / Coba Lagi",
-                    color::GOLD_DARK,
-                    color::CREAM,
-                )
-                .clicked()
-                {
-                    // Baru ganti varian dan reset pilihan saat pemain menekan tombol ini.
-                    app.apply(Action::AdvanceBossPhaseVariant {
-                        floor_id,
-                        phase: phase.phase,
-                    });
-                    boss.selected = None;
-                    boss.spell_cast_ok = false;
-                    boss.spell_error = None;
-                    boss.potion_notice = None;
-                    boss.scroll_to_top_frames = 2;
-                    app.play_sfx(SfxKind::Click);
-                }
+            } else if theme::pixel_icon_button_full_width(
+                ui,
+                UiIcon::Refresh,
+                "Soal Berikutnya / Coba Lagi",
+                color::GOLD_DARK,
+                color::CREAM,
+            )
+            .clicked()
+            {
+                // Baru ganti varian dan reset pilihan saat pemain menekan tombol ini.
+                app.apply(Action::AdvanceBossPhaseVariant {
+                    floor_id,
+                    phase: phase.phase,
+                });
+                boss.reset_phase_step_state();
+                app.play_sfx(SfxKind::Click);
             }
             return;
         }
@@ -359,19 +572,27 @@ fn show_boss_footer(app: &mut App, ui: &mut Ui, boss: &mut BossUi, close: &mut b
         if theme::pixel_icon_button_full_width(
             ui,
             UiIcon::Flask,
-            &format!("Gunakan Ramuan (sisa {})", progress.potions),
+            &format!("Gunakan Ramuan (sisa {total_potions})"),
             color::GREEN_DARK,
             color::CREAM,
         )
         .clicked()
         {
+            let boss_potions_before = progress.potions;
             app.apply(Action::UseBossPotion { floor_id });
             boss.hearts = (boss.hearts + 1).min(3);
-            boss.potion_notice = Some("Ramuan memulihkan +1 hati!".to_string());
+            boss.potion_notice = Some(if boss_potions_before == 0 {
+                "Ramuan Ulasan memulihkan +1 hati!".to_string()
+            } else {
+                "Ramuan memulihkan +1 hati!".to_string()
+            });
             app.play_sfx(SfxKind::Cast);
         }
     } else {
-        let hint = if boss.spell_cast_ok {
+        let is_interactive = variant.is_some_and(|v| v.interactive_challenge.is_some());
+        let hint = if boss.spell_cast_ok && is_interactive {
+            "Langkah 2/2 · Selesaikan tantangan interaktif di atas"
+        } else if boss.spell_cast_ok {
             "Langkah 2/2 · Pilih jawaban A–D di atas"
         } else {
             "Langkah 1/2 · Pilih mantra yang tepat di atas"
@@ -446,8 +667,53 @@ fn paint_segmented_boss_bar(ui: &mut Ui, cleared: usize, total_phases: usize) {
     );
 }
 
+/// Lencana status kompak terukur eksak agar selalu membungkus rapi di 320–360 dp.
+fn paint_boss_status_pill(
+    ui: &mut Ui,
+    icon: UiIcon,
+    text: &str,
+    bg: Color32,
+    border: Color32,
+    fg: Color32,
+) {
+    let clean = theme::sanitize_display_text(text);
+    let font = egui::FontId::new(11.5, egui::FontFamily::Monospace);
+    let galley = ui.painter().layout_no_wrap(clean.into_owned(), font, fg);
+    let icon_sz = 12.0;
+    let pad_x = 7.0;
+    let pad_y = 4.0;
+    let gap = 5.0;
+    let desired_w = pad_x * 2.0 + icon_sz + gap + galley.size().x;
+    let desired_h = (galley.size().y.max(icon_sz) + pad_y * 2.0).max(22.0);
+    let max_w = ui.available_width().max(80.0);
+    let pill_w = desired_w.min(max_w);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(pill_w, desired_h), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        p.rect_filled(rect, 0.0, bg);
+        p.rect_stroke(
+            rect,
+            0.0,
+            egui::Stroke::new(1.5, border),
+            egui::StrokeKind::Inside,
+        );
+        let clipped = p.with_clip_rect(ui.clip_rect().intersect(rect.shrink(2.0)));
+        let icon_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + pad_x + icon_sz * 0.5, rect.center().y),
+            egui::vec2(icon_sz, icon_sz),
+        );
+        sprites::draw_ui_icon(&clipped, icon_rect, icon, fg);
+        let text_pos = egui::pos2(
+            icon_rect.right() + gap,
+            rect.center().y - galley.size().y * 0.5,
+        );
+        clipped.galley(text_pos, galley, fg);
+    }
+}
+
 /// Kartu arena boss bertumpuk vertikal (zero overflow di 320–360 dp, termasuk
-/// nama boss panjang seperti "Golem Hutan Keputusan").
+/// nama boss panjang seperti "Golem Hutan Keputusan" & "Ilusionis Halusinasi Agung").
+#[allow(clippy::too_many_arguments)]
 fn show_boss_arena(
     app: &App,
     ui: &mut Ui,
@@ -455,16 +721,25 @@ fn show_boss_arena(
     boss: &BossUi,
     cleared: usize,
     total_phases: usize,
-    potions: u32,
+    total_potions: u32,
+    review_potions: u32,
 ) {
     let player_name = if app.state.player_name.trim().is_empty() {
         "Petualang"
     } else {
         app.state.player_name.trim()
     };
+    let perk = get_avatar_perk(&app.state.avatar_id);
+    let relic_effects = get_active_relic_effects(&app.state.relics);
+    let is_dlc = boss.floor_id == 7;
+    let box_variant = if is_dlc {
+        PixelBox::Purple
+    } else {
+        PixelBox::Red
+    };
 
-    theme::pixel_box(ui, PixelBox::Red, |ui| {
-        // Baris 1: Pemain (Avatar + Nama + Hati + Ramuan)
+    theme::pixel_box(ui, box_variant, |ui| {
+        // Baris 1: Pemain (Avatar + Nama + Hati + Total Ramuan)
         ui.horizontal_top(|ui| {
             egui::Frame::default()
                 .fill(color::ABYSS)
@@ -492,13 +767,69 @@ fn show_boss_arena(
                     ui.label(theme::vt_text("·", 18.0, color::MUTED));
                     sprites::paint_ui_icon(ui, UiIcon::Flask, 14.0, color::CYAN);
                     ui.label(theme::vt_text(
-                        &format!("Ramuan: {potions}"),
+                        &format!("Ramuan: {total_potions}"),
                         18.0,
-                        if potions > 0 { color::CYAN } else { color::MUTED },
+                        if total_potions > 0 {
+                            color::CYAN
+                        } else {
+                            color::MUTED
+                        },
                     ));
                 });
             });
         });
+
+        // Lencana status perk/relik/DLC/ramuan ulasan (membungkus rapi di 320–360 dp)
+        let has_pills = is_dlc
+            || review_potions > 0
+            || perk.free_formula_peek_per_boss > 0
+            || relic_effects.elimination_lens_uses > 0;
+        if has_pills {
+            ui.add_space(5.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
+                if is_dlc {
+                    paint_boss_status_pill(
+                        ui,
+                        UiIcon::Dlc,
+                        "L7 DLC",
+                        color::PURPLE_BOX_BG,
+                        color::PURPLE_LIGHT,
+                        color::PURPLE_LIGHT,
+                    );
+                }
+                if review_potions > 0 {
+                    paint_boss_status_pill(
+                        ui,
+                        UiIcon::Flask,
+                        &format!("+{review_potions} Ulasan"),
+                        color::CYAN_BOX_BG,
+                        color::CYAN,
+                        color::CYAN,
+                    );
+                }
+                if perk.free_formula_peek_per_boss > 0 {
+                    let (label, bg, border, fg) = if boss.free_peek_used {
+                        ("Intip 0/1", color::ABYSS, color::PANEL_LIGHT, color::MUTED)
+                    } else {
+                        ("Intip 1/1", color::CYAN_BOX_BG, color::CYAN, color::CYAN)
+                    };
+                    paint_boss_status_pill(ui, UiIcon::Eye, label, bg, border, fg);
+                }
+                if relic_effects.elimination_lens_uses > 0 {
+                    let label = format!(
+                        "Lensa {}/{}",
+                        boss.lens_uses_left, relic_effects.elimination_lens_uses
+                    );
+                    let (bg, border, fg) = if boss.lens_uses_left > 0 {
+                        (color::GOLD_BOX_BG, color::GOLD, color::GOLD)
+                    } else {
+                        (color::ABYSS, color::PANEL_LIGHT, color::MUTED)
+                    };
+                    paint_boss_status_pill(ui, UiIcon::Lens, &label, bg, border, fg);
+                }
+            });
+        }
 
         // Pemisah "VS BOS" digambar dalam satu alokasi agar tidak pernah meluber
         ui.add_space(4.0);
@@ -528,23 +859,31 @@ fn show_boss_arena(
             egui::Align2::CENTER_CENTER,
             "VS BOS",
             egui::FontId::new(9.5, egui::FontFamily::Name(theme::FONT_PIXEL.into())),
-            color::RED,
+            if is_dlc { color::PURPLE_LIGHT } else { color::RED },
         );
         ui.add_space(4.0);
 
-        // Baris 2: Sprite Boss + Nama Penuh Membungkus + Gelar
+        // Baris 2: Sprite Boss (incl. ILLUSIONIST untuk Bos 7) + Nama Penuh + Gelar
+        let boss_sprite = if is_dlc {
+            &sprites::ILLUSIONIST
+        } else {
+            sprites::monster_sprite(&floor.boss.sprite_type)
+        };
+        let boss_sprite_color = if is_dlc {
+            color::PURPLE_LIGHT
+        } else {
+            color::RED
+        };
         ui.horizontal_top(|ui| {
             egui::Frame::default()
                 .fill(color::ABYSS)
-                .stroke(egui::Stroke::new(2.0, color::GOLD))
+                .stroke(egui::Stroke::new(
+                    2.0,
+                    if is_dlc { color::PURPLE_LIGHT } else { color::GOLD },
+                ))
                 .inner_margin(egui::Margin::same(4))
                 .show(ui, |ui| {
-                    sprites::show(
-                        ui,
-                        sprites::monster_sprite(&floor.boss.sprite_type),
-                        color::RED,
-                        48.0,
-                    );
+                    sprites::show(ui, boss_sprite, boss_sprite_color, 48.0);
                 });
             ui.add_space(6.0);
             ui.vertical(|ui| {
@@ -561,6 +900,184 @@ fn show_boss_arena(
         ui.add_space(6.0);
         paint_segmented_boss_bar(ui, cleared, total_phases);
     });
+}
+
+/// Tombol & panel intipan rumus Grimoire (perk Alchemist gratis 1× sebelum memakai ramuan).
+fn show_formula_peek_panel(
+    app: &mut App,
+    ui: &mut Ui,
+    boss: &mut BossUi,
+    effective_spell_id: &str,
+    total_potions: u32,
+) {
+    if boss.can_use_free_peek(app) {
+        if theme::pixel_icon_button_full_width(
+            ui,
+            UiIcon::Eye,
+            "Intip Rumus Gratis (1×)",
+            color::CYAN_BOX_BG,
+            color::CYAN,
+        )
+        .clicked()
+        {
+            boss.activate_free_formula_peek(app);
+            ui.ctx().request_repaint();
+        }
+        ui.add_space(4.0);
+    } else if boss.can_use_potion_peek(app) {
+        if theme::pixel_icon_button_full_width(
+            ui,
+            UiIcon::Flask,
+            &format!("Intip Rumus (1 Ramuan · sisa {total_potions})"),
+            color::PANEL_INNER,
+            color::CYAN,
+        )
+        .clicked()
+        {
+            boss.activate_potion_formula_peek(app);
+            ui.ctx().request_repaint();
+        }
+        ui.add_space(4.0);
+    }
+
+    if boss.formula_peek_visible {
+        if let Some(spell) = find_spell(effective_spell_id) {
+            let topic_content = get_topic_content(&spell.roadmap_topic_id);
+            theme::pixel_box(ui, PixelBox::Cyan, |ui| {
+                sprites::icon_pixel_label(
+                    ui,
+                    UiIcon::Eye,
+                    "INTIPAN RUMUS GRIMOIRE",
+                    9.5,
+                    color::CYAN,
+                );
+                ui.add_space(3.0);
+                if boss.spell_cast_ok {
+                    ui.add(
+                        egui::Label::new(theme::vt_text(&spell.name, 19.0, color::GOLD)).wrap(),
+                    );
+                    ui.add_space(2.0);
+                }
+                for formula in &spell.formulas {
+                    ui.add(
+                        egui::Label::new(theme::mono_text(
+                            &format!("• {formula}"),
+                            13.0,
+                            color::CREAM,
+                        ))
+                        .wrap(),
+                    );
+                }
+                if let Some(tc) = topic_content {
+                    if !tc.topic.scroll.worked_example.trim().is_empty() {
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::Label::new(theme::vt_text(
+                                &format!("Contoh: {}", tc.topic.scroll.worked_example),
+                                18.0,
+                                color::CYAN,
+                            ))
+                            .wrap(),
+                        );
+                    }
+                    if boss.spell_cast_ok && !tc.topic.scroll.common_mistake.trim().is_empty() {
+                        ui.add_space(3.0);
+                        ui.add(
+                            egui::Label::new(theme::vt_text(
+                                &format!("Waspada: {}", tc.topic.scroll.common_mistake),
+                                18.0,
+                                color::MUTED,
+                            ))
+                            .wrap(),
+                        );
+                    }
+                }
+            });
+            ui.add_space(6.0);
+        }
+    }
+}
+
+/// Kotak umpan balik akhir Langkah 2/2 (dipakai bersama oleh MCQ & Tantangan Interaktif).
+#[allow(clippy::too_many_arguments)]
+fn show_step2_feedback_and_heal(
+    app: &mut App,
+    ui: &mut Ui,
+    boss: &mut BossUi,
+    floor_id: u32,
+    correct: bool,
+    explanation: &str,
+    boss_potions: u32,
+    total_potions: u32,
+    is_interactive: bool,
+) {
+    let fb_title = if correct {
+        "Benar! Segmen perisai boss pecah!"
+    } else if boss.pending_faint || boss.hearts == 0 {
+        "Salah — hati habis! Pelajari penjelasannya sebelum melihat hasil:"
+    } else if is_interactive {
+        "Belum tepat — varian tantangan akan berganti saat mencoba lagi."
+    } else {
+        "Salah — varian soal akan berganti saat mencoba lagi."
+    };
+    ui.add_space(6.0);
+    theme::pixel_box(
+        ui,
+        if correct {
+            PixelBox::Green
+        } else {
+            PixelBox::Red
+        },
+        |ui| {
+            sprites::icon_label(
+                ui,
+                if correct {
+                    UiIcon::Check
+                } else {
+                    UiIcon::Cross
+                },
+                fb_title,
+                19.5,
+                if correct { color::GREEN } else { color::RED },
+            );
+            if !explanation.trim().is_empty() {
+                ui.add_space(2.0);
+                ui.add(egui::Label::new(theme::vt_text(explanation, 18.5, color::CREAM)).wrap());
+            }
+        },
+    );
+    if !correct && total_potions > 0 && boss.hearts < 3 && !boss.pending_faint {
+        ui.add_space(6.0);
+        if theme::pixel_icon_button_full_width(
+            ui,
+            UiIcon::Flask,
+            &format!("Gunakan Ramuan (sisa {total_potions})"),
+            color::GREEN_DARK,
+            color::CREAM,
+        )
+        .clicked()
+        {
+            app.apply(Action::UseBossPotion { floor_id });
+            boss.hearts = (boss.hearts + 1).min(3);
+            boss.potion_notice = Some(if boss_potions == 0 {
+                "Ramuan Ulasan memulihkan +1 hati!".to_string()
+            } else {
+                "Ramuan memulihkan +1 hati!".to_string()
+            });
+            app.play_sfx(SfxKind::Cast);
+            ui.ctx().request_repaint();
+        }
+    }
+    let bottom_anchor = ui
+        .allocate_exact_size(egui::vec2(1.0, 14.0), egui::Sense::hover())
+        .1;
+    if boss.scroll_to_feedback_frames > 0 {
+        bottom_anchor.scroll_to_me(Some(egui::Align::BOTTOM));
+        boss.scroll_to_feedback_frames -= 1;
+        if boss.scroll_to_feedback_frames > 0 {
+            ui.ctx().request_repaint();
+        }
+    }
 }
 
 fn show_boss_fight(app: &mut App, ui: &mut Ui, boss: &mut BossUi) {
@@ -585,10 +1102,21 @@ fn show_boss_fight(app: &mut App, ui: &mut Ui, boss: &mut BossUi) {
         .get(&floor_id)
         .cloned()
         .unwrap_or_else(|| create_default_boss_progress_for_floor(floor_id));
+    let review_potions = app.state.review_memory_potions;
+    let total_potions = progress.potions.saturating_add(review_potions);
     let total_phases = content.boss.phases.len();
     let cleared = progress.cleared_phases.len();
 
-    show_boss_arena(app, ui, floor, boss, cleared, total_phases, progress.potions);
+    show_boss_arena(
+        app,
+        ui,
+        floor,
+        boss,
+        cleared,
+        total_phases,
+        total_potions,
+        review_potions,
+    );
     ui.add_space(6.0);
 
     if let Some(note) = &boss.potion_notice {
@@ -682,6 +1210,8 @@ fn show_boss_fight(app: &mut App, ui: &mut Ui, boss: &mut BossUi) {
 
     if !boss.spell_cast_ok {
         // Sub-langkah 1: pilih mantra yang sesuai untuk skenario fase ini.
+        show_formula_peek_panel(app, ui, boss, &effective_spell_id, total_potions);
+
         sprites::icon_label(
             ui,
             UiIcon::Book,
@@ -729,7 +1259,7 @@ fn show_boss_fight(app: &mut App, ui: &mut Ui, boss: &mut BossUi) {
             }
         }
     } else {
-        // Sub-langkah 2: mantra aktif → jawab soal varian saat ini.
+        // Sub-langkah 2: mantra aktif → selesaikan tantangan interaktif ATAU jawab soal MCQ.
         if let Some(spell) = find_spell(&effective_spell_id) {
             theme::pixel_box(ui, PixelBox::Gold, |ui| {
                 sprites::icon_label(
@@ -739,122 +1269,193 @@ fn show_boss_fight(app: &mut App, ui: &mut Ui, boss: &mut BossUi) {
                     19.0,
                     color::GOLD,
                 );
-                if let Some(f) = spell.formulas.first() {
-                    ui.add(egui::Label::new(theme::mono_text(f, 13.0, color::CYAN)).wrap());
+                if let Some(vis) = spell_visual(&spell.id) {
+                    ui.add(
+                        egui::Label::new(theme::mono_text(vis.rune_symbol, 12.5, color::CYAN))
+                            .wrap(),
+                    );
                 }
             });
             ui.add_space(4.0);
         }
-        sprites::icon_label(
-            ui,
-            UiIcon::Sword,
-            "Langkah 2/2 — Pilih jawaban yang benar:",
-            19.0,
-            color::CYAN,
-        );
-        ui.add_space(4.0);
 
-        let already_selected = boss.selected;
-        for (i, opt) in variant.options.iter().enumerate() {
-            let chosen = already_selected == Some(i);
-            let bg = if already_selected.is_some() {
-                if chosen {
-                    if i == variant.correct_index {
-                        color::GREEN_DARK
-                    } else {
-                        color::RED_DARK
-                    }
-                } else if i == variant.correct_index {
-                    color::GREEN_BOX_BG
-                } else {
-                    color::DUNGEON
-                }
-            } else {
-                color::DUNGEON
-            };
-            let label = format!("{}. {}", (b'A' + i as u8) as char, opt);
-            if theme::pixel_button_full_width(ui, &label, bg, color::CREAM).clicked()
-                && already_selected.is_none()
-                && !boss.pending_faint
-            {
-                boss.submit_phase_answer(app, phase.phase, i, variant.correct_index);
-                ui.ctx().request_repaint();
+        show_formula_peek_panel(app, ui, boss, &effective_spell_id, total_potions);
+
+        if let Some(activity) = variant.interactive_challenge.as_deref() {
+            sprites::icon_label(
+                ui,
+                UiIcon::Sword,
+                "Langkah 2/2 — Selesaikan tantangan interaktif:",
+                19.0,
+                color::CYAN,
+            );
+            if boss.lens_uses_left > 0 && boss.interactive_result.is_none() {
+                ui.add_space(2.0);
+                ui.add(
+                    egui::Label::new(theme::vt_text(
+                        "Lensa Eliminasi dinonaktifkan pada tantangan interaktif.",
+                        17.0,
+                        color::MUTED,
+                    ))
+                    .wrap(),
+                );
             }
             ui.add_space(4.0);
-        }
 
-        if let Some(i) = boss.selected {
-            let correct = i == variant.correct_index;
-            let fb_title = if correct {
-                "Benar! Segmen perisai boss pecah!"
-            } else if boss.pending_faint || boss.hearts == 0 {
-                "Salah — hati habis! Pelajari penjelasannya sebelum melihat hasil:"
-            } else {
-                "Salah — varian soal akan berganti saat mencoba lagi."
-            };
-            ui.add_space(4.0);
-            theme::pixel_box(
+            let allow_interaction = boss.interactive_result.is_none() && !boss.pending_faint;
+            let keep_bright = allow_interaction || boss.interactive_result == Some(true);
+            let mut passed_now = false;
+            let mut failed_now = false;
+
+            if let Some(interactive) =
+                boss.ensure_interactive_ui(phase.phase, variant_idx, activity)
+            {
+                ui.add_enabled_ui(keep_bright, |ui| match interactive {
+                    BossInteractiveUi::Slider(lab_ui) => {
+                        match slider_labs::show_slider_lab_challenge(ui, lab_ui, activity, true) {
+                            SliderLabOutcome::Passed => passed_now = true,
+                            SliderLabOutcome::FailedAttempt => failed_now = true,
+                            SliderLabOutcome::Pending | SliderLabOutcome::Revealed => {}
+                        }
+                    }
+                    BossInteractiveUi::Engine(engine_ui) => {
+                        match interactive_engines::show_interactive_engine(
+                            ui, engine_ui, activity, true,
+                        ) {
+                            EngineOutcome::Passed => passed_now = true,
+                            EngineOutcome::FailedAttempt => failed_now = true,
+                            EngineOutcome::Pending | EngineOutcome::Revealed => {}
+                        }
+                    }
+                });
+            }
+
+            if allow_interaction {
+                if passed_now {
+                    boss.handle_interactive_result(app, phase.phase, true);
+                    ui.ctx().request_repaint();
+                } else if failed_now {
+                    boss.handle_interactive_result(app, phase.phase, false);
+                    ui.ctx().request_repaint();
+                }
+            }
+
+            if let Some(passed) = boss.interactive_result {
+                show_step2_feedback_and_heal(
+                    app,
+                    ui,
+                    boss,
+                    floor_id,
+                    passed,
+                    &variant.explanation,
+                    progress.potions,
+                    total_potions,
+                    true,
+                );
+            }
+        } else {
+            sprites::icon_label(
                 ui,
-                if correct {
-                    PixelBox::Green
-                } else {
-                    PixelBox::Red
-                },
-                |ui| {
-                    sprites::icon_label(
-                        ui,
-                        if correct {
-                            UiIcon::Check
-                        } else {
-                            UiIcon::Cross
-                        },
-                        fb_title,
-                        19.5,
-                        if correct { color::GREEN } else { color::RED },
-                    );
-                    ui.add_space(2.0);
-                    ui.add(
-                        egui::Label::new(theme::vt_text(
-                            &variant.explanation,
-                            18.5,
-                            color::CREAM,
-                        ))
-                        .wrap(),
-                    );
-                },
+                UiIcon::Sword,
+                "Langkah 2/2 — Pilih jawaban yang benar:",
+                19.0,
+                color::CYAN,
             );
-            if !correct && progress.potions > 0 && boss.hearts < 3 && !boss.pending_faint {
-                ui.add_space(6.0);
+            ui.add_space(4.0);
+
+            if boss.can_use_elimination_lens(variant) {
                 if theme::pixel_icon_button_full_width(
                     ui,
-                    UiIcon::Flask,
-                    &format!("Gunakan Ramuan (sisa {})", progress.potions),
-                    color::GREEN_DARK,
-                    color::CREAM,
+                    UiIcon::Lens,
+                    &format!("Lensa Eliminasi (sisa {})", boss.lens_uses_left),
+                    color::GOLD_BOX_BG,
+                    color::GOLD,
                 )
                 .clicked()
                 {
-                    app.apply(Action::UseBossPotion { floor_id });
-                    boss.hearts = (boss.hearts + 1).min(3);
-                    boss.potion_notice = Some("Ramuan memulihkan +1 hati!".to_string());
-                    app.play_sfx(SfxKind::Cast);
+                    boss.activate_elimination_lens(app, variant);
                     ui.ctx().request_repaint();
                 }
+                ui.add_space(4.0);
             }
-            let bottom_anchor = ui
-                .allocate_exact_size(egui::vec2(1.0, 14.0), egui::Sense::hover())
-                .1;
-            if boss.scroll_to_feedback_frames > 0 {
-                bottom_anchor.scroll_to_me(Some(egui::Align::BOTTOM));
-                boss.scroll_to_feedback_frames -= 1;
-                if boss.scroll_to_feedback_frames > 0 {
+
+            let already_selected = boss.selected;
+            for (i, opt) in variant.options.iter().enumerate() {
+                let letter = (b'A' + (i.min(25) as u8)) as char;
+                if boss.eliminated_options.contains(&i) {
+                    let full_w = ui.available_width().max(160.0);
+                    egui::Frame::new()
+                        .fill(color::ABYSS)
+                        .stroke(egui::Stroke::new(2.0, color::PANEL_LIGHT))
+                        .inner_margin(egui::Margin::symmetric(12, 10))
+                        .show(ui, |ui| {
+                            ui.set_min_width((full_w - 24.0).max(112.0));
+                            ui.set_min_height((theme::TOUCH_MIN - 20.0).max(24.0));
+                            ui.horizontal_top(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                sprites::paint_ui_icon(ui, UiIcon::Lens, 16.0, color::MUTED);
+                                ui.add(
+                                    egui::Label::new(
+                                        theme::vt_text(
+                                            &format!("{letter}. {opt} [Dieliminasi]"),
+                                            19.5,
+                                            color::MUTED,
+                                        )
+                                        .strikethrough(),
+                                    )
+                                    .wrap(),
+                                );
+                            });
+                        });
+                    ui.add_space(4.0);
+                    continue;
+                }
+
+                let chosen = already_selected == Some(i);
+                let bg = if already_selected.is_some() {
+                    if chosen {
+                        if i == variant.correct_index {
+                            color::GREEN_DARK
+                        } else {
+                            color::RED_DARK
+                        }
+                    } else if i == variant.correct_index {
+                        color::GREEN_BOX_BG
+                    } else {
+                        color::DUNGEON
+                    }
+                } else {
+                    color::DUNGEON
+                };
+                let label = format!("{letter}. {opt}");
+                if theme::pixel_button_full_width(ui, &label, bg, color::CREAM).clicked()
+                    && already_selected.is_none()
+                    && !boss.pending_faint
+                {
+                    boss.submit_phase_answer(app, phase.phase, i, variant.correct_index);
                     ui.ctx().request_repaint();
                 }
+                ui.add_space(4.0);
+            }
+
+            if let Some(i) = boss.selected {
+                let correct = i == variant.correct_index;
+                show_step2_feedback_and_heal(
+                    app,
+                    ui,
+                    boss,
+                    floor_id,
+                    correct,
+                    &variant.explanation,
+                    progress.potions,
+                    total_potions,
+                    false,
+                );
             }
         }
     }
 
-    if progress.potions == 0 {
+    if total_potions == 0 {
         ui.add_space(4.0);
         ui.label(theme::vt_text("Ramuan habis.", 17.5, color::MUTED));
     }
@@ -926,9 +1527,9 @@ mod tests {
 
     #[test]
     fn every_boss_phase_and_variant_has_effective_spell_in_candidates() {
-        for floor_id in 1..=5u32 {
+        for floor_id in dungeon_core::spellbook::SPELLBOOK_FLOORS {
             let fc = dungeon_data::content::floor_content(floor_id)
-                .expect("floor content 1..=5 exists");
+                .expect("floor content 1..=5 & 7 exists");
             for phase in &fc.boss.phases {
                 for variant in &phase.variants {
                     let eff = get_effective_boss_spell_id(phase, Some(variant));
@@ -1114,5 +1715,284 @@ mod tests {
             out.textures_delta.clear();
             assert_boss_no_overflow(&out.shapes, 360.0, &format!("boss L{floor_id} reward"));
         }
+    }
+
+    #[test]
+    fn boss7_perks_alchemist_free_peek_review_potions_and_lens_rules() {
+        let ctx = Context::default();
+        theme::install_theme(&ctx);
+
+        // 1. Tinker + relic-boss-1 (+1) + 2 review_memory_potions di Bos 7 (base 3 → 3+1+1=5 boss + 2 review = 7).
+        let mut tinker_app = App::new();
+        tinker_app.state.avatar_id = "tinker".to_string();
+        tinker_app.state.relics = vec!["relic-boss-1".to_string()];
+        tinker_app.state.review_memory_potions = 2;
+        let tinker_boss = BossUi::open(&mut tinker_app, 7);
+        let fp7 = tinker_app
+            .state
+            .boss_progress
+            .get(&7)
+            .expect("floor 7 boss progress exists");
+        assert_eq!(fp7.perks_applied, Some(true));
+        assert_eq!(
+            fp7.potions, 5,
+            "Floor 7 base 3 + Tinker 1 + relic-boss-1 1 = 5 boss potions"
+        );
+        assert_eq!(
+            tinker_boss.total_available_potions(&tinker_app),
+            7,
+            "Total potions must include review_memory_potions (5 + 2)"
+        );
+        assert!(
+            !tinker_boss.can_use_free_peek(&tinker_app),
+            "Tinker must not get Alchemist free formula peek"
+        );
+
+        // 2. Alchemist + 2 lens relics (`relic-boss-2` + `relic-boss-7`) + 1 review potion di Bos 7.
+        let mut app = App::new();
+        app.set_safe_insets(28.0, 20.0);
+        app.state.avatar_id = "alchemist".to_string();
+        app.state.relics = vec!["relic-boss-2".to_string(), "relic-boss-7".to_string()];
+        app.state.review_memory_potions = 1;
+        let mut boss = BossUi::open(&mut app, 7);
+        assert_eq!(boss.lens_uses_left, 2);
+        let potions_before_peek = boss.total_available_potions(&app);
+        assert_eq!(potions_before_peek, 4, "Floor 7 base 3 + 1 review potion");
+
+        // Render Langkah 1 Bos 7 pada 320 dp & 360 dp — tampilkan nama Bos 7 & "Intip Rumus Gratis (1×)".
+        for width in [320.0_f32, 360.0_f32] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 960.0),
+                )),
+                ..Default::default()
+            };
+            let mut texts = Vec::new();
+            for _ in 0..2 {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    assert!(show_boss(&mut app, ui.ctx(), &mut boss));
+                });
+                out.textures_delta.clear();
+                texts = assert_boss_no_overflow(
+                    &out.shapes,
+                    width,
+                    &format!("boss7 step1 alchemist {width}dp"),
+                );
+            }
+            assert!(
+                texts.iter().any(|t| t.contains("Ilusionis Halusinasi Agung")),
+                "Boss 7 must render full name; got {texts:?}"
+            );
+            assert!(
+                texts.iter().any(|t| t.contains("Intip Rumus Gratis (1×)")),
+                "Alchemist must see free formula peek button before spending potions; got {texts:?}"
+            );
+            assert!(
+                texts.iter().any(|t| t.contains("Ramuan: 4")),
+                "Arena must display combined boss + review potions; got {texts:?}"
+            );
+        }
+
+        // Aktifkan Intip Rumus Gratis (1×) — tidak mengurangi ramuan dan hanya berlaku 1×.
+        assert!(boss.activate_free_formula_peek(&mut app));
+        assert!(boss.free_peek_used);
+        assert!(boss.formula_peek_visible);
+        assert_eq!(
+            boss.total_available_potions(&app),
+            potions_before_peek,
+            "Alchemist free peek must NOT spend any potion"
+        );
+        assert!(!boss.can_use_free_peek(&app));
+
+        // Masuk ke Langkah 2 Fase 1 (MCQ non-interaktif) → Lensa Eliminasi aktif!
+        let fc7 = dungeon_data::content::floor_content(7).expect("floor 7 dlc content");
+        assert_eq!(fc7.boss.phases.len(), 5);
+        let p1_v0 = &fc7.boss.phases[0].variants[0];
+        assert!(p1_v0.interactive_challenge.is_none());
+        boss.spell_cast_ok = true;
+        assert!(boss.can_use_elimination_lens(p1_v0));
+
+        let elim1 = boss
+            .activate_elimination_lens(&mut app, p1_v0)
+            .expect("first elimination succeeds");
+        assert_ne!(elim1, p1_v0.correct_index);
+        assert_eq!(boss.lens_uses_left, 1);
+
+        // Menjawab opsi yang dieliminasi harus ditolak.
+        boss.submit_phase_answer(&mut app, 1, elim1, p1_v0.correct_index);
+        assert_eq!(boss.selected, None);
+
+        // Render Langkah 2 MCQ dengan intipan rumus + opsi tereliminasi di 320 dp.
+        let input320_tall = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(320.0, 2400.0),
+            )),
+            ..Default::default()
+        };
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(input320_tall.clone(), |ui| {
+                assert!(show_boss(&mut app, ui.ctx(), &mut boss));
+            });
+            out.textures_delta.clear();
+            texts = assert_boss_no_overflow(&out.shapes, 320.0, "boss7 p1 mcq peek+lens 320dp");
+        }
+        assert!(
+            texts.iter().any(|t| t.contains("INTIPAN RUMUS GRIMOIRE")),
+            "formula peek header missing; got {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t.contains("[Dieliminasi]")),
+            "eliminated tag missing; got {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t.contains("Lensa Eliminasi (sisa 1)")),
+            "remaining lens button missing; got {texts:?}"
+        );
+
+        // Pada Fase 2 (tantangan interaktif `llmSampling`), Lensa Eliminasi WAJIB nonaktif!
+        let p2_v0 = &fc7.boss.phases[1].variants[0];
+        assert!(p2_v0.interactive_challenge.is_some());
+        assert!(
+            !boss.can_use_elimination_lens(p2_v0),
+            "Elimination Lens must be disabled on interactive boss challenges"
+        );
+    }
+
+    #[test]
+    fn all_30_interactive_boss_challenges_render_and_handle_pass_fail_without_soft_lock() {
+        let ctx = Context::default();
+        theme::install_theme(&ctx);
+        let input320 = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(320.0, 960.0),
+            )),
+            ..Default::default()
+        };
+
+        let mut interactive_count = 0usize;
+        for floor_id in dungeon_core::spellbook::SPELLBOOK_FLOORS {
+            let fc = dungeon_data::content::floor_content(floor_id).expect("floor content");
+            for phase in &fc.boss.phases {
+                for (variant_idx, variant) in phase.variants.iter().enumerate() {
+                    if variant.interactive_challenge.is_none() {
+                        continue;
+                    }
+                    interactive_count += 1;
+
+                    let mut app = App::new();
+                    app.set_safe_insets(28.0, 20.0);
+                    let mut boss = BossUi::open(&mut app, floor_id);
+                    // Arahkan progres tepat ke `(phase.phase, variant_idx)`.
+                    if let Some(fp) = app.state.boss_progress.get_mut(&floor_id) {
+                        fp.cleared_phases = (1..phase.phase).collect();
+                        fp.last_variant_by_phase
+                            .insert(phase.phase, variant_idx as u8);
+                    }
+                    boss.spell_cast_ok = true;
+
+                    for _ in 0..2 {
+                        let mut out = ctx.run_ui(input320.clone(), |ui| {
+                            assert!(show_boss(&mut app, ui.ctx(), &mut boss));
+                        });
+                        out.textures_delta.clear();
+                        assert_boss_no_overflow(
+                            &out.shapes,
+                            320.0,
+                            &format!(
+                                "boss L{floor_id} P{}V{variant_idx} interactive 320dp",
+                                phase.phase
+                            ),
+                        );
+                    }
+                    assert!(
+                        boss.interactive_ui.is_some(),
+                        "boss L{floor_id} P{}V{variant_idx} must mount interactive UI state",
+                        phase.phase
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            interactive_count, 30,
+            "must cover all 30 interactive boss challenges across Floors 1-5 & 7"
+        );
+
+        // Uji siklus lengkap FailedAttempt → tidak ganti varian prematur → pending_faint & Passed di Bos 7 Fase 2!
+        let mut app = App::new();
+        app.set_safe_insets(28.0, 20.0);
+        let mut boss = BossUi::open(&mut app, 7);
+        app.apply(Action::CompleteBossPhase {
+            floor_id: 7,
+            phase: 1,
+        });
+        boss.spell_cast_ok = true;
+        boss.hearts = 2;
+
+        // Gagal percobaan interaktif → -1 hati, varian TETAP di 0, footer "Soal Berikutnya / Coba Lagi".
+        boss.handle_interactive_result(&mut app, 2, false);
+        assert_eq!(boss.hearts, 1);
+        assert_eq!(boss.interactive_result, Some(false));
+        assert!(!boss.pending_faint);
+        let v_after_fail = app
+            .state
+            .boss_progress
+            .get(&7)
+            .and_then(|p| p.last_variant_by_phase.get(&2))
+            .copied()
+            .unwrap_or(0);
+        assert_eq!(
+            v_after_fail, 0,
+            "interactive fail must NOT advance variant until retry button clicked"
+        );
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(input320.clone(), |ui| {
+                assert!(show_boss(&mut app, ui.ctx(), &mut boss));
+            });
+            out.textures_delta.clear();
+            texts = assert_boss_no_overflow(&out.shapes, 320.0, "boss7 p2 interactive fail");
+        }
+        assert!(texts.iter().any(|t| t.contains("Soal Berikutnya / Coba Lagi")));
+
+        // Gagal pada hati terakhir → pending_faint = true, footer "Lihat Hasil (Pingsan)".
+        boss.reset_phase_step_state();
+        boss.spell_cast_ok = true;
+        boss.hearts = 1;
+        boss.handle_interactive_result(&mut app, 2, false);
+        assert_eq!(boss.hearts, 0);
+        assert!(boss.pending_faint);
+        assert!(!boss.fainted);
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(input320.clone(), |ui| {
+                assert!(show_boss(&mut app, ui.ctx(), &mut boss));
+            });
+            out.textures_delta.clear();
+            texts =
+                assert_boss_no_overflow(&out.shapes, 320.0, "boss7 p2 interactive pending_faint");
+        }
+        assert!(texts.iter().any(|t| t.contains("Lihat Hasil (Pingsan)")));
+
+        // Lulus tantangan interaktif → cleared_phase_pending = Some(2), footer "Lanjut ke Fase Berikutnya".
+        boss.pending_faint = false;
+        boss.hearts = 3;
+        boss.reset_phase_step_state();
+        boss.spell_cast_ok = true;
+        boss.handle_interactive_result(&mut app, 2, true);
+        assert_eq!(boss.interactive_result, Some(true));
+        assert_eq!(boss.cleared_phase_pending, Some(2));
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(input320.clone(), |ui| {
+                assert!(show_boss(&mut app, ui.ctx(), &mut boss));
+            });
+            out.textures_delta.clear();
+            texts = assert_boss_no_overflow(&out.shapes, 320.0, "boss7 p2 interactive pass");
+        }
+        assert!(texts.iter().any(|t| t.contains("Lanjut ke Fase Berikutnya")));
     }
 }

@@ -618,7 +618,11 @@ mod tests {
     use dungeon_core::camp::{StudySession, StudySessionSource};
     use dungeon_core::lesson_engine::{LessonChunkProgress, ReviewQueueEntry};
     use dungeon_core::spellbook::QuestionStat;
-    use dungeon_core::state::{BossProgressState, DojoDailyXp};
+    use dungeon_core::state::{
+        BossProgressState, DailyQuestId, DailyQuestsState, DojoDailyXp, PerformanceMode,
+        PomodoroMode, PomodoroState, PomodoroStatus, ReadingFontMode, ReviewDailyXp,
+        StreakShieldState,
+    };
     use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -671,6 +675,10 @@ mod tests {
             "topic-21".to_string(),
             "Commit Git rapi + unit test hijau".to_string(),
         );
+        s.evidence_notes.insert(
+            "21".to_string(),
+            "Commit Git rapi + unit test hijau".to_string(),
+        );
         s.review_queue.insert(
             "t1c1r1".to_string(),
             ReviewQueueEntry {
@@ -701,6 +709,7 @@ mod tests {
                 cleared_phases: vec![1, 2, 3],
                 potions: 1,
                 last_variant_by_phase: BTreeMap::from([(1, 0), (2, 1)]),
+                perks_applied: None,
             },
         );
         s.lesson_progress.insert(
@@ -950,8 +959,9 @@ mod tests {
     #[test]
     fn prepare_import_authentic_v2_export_fixture_and_legacy_v2_migration() {
         // Berkas ekspor asli format v2 (`useGameStore.ts:exportSaveJSON`, kunci `dungeon-ml-dl:v1`),
-        // lengkap dengan field camelCase v2.1 (termasuk field ekstra seperti readingFont/pomodoro/dailyQuests
-        // yang harus diabaikan aman oleh validator 41-field v3).
+        // lengkap dengan seluruh 50 field camelCase v2.1.0 (termasuk reviewDailyXP,
+        // reviewMemoryPotions, dailyQuests, streakShield, pomodoro, performanceMode,
+        // readingFont, crtScanlines, unlockedDlcPreview, serta bossProgress Lantai 7 DLC).
         let authentic_v2_export = r#"{
   "version": 3,
   "exportedAt": "2026-12-18T05:45:12.000Z",
@@ -1089,6 +1099,31 @@ mod tests {
             state.evidence_notes.get("topic-21").map(String::as_str),
             Some("Repo GitHub dengan 12 commit bersih dan pytest hijau.")
         );
+        // Verifikasi seluruh 9 field baru v2.1.0 (skema 50-field) terjaga utuh saat impor.
+        assert_eq!(state.review_daily_xp.date, "2026-12-18");
+        assert_eq!(state.review_daily_xp.xp, 12);
+        assert_eq!(state.review_daily_xp.cards_reviewed, 4);
+        assert_eq!(state.review_daily_xp.potion_progress, 4);
+        assert_eq!(state.review_memory_potions, 2);
+        assert_eq!(state.daily_quests.date, "2026-12-18");
+        assert!(state.daily_quests.chunk_done);
+        assert_eq!(state.daily_quests.review_count, 4);
+        assert!(state.daily_quests.battle_done);
+        assert_eq!(state.daily_quests.claimed_ids, vec![DailyQuestId::Chunk]);
+        assert_eq!(
+            state.streak_shield.last_used_week.as_deref(),
+            Some("2026-12-14")
+        );
+        assert_eq!(state.pomodoro.status, PomodoroStatus::Paused);
+        assert_eq!(state.pomodoro.mode, PomodoroMode::Focus);
+        assert_eq!(state.pomodoro.topic_id, "topic-6");
+        assert_eq!(state.pomodoro.target_minutes, 25);
+        assert_eq!(state.pomodoro.elapsed_seconds, 300);
+        assert_eq!(state.performance_mode, PerformanceMode::Low);
+        assert_eq!(state.reading_font, ReadingFontMode::Comfortable);
+        assert!(!state.crt_scanlines);
+        assert!(!state.unlocked_dlc_preview);
+        assert_eq!(state.boss_progress[&7].potions, 3);
 
         assert_eq!(
             preview,
@@ -1266,5 +1301,93 @@ mod tests {
             assert_eq!(sched.next_flush_delay(t0), Some(DEFAULT_DEBOUNCE_DURATION));
             assert!(sched.should_flush(t0 + DEFAULT_DEBOUNCE_DURATION));
         }
+    }
+
+    #[test]
+    fn roundtrip_v21_50_field_save_preserves_all_fields_including_dlc_and_settings() {
+        let dir = TempTestDir::new("v21_50_field");
+        let storage = dir.storage();
+
+        let mut s = sample_state("Arsitek GenAI", 2400, true);
+        s.completed_rooms.push("topic-29".to_string());
+        s.defeated_bosses.push("boss-3".to_string());
+        s.defeated_bosses.push("boss-7".to_string());
+        s.spells_unlocked.push("s29".to_string());
+        s.relics.push("relic-boss-7".to_string());
+        s.badges.push("badge-f7".to_string());
+        s.active_floor_id = 7;
+        s.active_node_by_floor.insert(7, "boss-7".to_string());
+        s.boss_progress.insert(
+            7,
+            BossProgressState {
+                cleared_phases: vec![1, 2, 3, 4, 5],
+                potions: 2,
+                last_variant_by_phase: BTreeMap::from([(1, 1), (5, 0)]),
+                perks_applied: Some(true),
+            },
+        );
+        s.summaries.insert(
+            "d29c1".to_string(),
+            "Attention memberi bobot relevansi antar token dalam konteks.".to_string(),
+        );
+        s.review_daily_xp = ReviewDailyXp {
+            date: "2026-12-18".to_string(),
+            xp: 18,
+            cards_reviewed: 6,
+            potion_progress: 6,
+        };
+        s.review_memory_potions = 3;
+        s.daily_quests = DailyQuestsState {
+            date: "2026-12-18".to_string(),
+            chunk_done: true,
+            review_count: 5,
+            battle_done: true,
+            claimed_ids: vec![
+                DailyQuestId::Chunk,
+                DailyQuestId::Review,
+                DailyQuestId::Battle,
+            ],
+        };
+        s.streak_shield = StreakShieldState {
+            last_used_week: Some("2026-12-14".to_string()),
+        };
+        s.pomodoro = PomodoroState {
+            status: PomodoroStatus::Paused,
+            mode: PomodoroMode::Focus,
+            topic_id: "topic-29".to_string(),
+            target_minutes: 30,
+            started_at: None,
+            elapsed_seconds: 420,
+        };
+        s.performance_mode = PerformanceMode::High;
+        s.reading_font = ReadingFontMode::Pixel;
+        s.crt_scanlines = true;
+        s.unlocked_dlc_preview = true;
+
+        // 1. Round-trip penyimpanan lokal atomik.
+        storage
+            .save_atomic_with_timestamp(&s, "2026-12-18T14:00:00.000Z")
+            .expect("save_atomic 50-field harus berhasil");
+        assert_eq!(storage.load(), LoadOutcome::Loaded(s.clone()));
+
+        // 2. Round-trip ekspor -> impor pengguna.
+        let exported = export_for_user_at(&s, "2026-12-18T14:00:00.000Z")
+            .expect("export_for_user 50-field harus berhasil");
+        let parsed_json: serde_json::Value =
+            serde_json::from_str(&exported).expect("JSON ekspor harus valid");
+        let state_obj = parsed_json["state"]
+            .as_object()
+            .expect("field state harus berupa objek JSON");
+        assert_eq!(
+            state_obj.len(),
+            50,
+            "skema save v2.1.0 wajib tepat 50 field persisten"
+        );
+
+        let (reimported, preview) =
+            prepare_import(&exported).expect("prepare_import 50-field harus berhasil");
+        assert_eq!(reimported, s);
+        assert_eq!(preview.completed_rooms, 3);
+        assert_eq!(preview.defeated_bosses, 3);
     }
 }

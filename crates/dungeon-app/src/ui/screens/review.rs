@@ -1,17 +1,24 @@
-//! Ulasan Harian (`ReviewPage.tsx` v2, 393 baris).
+//! Ulasan Harian (`ReviewPage.tsx` v2.1.0).
 //!
-//! Antrean kartu yang jatuh tempo (Leitner 0-indexed `0..=4` → 1/3/7/14/30 hari),
-//! snapshot sesi tetap (maks 10 kartu tanpa lompat), tombol penilaian
-//! Lupa / Ragu / Ingat ≥ 48 dp, dan distribusi 5 kotak Leitner.
+//! Antrean 206 kartu Leitner lintas Lantai 1–6 & Ekspansi Lantai 7 DLC
+//! (0-indexed `0..=4` → 1/3/7/14/30 hari), HUD Gamifikasi Ulasan Harian
+//! (XP harian dengan pengganda Ksatria/Relik + isi ulang Ramuan Memori +
+//! Misi Harian 5 kartu), snapshot sesi tetap (maks 10 kartu tanpa lompat),
+//! tombol penilaian Lupa / Ragu / Ingat ≥ 48 dp, dan distribusi 5 kotak Leitner.
 
 use std::collections::BTreeMap;
 
 use dungeon_core::{
     lesson_engine::{
+        compute_review_xp_rates, get_all_review_catalog_items, get_daily_quest_snapshots,
         get_due_review_items, get_review_catalog_item_by_id, schedule_review_item,
-        ReviewQueueEntry, ReviewRating, MAX_REVIEW_SESSION_ITEMS, REVIEW_INTERVALS_DAYS,
+        ReviewCatalogItem, ReviewQueueEntry, ReviewRating, DAILY_QUEST_REVIEW_TARGET,
+        DAILY_QUEST_REWARD_XP, MAX_REVIEW_MEMORY_POTIONS, MAX_REVIEW_SESSION_ITEMS,
+        REVIEW_CARDS_PER_POTION, REVIEW_CARD_BASE_XP, REVIEW_DAILY_XP_CAP, REVIEW_INTERVALS_DAYS,
     },
     reducer::Action,
+    spellbook::{get_active_relic_effects, get_avatar_perk},
+    state::{DailyQuestId, GameState},
 };
 use egui::{Align, Align2, Color32, FontFamily, FontId, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2};
 
@@ -33,6 +40,130 @@ const LEITNER_BOX_COLORS: [Color32; 5] = [
     color::GREEN,
 ];
 
+/// Ringkasan HUD Gamifikasi Ulasan Harian untuk tanggal `today`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReviewHudSummary {
+    pub card_xp: i64,
+    pub daily_cap: i64,
+    pub today_xp: i64,
+    pub today_cards: u32,
+    pub has_bonus_rate: bool,
+    pub bonus_badge_text: Option<String>,
+    pub potion_progress: u32,
+    pub potion_target: u32,
+    pub stored_potions: u32,
+    pub max_potions: u32,
+    pub quest_progress: u32,
+    pub quest_target: u32,
+    pub quest_claimed: bool,
+    pub quest_reward_xp: i64,
+}
+
+/// Hitung ringkasan HUD Ulasan Harian efektif untuk `today`.
+///
+/// Mengikuti aturan v2.1.0:
+/// - `today_xp` & `today_cards` otomatis reset ke 0 bila `review_daily_xp.date != today`.
+/// - `potion_progress` SELALU dipertahankan lintas hari!
+/// - Bonus badge aktif ditampilkan saat `card_xp > 3` (Ksatria 1,5× dan/atau Relik),
+///   maupun bila batas harian meningkat dari bonus relik (`daily_cap > 30`).
+pub(crate) fn compute_review_hud_summary(state: &GameState, today: &str) -> ReviewHudSummary {
+    let (card_xp, daily_cap) = compute_review_xp_rates(&state.avatar_id, &state.relics);
+    let same_day = state.review_daily_xp.date == today;
+    let today_xp = if same_day {
+        state.review_daily_xp.xp.max(0)
+    } else {
+        0
+    };
+    let today_cards = if same_day {
+        state.review_daily_xp.cards_reviewed
+    } else {
+        0
+    };
+    // Progres Ramuan Memori dipertahankan lintas hari sesuai reducer core.
+    let potion_progress = state
+        .review_daily_xp
+        .potion_progress
+        .min(REVIEW_CARDS_PER_POTION);
+    let stored_potions = state.review_memory_potions.min(MAX_REVIEW_MEMORY_POTIONS);
+
+    let perk = get_avatar_perk(&state.avatar_id);
+    let relic_fx = get_active_relic_effects(&state.relics);
+    let is_knight_bonus = perk.review_xp_multiplier > 1.0;
+    let bonus_pct = relic_fx.bonus_review_xp_pct;
+    let has_bonus_rate = card_xp > REVIEW_CARD_BASE_XP;
+
+    let bonus_badge_text = if has_bonus_rate {
+        if is_knight_bonus && bonus_pct > 0 {
+            Some(format!(
+                "Bonus Aktif: {} 1,5x + Relik +{bonus_pct}% (+{card_xp} XP/kartu)",
+                perk.avatar_name
+            ))
+        } else if is_knight_bonus {
+            Some(format!(
+                "Bonus Aktif: {} — {} (1,5x XP Ulasan)",
+                perk.avatar_name, perk.perk_name
+            ))
+        } else if bonus_pct > 0 {
+            Some(format!(
+                "Bonus Aktif: Relik +{bonus_pct}% (+{card_xp} XP/kartu)"
+            ))
+        } else {
+            Some(format!("Bonus XP Ulasan Aktif (+{card_xp} XP/kartu)"))
+        }
+    } else if daily_cap > REVIEW_DAILY_XP_CAP && bonus_pct > 0 {
+        Some(format!(
+            "Bonus Relik +{bonus_pct}% (Batas harian naik jadi {daily_cap} XP)"
+        ))
+    } else {
+        None
+    };
+
+    let review_quest = get_daily_quest_snapshots(state, today)
+        .into_iter()
+        .find(|q| q.id == DailyQuestId::Review);
+    let (quest_progress, quest_target, quest_claimed, quest_reward_xp) = match review_quest {
+        Some(q) => (q.progress, q.target, q.claimed, q.reward_xp),
+        None => (0, DAILY_QUEST_REVIEW_TARGET, false, DAILY_QUEST_REWARD_XP),
+    };
+
+    ReviewHudSummary {
+        card_xp,
+        daily_cap,
+        today_xp,
+        today_cards,
+        has_bonus_rate,
+        bonus_badge_text,
+        potion_progress,
+        potion_target: REVIEW_CARDS_PER_POTION,
+        stored_potions,
+        max_potions: MAX_REVIEW_MEMORY_POTIONS,
+        quest_progress,
+        quest_target,
+        quest_claimed,
+        quest_reward_xp,
+    }
+}
+
+/// Label sumber kartu ringkas untuk header kartu review (Inti / Menara Master / DLC L7).
+pub(crate) fn format_card_source_label(cat: &ReviewCatalogItem) -> (String, Color32) {
+    if let Some(qid) = cat.quest_id {
+        (
+            format!("Menara Master ({}) · {}", qid.to_uppercase(), cat.chunk_title),
+            color::GOLD,
+        )
+    } else if (29..=34).contains(&cat.topic_id) {
+        (
+            format!("DLC L7 · Topik #{} · {}", cat.topic_id, cat.chunk_title),
+            color::PURPLE_LIGHT,
+        )
+    } else {
+        (
+            format!("Topik #{} · {}", cat.topic_id, cat.chunk_title),
+            color::CYAN,
+        )
+    }
+}
+
 #[derive(Default)]
 pub struct ReviewUi {
     pub started: bool,
@@ -45,6 +176,10 @@ pub struct ReviewUi {
     pub ingat_count: i64,
     pub ragu_count: i64,
     pub lupa_count: i64,
+    /// Total XP ulasan (+ misi harian) yang diperoleh selama sesi ini.
+    pub session_xp_earned: i64,
+    /// Jumlah Ramuan Memori yang terisi ulang selama sesi ini.
+    pub session_potions_refilled: u32,
 }
 
 impl ReviewUi {
@@ -58,6 +193,8 @@ impl ReviewUi {
         self.ingat_count = 0;
         self.ragu_count = 0;
         self.lupa_count = 0;
+        self.session_xp_earned = 0;
+        self.session_potions_refilled = 0;
     }
 
     /// Keluar dari sesi ulasan dan bersihkan state sesi.
@@ -70,6 +207,8 @@ impl ReviewUi {
         self.ingat_count = 0;
         self.ragu_count = 0;
         self.lupa_count = 0;
+        self.session_xp_earned = 0;
+        self.session_potions_refilled = 0;
     }
 
     /// Id kartu aktif saat ini dalam snapshot sesi.
@@ -92,6 +231,14 @@ impl ReviewUi {
         self.graded_count += 1;
         self.index += 1;
         self.revealed = false;
+    }
+
+    /// Catat perolehan XP & isi ulang Ramuan Memori dari kartu yang baru dinilai.
+    pub fn record_grade_rewards(&mut self, xp_gained: i64, potions_gained: u32) {
+        self.session_xp_earned += xp_gained.max(0);
+        self.session_potions_refilled = self
+            .session_potions_refilled
+            .saturating_add(potions_gained);
     }
 }
 
@@ -209,11 +356,148 @@ fn render_leitner_bar_row(
     );
 }
 
+/// Gambar kartu HUD Gamifikasi Ulasan Harian (`PixelBox::Cyan`):
+/// 1) Bilah XP harian dengan pengganda Ksatria/Relik + lencana bonus aktif,
+/// 2) Isi Ulang Ramuan Memori (`potion_progress / 10` + simpanan `X/5`),
+/// 3) Counter Misi Harian ulasan (`X/5 kartu hari ini`, `+15 XP`).
+fn render_review_hud(ui: &mut Ui, hud: &ReviewHudSummary) {
+    theme::pixel_box(ui, PixelBox::Cyan, |ui| {
+        ui.set_min_width(ui.available_width());
+        sprites::icon_pixel_label(ui, UiIcon::Sparkle, "HUD ULASAN HARIAN", 10.5, color::CYAN);
+        ui.add_space(6.0);
+
+        // 1. Progres XP Ulasan Hari Ini
+        ui.add(
+            egui::Label::new(theme::vt_text(
+                &format!(
+                    "XP Ulasan Hari Ini ({} kartu jatuh tempo dinilai)",
+                    hud.today_cards
+                ),
+                18.0,
+                color::CREAM,
+            ))
+            .wrap(),
+        );
+        ui.add_space(4.0);
+        let xp_frac = (hud.today_xp as f32 / hud.daily_cap.max(1) as f32).clamp(0.0, 1.0);
+        theme::colored_bar(
+            ui,
+            xp_frac,
+            color::CYAN,
+            &format!("{}/{} XP (+{} XP/kartu)", hud.today_xp, hud.daily_cap, hud.card_xp),
+        );
+
+        if let Some(badge) = &hud.bonus_badge_text {
+            ui.add_space(6.0);
+            egui::Frame::new()
+                .fill(color::GOLD_BOX_BG)
+                .stroke(Stroke::new(1.5, color::GOLD))
+                .inner_margin(egui::Margin::symmetric(8, 5))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        sprites::paint_ui_icon(ui, UiIcon::Sparkle, 14.0, color::GOLD);
+                        ui.add(
+                            egui::Label::new(theme::vt_text(badge, 17.5, color::GOLD)).wrap(),
+                        );
+                    });
+                });
+        }
+        if hud.today_xp >= hud.daily_cap {
+            ui.add_space(4.0);
+            ui.add(
+                egui::Label::new(theme::vt_text(
+                    "Batas XP harian tercapai — ulasan tetap mengisi Ramuan Memori & jadwal Leitner.",
+                    17.5,
+                    color::MUTED,
+                ))
+                .wrap(),
+            );
+        }
+
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(8.0);
+
+        // 2. Isi Ulang Ramuan Memori (`potion_progress / 10` + simpanan `X/5`)
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            sprites::paint_ui_icon(ui, UiIcon::Flask, 15.0, color::GOLD);
+            ui.add(
+                egui::Label::new(theme::vt_text(
+                    &format!(
+                        "Isi Ulang Ramuan Memori · Ramuan Tersimpan: {}/{}",
+                        hud.stored_potions, hud.max_potions
+                    ),
+                    18.5,
+                    color::GOLD,
+                ))
+                .wrap(),
+            );
+        });
+        ui.add_space(4.0);
+        let potion_frac =
+            (hud.potion_progress as f32 / hud.potion_target.max(1) as f32).clamp(0.0, 1.0);
+        theme::colored_bar(
+            ui,
+            potion_frac,
+            color::GOLD,
+            &format!("{}/{} kartu (+1 Ramuan)", hud.potion_progress, hud.potion_target),
+        );
+        ui.add_space(4.0);
+        let potion_note = if hud.stored_potions >= hud.max_potions {
+            "Simpanan penuh (5/5) — bisa dipakai saat pertarungan Boss untuk mengintip rumus!"
+        } else {
+            "Setiap 10 kartu jatuh tempo mengisi +1 Ramuan Memori (dipakai di pertarungan Boss)."
+        };
+        ui.add(egui::Label::new(theme::vt_text(potion_note, 17.5, color::MUTED)).wrap());
+
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(8.0);
+
+        // 3. Counter ringkas Misi Harian Ulasan (Daily Micro-Quest: X/5 kartu hari ini, +15 XP)
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let (q_icon, q_color) = if hud.quest_claimed {
+                (UiIcon::Check, color::GREEN)
+            } else {
+                (UiIcon::Quest, color::CYAN)
+            };
+            sprites::paint_ui_icon(ui, q_icon, 14.0, q_color);
+            let status_suffix = if hud.quest_claimed {
+                " · Diklaim!"
+            } else {
+                ""
+            };
+            ui.add(
+                egui::Label::new(theme::vt_text(
+                    &format!(
+                        "Misi Harian: {}/{} kartu hari ini (+{} XP){status_suffix}",
+                        hud.quest_progress, hud.quest_target, hud.quest_reward_xp
+                    ),
+                    18.0,
+                    if hud.quest_claimed {
+                        color::GREEN
+                    } else {
+                        color::CREAM
+                    },
+                ))
+                .wrap(),
+            );
+        });
+    });
+}
+
 pub fn show_review(app: &mut App, ui: &mut Ui) {
+    let catalog_total = get_all_review_catalog_items().len();
     sprites::icon_pixel_label(ui, UiIcon::Refresh, "ULASAN HARIAN", 15.0, color::GREEN);
     ui.add(
         egui::Label::new(theme::vt_text(
-            "Kartu review terjadwal — nilai kejujuranmu: Lupa / Ragu / Ingat.",
+            &format!(
+                "{catalog_total} kartu Leitner (Lantai 1–6 & DLC L7) — nilai jujur: Lupa / Ragu / Ingat."
+            ),
             19.0,
             color::MUTED,
         ))
@@ -222,6 +506,10 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
     ui.add_space(8.0);
 
     let today = app.cached_today_key().to_string();
+    let hud = compute_review_hud_summary(&app.state, &today);
+    render_review_hud(ui, &hud);
+    ui.add_space(8.0);
+
     let due = get_due_review_items(&app.state.review_queue, &today, MAX_REVIEW_SESSION_ITEMS);
 
     // Distribusi 5 kotak Leitner (core menyimpan 0..=4 → tampilkan Kotak 1..5).
@@ -255,8 +543,8 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
         ui.add(
             egui::Label::new(theme::vt_text(
                 &format!(
-                    "Total antrean: {} kartu · Jatuh tempo hari ini: {}",
-                    total_cards, due.total_due_count
+                    "Total antrean: {total_cards}/{catalog_total} kartu · Jatuh tempo hari ini: {}",
+                    due.total_due_count
                 ),
                 18.0,
                 color::MUTED,
@@ -351,6 +639,25 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
                 ))
                 .wrap(),
             );
+            if app.review.session_xp_earned > 0 || app.review.session_potions_refilled > 0 {
+                ui.add_space(4.0);
+                let potion_part = if app.review.session_potions_refilled > 0 {
+                    format!(" · +{} Ramuan Memori", app.review.session_potions_refilled)
+                } else {
+                    String::new()
+                };
+                ui.add(
+                    egui::Label::new(theme::vt_text(
+                        &format!(
+                            "Hadiah sesi: +{} XP{potion_part}",
+                            app.review.session_xp_earned
+                        ),
+                        18.5,
+                        color::GOLD,
+                    ))
+                    .wrap(),
+                );
+            }
             ui.add_space(8.0);
             if !due.session_items.is_empty() {
                 if theme::pixel_icon_button_full_width(
@@ -388,7 +695,10 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
         return;
     }
 
-    let item_id = app.review.session_ids[app.review.index].clone();
+    let Some(item_id) = app.review.current_item_id().map(str::to_owned) else {
+        app.review.reset();
+        return;
+    };
     let Some(cat) = get_review_catalog_item_by_id(&item_id) else {
         app.review.reset();
         return;
@@ -396,8 +706,13 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
     let current_entry = app.state.review_queue.get(&item_id).cloned();
     let current_box = current_entry.as_ref().map(|e| e.box_.min(4)).unwrap_or(0);
     let display_box = current_box + 1;
+    let interval_days = REVIEW_INTERVALS_DAYS
+        .get(current_box as usize)
+        .copied()
+        .unwrap_or(REVIEW_INTERVALS_DAYS[0]);
     let total_in_session = app.review.session_ids.len();
     let scroll_id = ui.make_persistent_id("review_scroll_to_ratings_frames");
+    let (source_label, source_color) = format_card_source_label(cat);
 
     theme::pixel_box(ui, PixelBox::Normal, |ui| {
         ui.set_min_width(ui.available_width());
@@ -408,7 +723,7 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
                     app.review.index + 1,
                     total_in_session,
                     display_box,
-                    REVIEW_INTERVALS_DAYS[current_box as usize],
+                    interval_days,
                 ),
                 10.0,
                 color::GOLD,
@@ -416,9 +731,7 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
             .wrap(),
         );
         ui.add_space(2.0);
-        ui.add(
-            egui::Label::new(theme::vt_text(cat.chunk_title, 18.0, color::CYAN)).wrap(),
-        );
+        ui.add(egui::Label::new(theme::vt_text(&source_label, 18.0, source_color)).wrap());
         ui.add_space(8.0);
 
         // Kotak pertanyaan gelap.
@@ -502,12 +815,20 @@ pub fn show_review(app: &mut App, ui: &mut Ui) {
                 let resp =
                     theme::pixel_icon_button_full_width(ui, icon, &label, bg, color::CREAM);
                 if resp.clicked() {
+                    let xp_before = app.state.xp;
+                    let potions_before = app.state.review_memory_potions;
                     app.play_sfx(sfx);
                     app.apply(Action::GradeReviewItem {
                         item_id: item_id.clone(),
                         rating,
                     });
+                    let xp_gained = (app.state.xp - xp_before).max(0);
+                    let potions_gained = app
+                        .state
+                        .review_memory_potions
+                        .saturating_sub(potions_before);
                     app.review.record_grade(rating);
+                    app.review.record_grade_rewards(xp_gained, potions_gained);
                     ui.ctx().data_mut(|d| d.insert_temp(scroll_id, 0u8));
                 }
                 last_rating_resp = Some(resp);
@@ -567,7 +888,7 @@ mod tests {
     use dungeon_core::{
         lesson_engine::get_all_review_catalog_items,
         reducer::{ActionContext, Reducer},
-        state::GameState,
+        state::{GameState, ReviewDailyXp},
     };
 
     #[test]
@@ -684,5 +1005,138 @@ mod tests {
         // Sisa 2 kartu masih jatuh tempo untuk sesi berikutnya.
         let remaining = get_due_review_items(&state.review_queue, today, MAX_REVIEW_SESSION_ITEMS);
         assert_eq!(remaining.total_due_count, 2);
+    }
+
+    #[test]
+    fn gamified_review_hud_handles_multipliers_day_rollover_potion_refill_and_daily_quest() {
+        let today = "2026-12-18";
+
+        // 1. Default Alchemist tanpa relik -> 3 XP/kartu, cap 30, tanpa lencana bonus.
+        let base_state = GameState::default();
+        let base_hud = compute_review_hud_summary(&base_state, today);
+        assert_eq!(base_hud.card_xp, 3);
+        assert_eq!(base_hud.daily_cap, 30);
+        assert!(!base_hud.has_bonus_rate);
+        assert!(base_hud.bonus_badge_text.is_none());
+        assert_eq!(base_hud.potion_target, 10);
+        assert_eq!(base_hud.max_potions, 5);
+        assert_eq!(base_hud.quest_progress, 0);
+        assert_eq!(base_hud.quest_target, 5);
+        assert_eq!(base_hud.quest_reward_xp, 15);
+
+        // 2. Knight + relik bonus XP -> card_xp > 3, lencana bonus aktif, rollover mempertahankan potion_progress!
+        let mut knight_state = GameState {
+            avatar_id: "knight".to_string(),
+            relics: vec!["relic-boss-3".to_string(), "relic-boss-7".to_string()],
+            review_daily_xp: ReviewDailyXp {
+                date: "2026-12-17".to_string(),
+                xp: 45,
+                cards_reviewed: 9,
+                potion_progress: 7,
+            },
+            review_memory_potions: 2,
+            ..GameState::default()
+        };
+        knight_state.daily_quests.date = "2026-12-17".to_string();
+        knight_state.daily_quests.review_count = 5;
+        knight_state.daily_quests.claimed_ids = vec![DailyQuestId::Review];
+
+        let rollover_hud = compute_review_hud_summary(&knight_state, today);
+        assert!(rollover_hud.card_xp > 3);
+        assert!(rollover_hud.has_bonus_rate);
+        assert!(rollover_hud
+            .bonus_badge_text
+            .as_deref()
+            .is_some_and(|s| s.contains("Ksatria Data") && s.contains("+25%")));
+        // Hari berganti -> today_xp, today_cards, & quest reset ke 0, tapi potion_progress (7) & simpanan (2) tetap!
+        assert_eq!(rollover_hud.today_xp, 0);
+        assert_eq!(rollover_hud.today_cards, 0);
+        assert_eq!(rollover_hud.potion_progress, 7);
+        assert_eq!(rollover_hud.stored_potions, 2);
+        assert_eq!(rollover_hud.quest_progress, 0);
+        assert!(!rollover_hud.quest_claimed);
+
+        // 3. Simulasi 10 kartu jatuh tempo via reducer: cap XP harian terisi, +1 Ramuan Memori, +Misi Harian 5/5 (+15 XP).
+        let ctx = ActionContext {
+            today_key: today.to_string(),
+            now_iso: "2026-12-18T10:00:00Z".to_string(),
+        };
+        let mut live_state = GameState {
+            avatar_id: "knight".to_string(),
+            ..GameState::default()
+        };
+        let items = get_all_review_catalog_items();
+        for cat in items.iter().take(10) {
+            live_state.review_queue.insert(
+                cat.item.id.clone(),
+                ReviewQueueEntry {
+                    box_: 0,
+                    due: today.to_string(),
+                },
+            );
+        }
+        let mut ui_state = ReviewUi::default();
+        let ids: Vec<String> = items.iter().take(10).map(|c| c.item.id.clone()).collect();
+        ui_state.start_session(ids.clone());
+        for id in ids {
+            let xp_before = live_state.xp;
+            let potions_before = live_state.review_memory_potions;
+            let (next, _) = Reducer::apply(
+                live_state,
+                Action::GradeReviewItem {
+                    item_id: id,
+                    rating: ReviewRating::Ingat,
+                },
+                &ctx,
+            );
+            let xp_gain = (next.xp - xp_before).max(0);
+            let potion_gain = next.review_memory_potions.saturating_sub(potions_before);
+            live_state = next;
+            ui_state.record_grade(ReviewRating::Ingat);
+            ui_state.record_grade_rewards(xp_gain, potion_gain);
+        }
+        let after_hud = compute_review_hud_summary(&live_state, today);
+        assert_eq!(after_hud.card_xp, 5);
+        assert_eq!(after_hud.daily_cap, 45);
+        assert_eq!(after_hud.today_xp, 45);
+        assert_eq!(after_hud.today_cards, 10);
+        assert_eq!(after_hud.potion_progress, 0);
+        assert_eq!(after_hud.stored_potions, 1);
+        assert_eq!(after_hud.quest_progress, 5);
+        assert!(after_hud.quest_claimed);
+        assert_eq!(ui_state.session_xp_earned, 45 + DAILY_QUEST_REWARD_XP);
+        assert_eq!(ui_state.session_potions_refilled, 1);
+    }
+
+    #[test]
+    fn review_catalog_covers_all_206_cards_including_24_floor7_dlc_cards() {
+        let all_cards = get_all_review_catalog_items();
+        assert_eq!(all_cards.len(), 206);
+
+        let dlc_cards: Vec<_> = all_cards
+            .iter()
+            .copied()
+            .filter(|c| (29..=34).contains(&c.topic_id))
+            .collect();
+        assert_eq!(dlc_cards.len(), 24);
+
+        // Semua 24 kartu DLC L7 dapat dijadwalkan, dilabeli DLC L7, dan dinilai tanpa error.
+        let today = "2026-12-18";
+        let mut queue = BTreeMap::new();
+        for cat in &dlc_cards {
+            let (label, accent) = format_card_source_label(cat);
+            assert!(label.starts_with("DLC L7 · Topik #"));
+            assert_eq!(accent, color::PURPLE_LIGHT);
+            queue.insert(
+                cat.item.id.clone(),
+                ReviewQueueEntry {
+                    box_: 0,
+                    due: today.to_string(),
+                },
+            );
+        }
+        let due = get_due_review_items(&queue, today, MAX_REVIEW_SESSION_ITEMS);
+        assert_eq!(due.total_due_count, 24);
+        assert_eq!(due.session_items.len(), 10);
     }
 }

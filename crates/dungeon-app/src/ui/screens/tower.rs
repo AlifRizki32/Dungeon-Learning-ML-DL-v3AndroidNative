@@ -41,6 +41,15 @@ pub(crate) fn count_core_bosses_defeated(defeated_bosses: &[String]) -> usize {
         .count()
 }
 
+/// Hitung jumlah ruangan inti Lantai 1–5 (Topik 1–28) yang sudah selesai;
+/// topik Lantai 7 DLC (`topic-29..34`) sengaja dikecualikan dari rasio `/28`.
+pub(crate) fn count_core_rooms_completed(completed_rooms: &[String]) -> usize {
+    dungeon_data::roadmap::all_topics()
+        .iter()
+        .filter(|t| completed_rooms.iter().any(|r| r == &t.id))
+        .count()
+}
+
 /// Menara Master hanya terbuka bila seluruh 5 Boss inti (Lantai 1–5) sudah dikalahkan.
 pub(crate) fn is_tower_unlocked(defeated_bosses: &[String]) -> bool {
     is_floor_unlocked(6, defeated_bosses)
@@ -495,6 +504,7 @@ pub fn show_tower(app: &mut App, ui: &mut Ui) {
                 );
             } else if let Some(issued_at) = app.state.certificate_issued_at.clone() {
                 let level = get_level_progress(app.state.xp);
+                let core_rooms_done = count_core_rooms_completed(&app.state.completed_rooms);
                 let total_relics = count_all_relics();
                 let issued_date = format_issued_date(&issued_at);
                 let spec_text = match app.state.specialization.as_deref() {
@@ -505,7 +515,7 @@ pub fn show_tower(app: &mut App, ui: &mut Ui) {
                     player_name: app.state.player_name.clone(),
                     level: level.level,
                     level_title: level.title.to_string(),
-                    rooms_defeated: app.state.completed_rooms.len(),
+                    rooms_defeated: core_rooms_done,
                     total_rooms: 28,
                     bosses_defeated,
                     total_bosses: 5,
@@ -539,20 +549,20 @@ pub fn show_tower(app: &mut App, ui: &mut Ui) {
                     color::CREAM,
                 ));
                 ui.label(theme::vt_text(
+                    &format!("Ruang/Quest Inti Dikalahkan: {core_rooms_done}/28"),
+                    20.0,
+                    color::CREAM,
+                ));
+                ui.label(theme::vt_text(
+                    &format!("Boss Inti Dikalahkan: {bosses_defeated}/5"),
+                    20.0,
+                    color::CREAM,
+                ));
+                ui.label(theme::vt_text(
                     &format!(
-                        "Ruang/Quest Dikalahkan: {}/28",
-                        app.state.completed_rooms.len()
+                        "Jumlah Relik: {}/{total_relics} Relik",
+                        app.state.relics.len()
                     ),
-                    20.0,
-                    color::CREAM,
-                ));
-                ui.label(theme::vt_text(
-                    &format!("Boss Dikalahkan: {bosses_defeated}/5"),
-                    20.0,
-                    color::CREAM,
-                ));
-                ui.label(theme::vt_text(
-                    &format!("Jumlah Relik: {}/{total_relics}", app.state.relics.len()),
                     20.0,
                     color::CREAM,
                 ));
@@ -890,9 +900,10 @@ fn show_quest_detail(
     }
 }
 
-/// Jumlah seluruh relik: 5 relik boss + 8 relik Aula Guild (Lantai 5) + 7 relik Menara Master = 20.
+/// Jumlah seluruh relik: 5 relik boss inti + 8 relik Aula Guild (Lantai 5)
+/// + 1 relik boss DLC (Lantai 7) + 7 relik Menara Master = 21.
 pub(crate) fn count_all_relics() -> usize {
-    dungeon_data::roadmap::all_relics().len() + tower_relics().len()
+    dungeon_data::roadmap::all_relics_with_dlc().len() + tower_relics().len()
 }
 
 #[cfg(test)]
@@ -901,15 +912,15 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn tower_counts_all_20_relics_and_19_floor6_chunks() {
-        assert_eq!(count_all_relics(), 20);
+    fn tower_counts_all_21_relics_and_20_floor6_chunks() {
+        assert_eq!(count_all_relics(), 21);
         let f6 = dungeon_data::content::floor6_content();
         let total_chunks: usize = f6
             .quests
             .iter()
             .map(|q| get_lesson_chunks_for_quest(&q.id).len())
             .sum();
-        assert_eq!(total_chunks, 19);
+        assert_eq!(total_chunks, 20);
     }
 
     #[test]
@@ -936,7 +947,7 @@ mod tests {
         ));
 
         // Seluruh 5 boss inti kalah -> Menara Master terbuka, quest boleh diselesaikan,
-        // seluruh 19 chunk Lantai 6 dan 20 relik tersedia.
+        // seluruh 20 chunk Lantai 6 dan 21 relik (inti + DLC + Menara) tersedia.
         let all_bosses: Vec<String> = CORE_BOSS_IDS.iter().map(|s| (*s).to_string()).collect();
         assert!(is_tower_unlocked(&all_bosses));
         assert_eq!(count_core_bosses_defeated(&all_bosses), 5);
@@ -947,13 +958,13 @@ mod tests {
             &[],
             None,
         ));
-        assert_eq!(count_all_relics(), 20);
+        assert_eq!(count_all_relics(), 21);
         let total_chunks: usize = f6
             .quests
             .iter()
             .map(|q| get_lesson_chunks_for_quest(&q.id).len())
             .sum();
-        assert_eq!(total_chunks, 19);
+        assert_eq!(total_chunks, 20);
     }
 
     #[test]

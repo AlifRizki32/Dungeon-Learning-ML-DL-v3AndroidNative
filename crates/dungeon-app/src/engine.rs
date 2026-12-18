@@ -351,7 +351,6 @@ impl Engine {
     fn new(event_loop: &EventLoop<AppEvent>) -> Self {
         let proxy = event_loop.create_proxy();
         let egui_ctx = Context::default();
-        crate::ui::theme::install_theme(&egui_ctx);
 
         // Bangunkan event loop winit begitu egui meminta repaint (animasi, timer, dsb.).
         let egui_wake_proxy = proxy.clone();
@@ -367,6 +366,7 @@ impl Engine {
         });
 
         let app = App::new();
+        crate::ui::theme::install_theme_with_font(&egui_ctx, app.reading_font);
         crate::android_bridge::set_can_handle_back(app.can_handle_back());
 
         log::info!("Engine::new: tema dipasang, bridge wake terdaftar, App dibuat");
