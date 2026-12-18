@@ -17,6 +17,7 @@
 
 pub mod content;
 pub mod lessons;
+pub mod pedagogy;
 pub mod roadmap;
 
 pub use content::{
@@ -29,6 +30,10 @@ pub use lessons::{
     LessonGuide, LessonPracticeActivity, LessonQuestEntry, LessonReviewItem, LessonSceneLine,
     LessonStep, LessonTerm, LessonTopicEntry, LessonVisual, LineDef, MatchPair, MatrixDef,
     PredictSandboxMode, ScenarioBranchOption, ScenarioBranchTurn,
+};
+pub use pedagogy::{
+    ChunkPedagogy, ChunkStepNote, ChunksPedagogyFile, SymbolCategory, SymbolEntry, SymbolsFile,
+    TopicPedagogy, TopicsPedagogyFile,
 };
 pub use roadmap::{
     normalize_tower_quest_id, Avatar, BadgeItem, BossItem, EffectiveTotal, FloorItem, RelicItem,

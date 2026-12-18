@@ -1,6 +1,6 @@
 # Spesifikasi Build Dungeon Learning ML & DL v3
 
-Sumber kebenaran tunggal untuk pengerjaan v3. Versi 1.4, 18 Desember 2026.
+Sumber kebenaran tunggal untuk pengerjaan v3. Versi 1.5, 18 Desember 2026.
 
 ## Cara memakai file ini
 
@@ -79,6 +79,16 @@ Pada 18 Desember 2026, Jamal menyetujui peningkatan **v3.1 (Sync v2.1.0)** untuk
 - **Paritas penuh konten kurikulum v2.1.0**: total **34 topik** (28 inti + 6 DLC), **6 boss** (37 fase, 74 varian termasuk 30 tantangan interaktif), **166 chunk pelajaran** (148 inti + 18 DLC), **206 kartu review Leitner** (182 inti + 24 DLC), **530 latihan lintas 9 format** (`choice`, `fillNumber`, `order`, `match`, `sliderChallenge` dengan 12 slider lab, `predictSandbox` dengan 7 sandbox interaktif, `spotTheBug`, `pipelineBuilder`, dan `scenarioBranch`), serta **148 tautan referensi gratis terverifikasi** (98 `pemula` + 50 `lanjutan`, 0 URL kosong).
 - **Mekanik gamifikasi & produktivitas v2.1.0**: **Active Avatar & Relic Perks**, **3 Daily Micro-Quests**, **Gamified Review** (bonus kombo & XP sesi review Leitner), dan **Markdown Journal Export** untuk catatan belajar/refleksi.
 - **Pelestarian 5 keputusan terkunci**: seluruh lima keputusan terkunci di Bagian 2 tetap dipertahankan penuh di v3.1 — ID paket `dungeonlearning.app`, orientasi potret terkunci sementara, Dungeon 3D lewat WebView lokal offline, **NOL AI Mentor** (tanpa UI mentor, tanpa kunci Gemini, tanpa backend, tanpa `POST /api/chat`), dan tanpa GitHub Codespaces.
+
+### Cakupan v3.2 (Perombakan Pedagogi Ramah Pemula & Mode Ringkas Expert — disetujui Jamal, 18 Desember 2026)
+
+Pada 18 Desember 2026, Jamal menyetujui peningkatan **v3.2 (Perombakan Pedagogi Ramah Pemula & Mode Ringkas Expert)** sebagai lapisan pendamping aditif untuk mempermudah pemula dari nol sekaligus memberi jalur penyegaran cepat bagi praktisi berpengalaman:
+
+- **Lapisan pedagogi aditif tanpa mengubah sumber asli**: seluruh suplemen pedagogi disimpan terpisah pada `crates/dungeon-data/assets/pedagogy/*.json`, sehingga 15 berkas JSON kurikulum v2.1.0 asli tetap utuh 100% verbatim dan kompatibilitas save v2/v3 tetap terjaga sepenuhnya.
+- **Mode Belajar adaptif (`LearningMode`)**: menyediakan tiga mode — `Pemula`, `Standar` (default bawaan), dan `Ringkas Expert` — dengan jalur *Plain-First* (intuisi bahasa manusia sebelum simbol) untuk pemula serta *Fast-Track Refresher* (ringkasan padat sambil tetap menuntaskan seluruh latihan secara adil tanpa melewati evaluasi) untuk expert.
+- **Kamus & Dekoder Simbol Universal offline**: memuat 50+ simbol matematika, huruf Yunani, probabilitas/statistik, dan notasi ML/DL lengkap dengan pelafalan, arti sederhana, analogi, dan contoh mini; terintegrasi langsung di `Lesson`, `Scroll`, `Grimoire` (Tab Kamus Simbol), `Battle`, `Boss`, dan `Review`.
+- **Suplemen pendalaman 34/34 topik & 116 chunk prioritas**: `topics_pedagogy.json` melengkapi seluruh 34 topik (terjemahan 1-per-1 untuk setiap rumus mantra, analogi sehari-hari, langkah bernomor, prasyarat, *Expert Cheat Sheet*, dan *Nuansa Produksi*), didampingi 116 chunk prioritas di `chunks_f1_f2.json` (Lantai 1–2) dan `chunks_f3_f4_f7.json` (Lantai 3, 4, dan 7 DLC).
+- **Pelestarian 5 keputusan terkunci**: seluruh lima keputusan terkunci di Bagian 2 tetap dipertahankan penuh di v3.2 — ID paket `dungeonlearning.app`, orientasi potret terkunci sementara, Dungeon 3D lewat WebView lokal offline, **NOL AI Mentor**, dan tanpa GitHub Codespaces.
 
 ### Angka dan aturan yang disalin dari kode v2
 
@@ -189,5 +199,6 @@ Pengerjaan mengikuti fase PRD. Sebuah fase hanya selesai bila gerbang ceknya lol
 | 1.2 | 17 Nov 2026 | Codespaces diputuskan tidak dipakai, sesuai keputusan Jamal. Bagian 6 diganti dari bahan pertimbangan menjadi keputusan final: build tetap lewat clone lokal di VM pengerjaan lalu push ke GitHub, dengan commit kecil dan sering per fase/fitur. Keputusan ini ditambahkan sebagai keputusan kelima yang terkunci di Bagian 2. |
 | 1.3 | 18 Des 2026 | Jamal menyetujui seluruh usulan teknis Bagian 4 sebagai keputusan final: `minSdk = 29`, toolkit UI `egui + wgpu`, font fallback `Plus Jakarta Sans` (OFL) untuk teks isi dan glyph matematika, serta wrapper Thin Gradle + `cargo-ndk` untuk layar WebView Dungeon 3D offline (M6), IME, gestur Back, dan impor/ekspor save via SAF. Seluruh lima keputusan terkunci di Bagian 2 tetap dipertahankan tanpa perubahan. |
 | 1.4 | 18 Des 2026 | Jamal menyetujui peningkatan **v3.1 (Sync v2.1.0)**: Lantai 7 DLC Opsional ("Sayap GenAI & Agen", Topik 29–34 + Boss 7, opsional ketat & tidak pernah memblokir Lantai 4/Lantai 6), paritas penuh konten v2.1.0 (34 topik, 6 boss, 166 chunk, 206 kartu review Leitner, 530 latihan lintas 9 format termasuk 12 slider lab, 7 sandbox interaktif, `spotTheBug`, `pipelineBuilder`, `scenarioBranch`, serta 148 referensi gratis terverifikasi), Active Avatar/Relic perks, 3 Daily Micro-Quests, Gamified Review, dan Markdown Journal Export. Seluruh 5 keputusan terkunci di Bagian 2 tetap dipertahankan tanpa perubahan (`dungeonlearning.app`, orientasi potret, Dungeon 3D WebView offline, **NOL AI Mentor**, dan tanpa Codespaces). |
+| 1.5 | 18 Des 2026 | Jamal menyetujui peningkatan **v3.2 (Perombakan Pedagogi Ramah Pemula & Mode Ringkas Expert)**: lapisan pedagogi aditif pada `crates/dungeon-data/assets/pedagogy/*.json` (menjaga 15 JSON v2.1.0 asli & kompatibilitas save v2/v3 tetap utuh 100%), Mode Belajar adaptif (`LearningMode`: `Pemula` / `Standar` [default bawaan] / `Ringkas Expert` dengan jalur *Plain-First* & *Fast-Track Refresher* yang tetap menuntaskan latihan secara adil), Kamus & Dekoder Simbol Universal offline (50+ simbol & notasi ML/DL di `Lesson`, `Scroll`, `Grimoire`, `Battle`, `Boss`, dan `Review`), serta suplemen pendalaman 34/34 topik (`topics_pedagogy.json`) dan 116 chunk prioritas (`chunks_f1_f2.json` & `chunks_f3_f4_f7.json`). Seluruh 5 keputusan terkunci di Bagian 2 tetap dipertahankan tanpa perubahan (`dungeonlearning.app`, orientasi potret, Dungeon 3D WebView offline, **NOL AI Mentor**, dan tanpa Codespaces). |
 
 Perubahan berikutnya hanya masuk tabel ini setelah disetujui Jamal, dengan menyebut keputusan yang berubah dan tanggalnya.
