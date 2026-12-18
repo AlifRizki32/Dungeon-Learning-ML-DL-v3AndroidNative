@@ -123,7 +123,7 @@ pub fn get_last8_weeks_buckets(
     let mut count_by_week: BTreeMap<String, usize> = BTreeMap::new();
 
     for s in sessions {
-        if !(s.duration_minutes > 0.0) || !s.duration_minutes.is_finite() {
+        if !s.duration_minutes.is_finite() || s.duration_minutes <= 0.0 {
             continue;
         }
         let wk = get_week_start_date_key(&s.date, &current_monday);

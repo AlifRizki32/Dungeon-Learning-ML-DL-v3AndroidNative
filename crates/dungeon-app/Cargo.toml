@@ -2,81 +2,64 @@
 name = "dungeon-app"
 version.workspace = true
 edition.workspace = true
-description = "Aplikasi Android Dungeon Learning v3 (NativeActivity, Rust) — satu-satunya lapis yang menyentuh Android"
+description = "Aplikasi Android Dungeon Learning v3 (NativeActivity + Thin Gradle, Rust) — satu-satunya lapis yang menyentuh Android"
 license = "MIT OR Apache-2.0"
 
 [lib]
-# NativeActivity dimuat sebagai shared library oleh Android.
-crate-type = ["cdylib"]
+# NativeActivity dimuat sebagai shared library (libdungeon_app.so) oleh Android.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+# Backend audio chiptune real-time berbasis kira 0.12 (AAudio murni Rust via cpal/ndk).
+# Bawaan nonaktif agar `cargo test` di host Linux tanpa libasound2-dev selalu lulus;
+# aktifkan dengan `--features kira-audio` saat membangun APK Android.
+kira-audio = ["dep:kira"]
 
 [dependencies]
 dungeon-core = { path = "../dungeon-core" }
 dungeon-data = { path = "../dungeon-data" }
+serde_json.workspace = true
 
-# UI: egui di atas wgpu (keputusan Jamal 17 Nov 2026, spec v1.3).
-# Versi ter-resolve 17 Nov 2026: egui 0.37.0, egui-wgpu 0.37.0,
-# egui-winit 0.37.0, wgpu 30.0.2, winit 0.30.13.
-# Dependensi ini target-agnostik: winit/egui/wgpu ter-compile di host
-# Linux juga, jadi `cargo check --workspace` di host memverifikasi
-# kode UI. Entry point Android tetap lewat android-activity.
-egui = "0.37"
-egui-wgpu = "0.37"
-egui-winit = "0.37"
-wgpu = "30"
-winit = { version = "0.30", features = ["android-native-activity"] }
+# UI: egui di atas wgpu (SPEC v1.3, profil ringan/"enteng" untuk Android).
+# - `egui`: `default-features = false` memastikan `default_fonts` tetap MATI
+#   karena kita membundel 4 font lokal sendiri lewat `build.rs`.
+# - `egui-wgpu`: `default-features = false` mencegah tarikan `wgpu/default`,
+#   `wgpu/webgl`, dan `wgpu/metal`.
+# - `egui-winit`: `default-features = false` memangkas dependensi desktop
+#   (`arboard`, `smithay-clipboard`, `webbrowser`, `accesskit`, `wayland`, `x11`).
+# - `wgpu`: hanya backend Vulkan + GLES + WGSL (tanpa DX12/Metal/WebGPU).
+egui = { version = "0.37", default-features = false }
+egui-wgpu = { version = "0.37", default-features = false }
+egui-winit = { version = "0.37", default-features = false }
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "gles", "wgsl"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 pollster = "0.4"
 # Tanggal lokal perangkat (bionic `localtime_r` memakai zona waktu sistem
 # Android; core tidak pernah membaca jam, jadi aplikasi yang memasoknya).
 libc = "0.2"
-# Logging ke logcat Android + panic hook (M3-fix): `log` dipakai di semua
-# jalur startup; `android_logger` hanya untuk target Android (di host
-# modul logging.rs no-op). Versi: log 0.4.35, android_logger 0.15.x.
+# Logging ke logcat Android + panic hook: `log` dipakai di semua jalur startup;
+# `android_logger` hanya untuk target Android (di host modul logging.rs no-op).
 log = "0.4"
+# Sintesis audio chiptune prosedural (M5): tanpa codec symphonia & tanpa C++ oboe.
+kira = { version = "0.12", default-features = false, features = ["cpal"], optional = true }
 
-# Build script (build.rs) mendekode font base64 di `assets/fonts/*.b64`
-# menjadi `.ttf` di OUT_DIR — lihat build.rs untuk alasannya.
+# Build script (build.rs) menyiapkan 4 font lokal (2 `.ttf.b64` + 2 `.ttf`)
+# di `OUT_DIR` untuk dibundel langsung via `include_bytes!`.
 [build-dependencies]
 base64 = "0.22"
 
-# android-activity hanya untuk target Android: ndk-sys (dependensinya)
-# menolak compile di host.
+# Dependensi khusus Android (pengemasan SPEC v1.3: Thin Gradle + `cargo-ndk`,
+# keluaran `android/app/src/main/jniLibs/arm64-v8a/libdungeon_app.so`,
+# ID paket `dungeonlearning.app`, minSdk 29, targetSdk 36, potret terkunci).
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity.workspace = true
-# Logger logcat (M3-fix) — hanya Android; di host modul logging.rs no-op.
 android_logger = "0.15"
+jni = "0.21"
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "android-native-activity"] }
 
-# Konfigurasi pengemas Android (cargo-apk 0.10, SDD Bagian 14).
-# [package.metadata.android] di-flatten ke AndroidManifest oleh cargo-apk.
-# ID paket TERKUNCI: dungeonlearning.app — bukan id.dungeonlearning.app.
-# targetSdk 36 / minSdk 29 (keputusan Jamal 17 Nov 2026), potret terkunci.
-[package.metadata.android]
-package = "dungeonlearning.app"
-build_targets = ["aarch64-linux-android"]
-
-[package.metadata.android.sdk]
-min_sdk_version = 29
-target_sdk_version = 36
-
-[package.metadata.android.application]
-label = "Dungeon Learning"
-
-[package.metadata.android.application.activity]
-orientation = "portrait"
-
-# Font pixel (OFL) disimpan sebagai teks base64 di
-# `assets/fonts/*.ttf.b64` + `OFL.txt` (lihat build.rs: konektor GitHub
-# hanya mendorong berkas UTF-8). Font didekode saat build dan dibundel
-# ke dalam `.so` lewat `include_bytes!` — bukan aset APK terpisah.
-
-# Signing release (M3-fix): keystore DEBUG standar Android — HANYA
-# untuk APK uji. BUKAN keystore rilis Play (belum ada — lihat ui.md).
-# Tanpa config ini `cargo apk build --release` menolak menandatangani
-# dan APK release harus dirakit manual (M3: .so jadi terkompresi).
-# Kata sandi "android" adalah kredensial publik keystore debug standar.
-# Path absolut = keystore debug di VM pengerjaan ini; di mesin lain
-# sesuaikan (atau biarkan gagal jelas — build debug tidak terpengaruh).
-[package.metadata.android.signing.release]
-path = "/home/hatch/.android/debug.keystore"
-keystore_password = "android"
-key_alias = "androiddebugkey"
-key_password = "android"
+# Host Linux desktop memerlukan satu backend unix pada `winit` agar
+# `cargo check --workspace` dan `cargo test` tetap lulus di host tanpa
+# menarik bloat X11/Wayland ke dalam build APK Android.
+[target.'cfg(all(unix, not(target_os = "android"), not(target_os = "macos")))'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11"] }

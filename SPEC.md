@@ -1,6 +1,6 @@
 # Spesifikasi Build Dungeon Learning ML & DL v3
 
-Sumber kebenaran tunggal untuk pengerjaan v3. Versi 1.2, 17 November 2026.
+Sumber kebenaran tunggal untuk pengerjaan v3. Versi 1.3, 18 Desember 2026.
 
 ## Cara memakai file ini
 
@@ -99,12 +99,14 @@ Struktur mengikuti SDD v3: workspace Rust 3 lapis.
 
 Pilihan teknis dari SDD yang dipakai: UI egui di atas wgpu, audio kira, penyimpanan save atomik dengan cadangan. WebView hanya muncul di `dungeon-app` dan hanya untuk Dungeon 3D.
 
-### Usulan yang belum menjadi keputusan
+### Usulan yang belum menjadi keputusan (telah disetujui di v1.3)
 
-Dua hal di bawah ini masih usulan SDD, bukan keputusan Jamal. Keduanya boleh dipakai sebagai titik awal kerja, tetapi tidak boleh ditulis sebagai keputusan final di kode, README, atau rilis sebelum Jamal menyetujui.
+Pada 18 Desember 2026, Jamal menyetujui seluruh usulan teknis di bawah ini sebagai keputusan final untuk v3.0 (tidak ada lagi usulan terbuka pada bagian ini):
 
-- Android minimum API 29.
-- Toolkit UI egui sebagai pilihan final, selama belum ada keputusan lain dari Jamal.
+- **Android minimum API 29 (`minSdk = 29`)** — disetujui sebagai batas bawah API Android final untuk v3.0 (dengan `targetSdk = 36`).
+- **Toolkit UI `egui` di atas `wgpu`** — disetujui sebagai pilihan final antarmuka Rust native v3.0.
+- **Font fallback `Plus Jakarta Sans` (OFL)** — disetujui sebagai font baca yang nyaman untuk teks isi materi dan dukungan glyph/simbol matematika, mendampingi font pixel-art v2 (`Press Start 2P` & `VT323`) tanpa mengubah tema pixel-art v2.
+- **Wrapper Thin Gradle + `cargo-ndk`** — disetujui sebagai lapisan pembungkus Android APK untuk memuat library Rust native sekaligus menangani layar WebView Dungeon 3D offline (M6), dukungan keyboard/IME, navigasi tombol/gestur Back Android, dan impor/ekspor save lewat Storage Access Framework (SAF).
 
 ### Target terukur
 
@@ -175,5 +177,6 @@ Pengerjaan mengikuti fase PRD. Sebuah fase hanya selesai bila gerbang ceknya lol
 | 1.0 | 16 Nov 2026 | File dibuat. Mencatat empat keputusan terkunci: ID paket `dungeonlearning.app` (ambigu, wajib konfirmasi), orientasi potret dikunci sementara, Dungeon 3D via WebView khusus, AI Mentor tidak ada di v3.0. Codespaces dicatat sebagai pertimbangan yang belum diputuskan. |
 | 1.1 | 17 Nov 2026 | ID paket dikonfirmasi Jamal: `dungeonlearning.app` — pakai n. Peringatan ambiguitas dan gerbang konfirmasi sebelum build pertama dihapus; string ini terkunci untuk rilis. |
 | 1.2 | 17 Nov 2026 | Codespaces diputuskan tidak dipakai, sesuai keputusan Jamal. Bagian 6 diganti dari bahan pertimbangan menjadi keputusan final: build tetap lewat clone lokal di VM pengerjaan lalu push ke GitHub, dengan commit kecil dan sering per fase/fitur. Keputusan ini ditambahkan sebagai keputusan kelima yang terkunci di Bagian 2. |
+| 1.3 | 18 Des 2026 | Jamal menyetujui seluruh usulan teknis Bagian 4 sebagai keputusan final: `minSdk = 29`, toolkit UI `egui + wgpu`, font fallback `Plus Jakarta Sans` (OFL) untuk teks isi dan glyph matematika, serta wrapper Thin Gradle + `cargo-ndk` untuk layar WebView Dungeon 3D offline (M6), IME, gestur Back, dan impor/ekspor save via SAF. Seluruh lima keputusan terkunci di Bagian 2 tetap dipertahankan tanpa perubahan. |
 
 Perubahan berikutnya hanya masuk tabel ini setelah disetujui Jamal, dengan menyebut keputusan yang berubah dan tanggalnya.

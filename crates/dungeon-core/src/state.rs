@@ -45,20 +45,11 @@ impl Default for BossProgressState {
 }
 
 /// XP Dojo yang sudah didapat hari ini.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DojoDailyXp {
     pub date: String,
     pub xp: i64,
-}
-
-impl Default for DojoDailyXp {
-    fn default() -> Self {
-        Self {
-            date: String::new(),
-            xp: 0,
-        }
-    }
 }
 
 /// Pengaturan review.
