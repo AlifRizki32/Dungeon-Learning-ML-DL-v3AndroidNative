@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Exact v2 TitleCrestLogo (64x40 pixel grid) scaled into the 66dp adaptive icon safe zone -->
+    <group
+        android:scaleX="1.125"
+        android:scaleY="1.125"
+        android:translateX="18"
+        android:translateY="31.5">
+
+        <!-- Crisp dark pixel drop shadow (#080612) -->
+        <path
+            android:fillColor="#080612"
+            android:pathData="M15,5 h34 v3 h3 v3 v24 h3 v5 h-46 v-5 h3 v-27 h3 Z" />
+
+        <!-- Stone Arch Backdrop -->
+        <path
+            android:fillColor="#16112b"
+            android:pathData="M14,6 h36 v30 h-36 Z" />
+        <path
+            android:fillColor="#3a306e"
+            android:pathData="M12,8 h4 v28 h-4 Z M48,8 h4 v28 h-4 Z" />
+        <path
+            android:fillColor="#5c4e99"
+            android:pathData="M16,4 h32 v4 h-32 Z" />
+        <path
+            android:fillColor="#2b2352"
+            android:pathData="M10,34 h44 v4 h-44 Z" />
+
+        <!-- Crossed Pixel Blades: cyan steel -->
+        <path
+            android:fillColor="#3ac5eb"
+            android:pathData="M8,8 h4 v4 h-4 Z M12,12 h4 v4 h-4 Z M52,8 h4 v4 h-4 Z M48,12 h4 v4 h-4 Z" />
+
+        <!-- Crossed Pixel Blades: bright cream edge + crystal core -->
+        <path
+            android:fillColor="#f4f1ea"
+            android:pathData="M16,16 h4 v4 h-4 Z M44,16 h4 v4 h-4 Z" />
+
+        <!-- Crossed Pixel Blades: golden crossguard & pommel -->
+        <path
+            android:fillColor="#f5b935"
+            android:pathData="M44,24 h4 v4 h-4 Z M16,24 h4 v4 h-4 Z" />
+        <path
+            android:fillColor="#a87312"
+            android:pathData="M48,28 h4 v4 h-4 Z M12,28 h4 v4 h-4 Z" />
+
+        <!-- Central Neural Crystal -->
+        <path
+            android:fillColor="#f5b935"
+            android:pathData="M28,8 h8 v4 h-8 Z M28,28 h8 v4 h-8 Z" />
+        <path
+            android:fillColor="#9b5de5"
+            android:pathData="M24,12 h16 v16 h-16 Z" />
+        <path
+            android:fillColor="#38d864"
+            android:pathData="M26,14 h12 v12 h-12 Z" />
+        <path
+            android:fillColor="#f4f1ea"
+            android:pathData="M29,17 h6 v6 h-6 Z" />
+
+        <!-- Neural Nodes -->
+        <path
+            android:fillColor="#f5b935"
+            android:pathData="M20,18 h3 v3 h-3 Z M41,18 h3 v3 h-3 Z" />
+        <path
+            android:fillColor="#38d864"
+            android:pathData="M30,32 h4 v3 h-4 Z" />
+    </group>
+</vector>

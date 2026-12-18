@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Exact v2 pixel.css color tokens -->
+    <color name="color_abyss">#0d0a1a</color>
+    <color name="color_dungeon">#16112b</color>
+    <color name="color_panel">#1f193d</color>
+    <color name="color_border_light">#5c4e99</color>
+    <color name="color_gold">#f5b935</color>
+    <color name="color_green">#38d864</color>
+</resources>

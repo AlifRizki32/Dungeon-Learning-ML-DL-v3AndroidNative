@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Deep abyss purple backdrop (#0d0a1a) -->
+    <path
+        android:fillColor="#0d0a1a"
+        android:pathData="M0,0 h108 v108 h-108 Z" />
+
+    <!-- 16-bit pixel-box outer frame (#1f193d) -->
+    <path
+        android:fillColor="#1f193d"
+        android:pathData="M10,10 h88 v88 h-88 Z" />
+
+    <!-- Pixel highlight bevel (#3a306e) along top and left -->
+    <path
+        android:fillColor="#3a306e"
+        android:pathData="M14,14 h80 v4 h-80 Z M14,14 h4 v80 h-4 Z" />
+
+    <!-- Pixel shadow bevel (#080612) along bottom and right -->
+    <path
+        android:fillColor="#080612"
+        android:pathData="M14,90 h80 v4 h-80 Z M90,14 h4 v80 h-4 Z" />
+
+    <!-- Recessed abyss chamber (#0d0a1a) -->
+    <path
+        android:fillColor="#0d0a1a"
+        android:pathData="M18,18 h72 v72 h-72 Z" />
+
+    <!-- Subtle dungeon grid accents (#16112b) -->
+    <path
+        android:fillColor="#16112b"
+        android:pathData="M22,22 h14 v14 h-14 Z M72,22 h14 v14 h-14 Z M22,72 h14 v14 h-14 Z M72,72 h14 v14 h-14 Z" />
+
+    <!-- Pixel corner rivets (#5c4e99) -->
+    <path
+        android:fillColor="#5c4e99"
+        android:pathData="M22,22 h4 v4 h-4 Z M82,22 h4 v4 h-4 Z M22,82 h4 v4 h-4 Z M82,82 h4 v4 h-4 Z" />
+</vector>
