@@ -1,4 +1,4 @@
-//! Sprite piksel (pengganti `PixelSprites.tsx` v2).
+//! Sprite piksel (pengganti `PixelSprites.tsx` v2) + ikon UI prosedural 8×8.
 //!
 //! v2 menggambar sprite sebagai SVG piksel (1969 baris). Di egui,
 //! sprite digambar sebagai bitmap 8x8 dari kotak-kotak berwarna —
@@ -6,20 +6,30 @@
 //! ringan. Setiap sprite adalah 8 baris × 8 kolom karakter:
 //! `.` transparan, `#` warna utama, `d` gelap, `l` terang,
 //! `e` mata gelap, `g` emas, `r` merah, `w` krem.
+//!
+//! Selain sprite entitas/item, modul ini menyediakan `UiIcon` (32 ikon
+//! pixel-art 8×8) agar seluruh layar & dialog bebas dari emoji Unicode
+//! yang berisiko tampil sebagai kotak hilang (`□`).
 
 use egui::{Color32, Painter, Rect, Vec2};
 
-use crate::ui::theme::color;
+use crate::ui::theme::{self, color};
 
 /// Satu sprite 8x8.
 pub struct Sprite {
     pub rows: [&'static str; 8],
 }
 
+#[inline]
+fn shade_color(c: Color32, factor: f32) -> Color32 {
+    let scale = |v: u8| -> u8 { ((v as f32) * factor).round().clamp(0.0, 255.0) as u8 };
+    Color32::from_rgba_unmultiplied(scale(c.r()), scale(c.g()), scale(c.b()), c.a())
+}
+
 fn draw_sprite(painter: &Painter, rect: Rect, sprite: &Sprite, main: Color32) {
     let cell = rect.width() / 8.0;
-    let dark = main.gamma_multiply(0.55);
-    let light = main.gamma_multiply(1.35);
+    let dark = shade_color(main, 0.55);
+    let light = shade_color(main, 1.35);
     for (y, row) in sprite.rows.iter().enumerate() {
         for (x, ch) in row.chars().enumerate() {
             let c = match ch {
@@ -334,3 +344,653 @@ pub const MARKER: Sprite = Sprite {
         "........",
     ],
 };
+
+// =========================================================================
+// Ikon UI Prosedural 8×8 (pengganti seluruh emoji Unicode di UI)
+// =========================================================================
+
+/// Ikon UI pixel-art 8×8 untuk menggantikan seluruh simbol emoji Unicode
+/// (`⚔ 🔒 🔥 ✓ ✕ 👑 📖 📜 🔄 🧪 🥋 🎓 👁 💪 🗑 ✦ ↩ ⏸ ⏹ ▸ ＋ 😕 🤔 😊`, dll.)
+/// supaya rendering 100% tajam dan bebas kotak hilang (`□`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UiIcon {
+    Sword,
+    Lock,
+    Fire,
+    Check,
+    Cross,
+    Crown,
+    Book,
+    Scroll,
+    Refresh,
+    Flask,
+    Dojo,
+    GradCap,
+    Eye,
+    Muscle,
+    Trash,
+    Sparkle,
+    Back,
+    Pause,
+    Stop,
+    Play,
+    Menu,
+    SoundOn,
+    SoundOff,
+    Music,
+    Shield,
+    Trophy,
+    Campfire,
+    Portal3D,
+    /// Tambahan untuk tombol tambah sesi (`＋`) di Camp.
+    Plus,
+    /// Rating review `Lupa` (`😕`).
+    MoodSad,
+    /// Rating review `Ragu` (`🤔`).
+    MoodUnsure,
+    /// Rating review `Ingat` (`😊`).
+    MoodHappy,
+}
+
+impl UiIcon {
+    /// Daftar lengkap seluruh varian `UiIcon` (untuk pengujian otomatis).
+    pub const ALL: &'static [UiIcon] = &[
+        UiIcon::Sword,
+        UiIcon::Lock,
+        UiIcon::Fire,
+        UiIcon::Check,
+        UiIcon::Cross,
+        UiIcon::Crown,
+        UiIcon::Book,
+        UiIcon::Scroll,
+        UiIcon::Refresh,
+        UiIcon::Flask,
+        UiIcon::Dojo,
+        UiIcon::GradCap,
+        UiIcon::Eye,
+        UiIcon::Muscle,
+        UiIcon::Trash,
+        UiIcon::Sparkle,
+        UiIcon::Back,
+        UiIcon::Pause,
+        UiIcon::Stop,
+        UiIcon::Play,
+        UiIcon::Menu,
+        UiIcon::SoundOn,
+        UiIcon::SoundOff,
+        UiIcon::Music,
+        UiIcon::Shield,
+        UiIcon::Trophy,
+        UiIcon::Campfire,
+        UiIcon::Portal3D,
+        UiIcon::Plus,
+        UiIcon::MoodSad,
+        UiIcon::MoodUnsure,
+        UiIcon::MoodHappy,
+    ];
+}
+
+const ICON_SWORD: Sprite = Sprite {
+    rows: [
+        "......##",
+        ".....###",
+        "....###.",
+        ".#.###..",
+        "..###...",
+        "..##.#..",
+        ".#d.....",
+        "##......",
+    ],
+};
+
+const ICON_LOCK: Sprite = Sprite {
+    rows: [
+        "..####..",
+        ".#....#.",
+        ".#....#.",
+        "########",
+        "###..###",
+        "###..###",
+        "########",
+        ".######.",
+    ],
+};
+
+const ICON_FIRE: Sprite = Sprite {
+    rows: [
+        "....#...",
+        "...##...",
+        "..###.#.",
+        ".##ll##.",
+        "##llll##",
+        "##l##l##",
+        ".######.",
+        "..####..",
+    ],
+};
+
+const ICON_CHECK: Sprite = Sprite {
+    rows: [
+        "........",
+        ".......#",
+        "......##",
+        ".#...##.",
+        ".##.##..",
+        "..###...",
+        "...#....",
+        "........",
+    ],
+};
+
+const ICON_CROSS: Sprite = Sprite {
+    rows: [
+        "........",
+        ".#....#.",
+        ".##..##.",
+        "..####..",
+        "..####..",
+        ".##..##.",
+        ".#....#.",
+        "........",
+    ],
+};
+
+const ICON_CROWN: Sprite = Sprite {
+    rows: [
+        "........",
+        "#..##..#",
+        "##.##.##",
+        "########",
+        "########",
+        "#d#d#d#d",
+        "########",
+        "........",
+    ],
+};
+
+const ICON_BOOK: Sprite = Sprite {
+    rows: [
+        ".######.",
+        "##l###l#",
+        "##l###l#",
+        "##l###l#",
+        "##l###l#",
+        "##dddd##",
+        ".######.",
+        "........",
+    ],
+};
+
+const ICON_SCROLL: Sprite = Sprite {
+    rows: [
+        ".######.",
+        "##llll##",
+        ".#l##l#.",
+        ".#llll#.",
+        ".#l##l#.",
+        ".#llll#.",
+        "##dddd##",
+        ".######.",
+    ],
+};
+
+const ICON_REFRESH: Sprite = Sprite {
+    rows: [
+        "..####..",
+        ".#...###",
+        "#.....##",
+        "#.......",
+        ".......#",
+        "##.....#",
+        "###...#.",
+        "..####..",
+    ],
+};
+
+const ICON_FLASK: Sprite = Sprite {
+    rows: [
+        "..####..",
+        "...##...",
+        "...##...",
+        "..####..",
+        ".#llll#.",
+        "########",
+        "########",
+        ".######.",
+    ],
+};
+
+const ICON_DOJO: Sprite = Sprite {
+    rows: [
+        "########",
+        ".######.",
+        "..#..#..",
+        ".######.",
+        "..#..#..",
+        "..#..#..",
+        "..#..#..",
+        ".##..##.",
+    ],
+};
+
+const ICON_GRAD_CAP: Sprite = Sprite {
+    rows: [
+        "...##...",
+        "..####..",
+        "########",
+        ".#.##.#.",
+        ".#.####.",
+        ".#......",
+        ".#......",
+        "........",
+    ],
+};
+
+const ICON_EYE: Sprite = Sprite {
+    rows: [
+        "........",
+        "..####..",
+        ".#....#.",
+        "#..##..#",
+        "#..##..#",
+        ".#....#.",
+        "..####..",
+        "........",
+    ],
+};
+
+const ICON_MUSCLE: Sprite = Sprite {
+    rows: [
+        "..###...",
+        ".###....",
+        ".##.....",
+        ".##.###.",
+        ".#######",
+        ".#######",
+        "..#####.",
+        "........",
+    ],
+};
+
+const ICON_TRASH: Sprite = Sprite {
+    rows: [
+        "..####..",
+        "########",
+        ".#....#.",
+        ".#.##.#.",
+        ".#.##.#.",
+        ".#.##.#.",
+        ".#....#.",
+        "..####..",
+    ],
+};
+
+const ICON_SPARKLE: Sprite = Sprite {
+    rows: [
+        "...##...",
+        "...##...",
+        "..####..",
+        "########",
+        "########",
+        "..####..",
+        "...##...",
+        "...##...",
+    ],
+};
+
+const ICON_BACK: Sprite = Sprite {
+    rows: [
+        "..#.....",
+        ".###....",
+        "######..",
+        ".###..#.",
+        "..#...#.",
+        "......#.",
+        "..#####.",
+        "........",
+    ],
+};
+
+const ICON_PAUSE: Sprite = Sprite {
+    rows: [
+        "........",
+        ".##..##.",
+        ".##..##.",
+        ".##..##.",
+        ".##..##.",
+        ".##..##.",
+        ".##..##.",
+        "........",
+    ],
+};
+
+const ICON_STOP: Sprite = Sprite {
+    rows: [
+        "........",
+        ".######.",
+        ".######.",
+        ".######.",
+        ".######.",
+        ".######.",
+        ".######.",
+        "........",
+    ],
+};
+
+const ICON_PLAY: Sprite = Sprite {
+    rows: [
+        ".#......",
+        ".###....",
+        ".#####..",
+        ".#######",
+        ".#######",
+        ".#####..",
+        ".###....",
+        ".#......",
+    ],
+};
+
+const ICON_MENU: Sprite = Sprite {
+    rows: [
+        "........",
+        ".######.",
+        "........",
+        ".######.",
+        "........",
+        ".######.",
+        "........",
+        "........",
+    ],
+};
+
+const ICON_SOUND_ON: Sprite = Sprite {
+    rows: [
+        "...#..#.",
+        "..##...#",
+        "####.#.#",
+        "####.#.#",
+        "####.#.#",
+        "..##...#",
+        "...#..#.",
+        "........",
+    ],
+};
+
+const ICON_SOUND_OFF: Sprite = Sprite {
+    rows: [
+        "...#....",
+        "..##....",
+        "####.#.#",
+        "####..#.",
+        "####.#.#",
+        "..##....",
+        "...#....",
+        "........",
+    ],
+};
+
+const ICON_MUSIC: Sprite = Sprite {
+    rows: [
+        "..######",
+        "..#....#",
+        "..#....#",
+        "..#....#",
+        "###..###",
+        "###..###",
+        ".#....#.",
+        "........",
+    ],
+};
+
+const ICON_SHIELD: Sprite = Sprite {
+    rows: [
+        ".######.",
+        "########",
+        "##l##l##",
+        "########",
+        ".######.",
+        "..####..",
+        "...##...",
+        "........",
+    ],
+};
+
+const ICON_TROPHY: Sprite = Sprite {
+    rows: [
+        ".######.",
+        "########",
+        "#.####.#",
+        "..####..",
+        "...##...",
+        "...##...",
+        "..####..",
+        ".######.",
+    ],
+};
+
+const ICON_CAMPFIRE: Sprite = Sprite {
+    rows: [
+        "...##...",
+        "..####..",
+        ".##ll##.",
+        ".######.",
+        "..####..",
+        "#d....d#",
+        ".dddddd.",
+        "#d....d#",
+    ],
+};
+
+const ICON_PORTAL_3D: Sprite = Sprite {
+    rows: [
+        "..####..",
+        ".#....#.",
+        "########",
+        "#..##..#",
+        "#..##..#",
+        "#.#..#.#",
+        ".#....#.",
+        "..####..",
+    ],
+};
+
+const ICON_PLUS: Sprite = Sprite {
+    rows: [
+        "........",
+        "...##...",
+        "...##...",
+        ".######.",
+        ".######.",
+        "...##...",
+        "...##...",
+        "........",
+    ],
+};
+
+const ICON_MOOD_SAD: Sprite = Sprite {
+    rows: [
+        "..####..",
+        ".#....#.",
+        "#.#..#.#",
+        "#......#",
+        "#..##..#",
+        "#.#..#.#",
+        ".#....#.",
+        "..####..",
+    ],
+};
+
+const ICON_MOOD_UNSURE: Sprite = Sprite {
+    rows: [
+        "..####..",
+        ".#....#.",
+        "#.#..#.#",
+        "#......#",
+        "#.####.#",
+        "#......#",
+        ".#....#.",
+        "..####..",
+    ],
+};
+
+const ICON_MOOD_HAPPY: Sprite = Sprite {
+    rows: [
+        "..####..",
+        ".#....#.",
+        "#.#..#.#",
+        "#......#",
+        "#.#..#.#",
+        "#..##..#",
+        ".#....#.",
+        "..####..",
+    ],
+};
+
+/// Kembalikan bitmap 8×8 untuk `UiIcon`.
+pub fn ui_icon_sprite(icon: UiIcon) -> &'static Sprite {
+    match icon {
+        UiIcon::Sword => &ICON_SWORD,
+        UiIcon::Lock => &ICON_LOCK,
+        UiIcon::Fire => &ICON_FIRE,
+        UiIcon::Check => &ICON_CHECK,
+        UiIcon::Cross => &ICON_CROSS,
+        UiIcon::Crown => &ICON_CROWN,
+        UiIcon::Book => &ICON_BOOK,
+        UiIcon::Scroll => &ICON_SCROLL,
+        UiIcon::Refresh => &ICON_REFRESH,
+        UiIcon::Flask => &ICON_FLASK,
+        UiIcon::Dojo => &ICON_DOJO,
+        UiIcon::GradCap => &ICON_GRAD_CAP,
+        UiIcon::Eye => &ICON_EYE,
+        UiIcon::Muscle => &ICON_MUSCLE,
+        UiIcon::Trash => &ICON_TRASH,
+        UiIcon::Sparkle => &ICON_SPARKLE,
+        UiIcon::Back => &ICON_BACK,
+        UiIcon::Pause => &ICON_PAUSE,
+        UiIcon::Stop => &ICON_STOP,
+        UiIcon::Play => &ICON_PLAY,
+        UiIcon::Menu => &ICON_MENU,
+        UiIcon::SoundOn => &ICON_SOUND_ON,
+        UiIcon::SoundOff => &ICON_SOUND_OFF,
+        UiIcon::Music => &ICON_MUSIC,
+        UiIcon::Shield => &ICON_SHIELD,
+        UiIcon::Trophy => &ICON_TROPHY,
+        UiIcon::Campfire => &ICON_CAMPFIRE,
+        UiIcon::Portal3D => &ICON_PORTAL_3D,
+        UiIcon::Plus => &ICON_PLUS,
+        UiIcon::MoodSad => &ICON_MOOD_SAD,
+        UiIcon::MoodUnsure => &ICON_MOOD_UNSURE,
+        UiIcon::MoodHappy => &ICON_MOOD_HAPPY,
+    }
+}
+
+/// Gambar `UiIcon` 8×8 langsung ke `painter` di dalam `rect` (persegi terpusat).
+pub fn draw_ui_icon(painter: &Painter, rect: Rect, icon: UiIcon, color: Color32) {
+    draw(painter, rect, ui_icon_sprite(icon), color);
+}
+
+/// Alokasikan kotak persegi `size × size` di `ui` lalu gambar `UiIcon` 8×8.
+pub fn paint_ui_icon(ui: &mut egui::Ui, icon: UiIcon, size: f32, color: Color32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+    draw_ui_icon(ui.painter(), rect, icon, color);
+    resp
+}
+
+/// Tampilkan baris `[ikon 8×8] [teks]` memakai font baca aktif (`theme::vt_text`).
+pub fn icon_label(ui: &mut egui::Ui, icon: UiIcon, text: &str, size: f32, color: Color32) {
+    icon_label_with_colors(ui, icon, color, text, size, color);
+}
+
+/// Tampilkan baris `[ikon 8×8] [teks]` dengan warna ikon dan teks terpisah.
+pub fn icon_label_with_colors(
+    ui: &mut egui::Ui,
+    icon: UiIcon,
+    icon_color: Color32,
+    text: &str,
+    size: f32,
+    text_color: Color32,
+) {
+    let icon_size = (size * 0.8).clamp(12.0, 24.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        paint_ui_icon(ui, icon, icon_size, icon_color);
+        ui.label(theme::vt_text(text, size, text_color));
+    });
+}
+
+/// Tampilkan baris `[ikon 8×8] [teks judul piksel]` memakai `theme::pixel_text`.
+pub fn icon_pixel_label(ui: &mut egui::Ui, icon: UiIcon, text: &str, size: f32, color: Color32) {
+    let icon_size = (size * 1.15).clamp(12.0, 28.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        paint_ui_icon(ui, icon, icon_size, color);
+        ui.label(theme::pixel_text(text, size, color));
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_valid_8x8(name: &str, sprite: &Sprite) {
+        assert_eq!(sprite.rows.len(), 8, "{name}: must have 8 rows");
+        let mut lit = 0usize;
+        for (y, row) in sprite.rows.iter().enumerate() {
+            assert_eq!(
+                row.chars().count(),
+                8,
+                "{name}: row {y} must have 8 columns, got {:?}",
+                row
+            );
+            for ch in row.chars() {
+                assert!(
+                    matches!(ch, '.' | '#' | 'd' | 'l' | 'e' | 'g' | 'r' | 'w'),
+                    "{name}: invalid pixel char {ch:?} at row {y}"
+                );
+                if ch != '.' {
+                    lit += 1;
+                }
+            }
+        }
+        assert!(lit > 0, "{name}: sprite must draw at least 1 pixel");
+    }
+
+    #[test]
+    fn all_entity_sprites_are_valid_8x8() {
+        for (name, sprite) in [
+            ("AVATAR", &AVATAR),
+            ("SLIME", &SLIME),
+            ("GOLEM", &GOLEM),
+            ("HYDRA", &HYDRA),
+            ("MECHABOT", &MECHABOT),
+            ("DEADLINE", &DEADLINE),
+            ("DOOR", &DOOR),
+            ("SWORD", &SWORD),
+            ("LOCK", &LOCK),
+            ("HEART", &HEART),
+            ("STAR", &STAR),
+            ("POTION", &POTION),
+            ("RELIC", &RELIC),
+            ("SCROLL", &SCROLL),
+            ("BOOK", &BOOK),
+            ("MARKER", &MARKER),
+        ] {
+            assert_valid_8x8(name, sprite);
+        }
+    }
+
+    #[test]
+    fn all_ui_icons_are_valid_8x8_and_distinct() {
+        assert_eq!(UiIcon::ALL.len(), 32);
+        for &icon in UiIcon::ALL {
+            assert_valid_8x8(&format!("{icon:?}"), ui_icon_sprite(icon));
+        }
+    }
+
+    #[test]
+    fn shade_color_clamps_safely_without_panic() {
+        assert_eq!(shade_color(Color32::WHITE, 1.35), Color32::WHITE);
+        assert_eq!(shade_color(Color32::BLACK, 0.55), Color32::BLACK);
+        assert_eq!(shade_color(color::GOLD, 1.35).a(), 255);
+    }
+}

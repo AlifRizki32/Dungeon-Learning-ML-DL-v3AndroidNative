@@ -13,22 +13,12 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// Progres satu chunk pelajaran.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LessonChunkProgress {
     pub done: bool,
     pub attempts: u32,
     #[serde(rename = "attemptedActivities", default)]
     pub attempted_activities: Vec<String>,
-}
-
-impl Default for LessonChunkProgress {
-    fn default() -> Self {
-        Self {
-            done: false,
-            attempts: 0,
-            attempted_activities: Vec::new(),
-        }
-    }
 }
 
 /// Entri antrean review satu kartu.
@@ -485,7 +475,7 @@ fn format_id_number(value: f64, max_fraction_digits: usize) -> String {
     let int_str = int_part.to_string();
     let mut grouped = String::new();
     for (i, c) in int_str.chars().enumerate() {
-        if i > 0 && (int_str.len() - i) % 3 == 0 {
+        if i > 0 && (int_str.len() - i).is_multiple_of(3) {
             grouped.push('.');
         }
         grouped.push(c);
@@ -833,6 +823,7 @@ pub struct ScheduledReview {
 /// - "ingat": naik satu kotak (maks 4), jatuh tempo = hari ini + interval[kotak baru] * skala.
 /// - "ragu": kotak tetap, jatuh tempo = hari ini + interval[kotak] * skala.
 /// - "lupa": kembali ke kotak 0, jatuh tempo besok.
+///
 /// Interval minimal 1 hari. `today_key` dipasok pemanggil.
 pub fn schedule_review_item(
     current: Option<&ReviewQueueEntry>,
