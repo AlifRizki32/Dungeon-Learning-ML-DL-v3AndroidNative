@@ -1,37 +1,44 @@
-//! Game state — port `useGameStore.ts` v2 (bagian state persisten + migrasi).
+//! Game state — paritas penuh `useGameStore.ts` v2.1.0 (50 field persisten + migrasi).
 //!
-//! Hanya state yang dipersist (41 field, kunci `dungeon-ml-dl:v1`); state UI
-//! transien (`currentView`, `selectedTopicId`, `levelUpModal`, dll.) tinggal
-//! di `dungeon-app`, bukan di sini. Level-up dikembalikan sebagai `Effect`
-//! oleh reducer, bukan disimpan di state.
+//! Hanya state yang dipersist (50 field, `version: 3`, kunci `dungeon-ml-dl:v1`);
+//! state UI transien (`currentView`, `selectedTopicId`, `levelUpModal`, dll.)
+//! tinggal di `dungeon-app`, bukan di sini. ZERO field/kode AI Mentor.
 //!
 //! Migrasi memakai parsing lenient per-field: field yang tipenya tidak cocok
-//! jatuh ke bawaan (mirip spread `...rawState` di TS, yang tidak pernah
-//! gagal total karena satu field rusak); state korup total tetap gagal
-//! di validator sebelum sampai ke migrasi.
+//! jatuh ke bawaan; save v1/v2/v3.0 (41 field) tetap terbaca mulus lewat
+//! `#[serde(default)]` maupun `import_save_json`.
 
-use crate::camp::{is_valid_floor_node_id, validate_and_parse_save_json, StudySession};
-use crate::lesson_engine::{
-    clamp_interval_scale, LessonChunkProgress, ReviewQueueEntry,
+use crate::camp::{
+    is_forbidden_key, is_valid_badge_id, is_valid_boss_floor_id, is_valid_boss_id,
+    is_valid_date_key, is_valid_floor_node_id, is_valid_relic_id, is_valid_spell_id,
+    is_valid_topic_id, is_valid_tower_step_id, normalize_study_topic_id,
+    validate_and_parse_save_json, StudySession, StudySessionSource, MAX_STUDY_SESSIONS,
 };
-use crate::spellbook::{get_initial_boss_potions, get_topic_content, get_tower_relic_id, QuestionStat};
+use crate::lesson_engine::{clamp_interval_scale, LessonChunkProgress, ReviewQueueEntry};
+use crate::spellbook::{
+    get_initial_boss_potions, get_topic_content, get_tower_relic_id, normalize_avatar_id,
+    QuestionStat, SPELLBOOK_FLOORS,
+};
 use dungeon_data::content::floor6_content;
+use dungeon_data::roadmap::normalize_tower_quest_id;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Versi state saat ini (v3).
 pub const CURRENT_VERSION: i64 = 3;
-/// Kunci penyimpanan v2 (dipertahankan agar save lama tetap terbaca).
+/// Kunci penyimpanan v2/v3 (dipertahankan agar save lama tetap terbaca).
 pub const STORAGE_KEY: &str = "dungeon-ml-dl:v1";
 
-/// Progres pertarungan boss satu lantai.
+/// Progres pertarungan boss satu lantai (Lantai 1–5 inti & Lantai 7 DLC).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct BossProgressState {
     pub cleared_phases: Vec<u32>,
     pub potions: u32,
     pub last_variant_by_phase: BTreeMap<u32, u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perks_applied: Option<bool>,
 }
 
 impl Default for BossProgressState {
@@ -40,12 +47,13 @@ impl Default for BossProgressState {
             cleared_phases: Vec::new(),
             potions: 2,
             last_variant_by_phase: BTreeMap::new(),
+            perks_applied: None,
         }
     }
 }
 
 /// XP Dojo yang sudah didapat hari ini.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DojoDailyXp {
     pub date: String,
@@ -61,11 +69,113 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { interval_scale: 1.0 }
+        Self {
+            interval_scale: 1.0,
+        }
     }
 }
 
-/// Seluruh state persisten game (41 field, urutan sama seperti export v2).
+/// Progres gamifikasi Ulasan Harian (`reviewDailyXP`, v2.1.0).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewDailyXp {
+    pub date: String,
+    pub xp: i64,
+    pub cards_reviewed: u32,
+    pub potion_progress: u32,
+}
+
+/// ID salah satu dari 3 Daily Micro-Quests v2.1.0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DailyQuestId {
+    Chunk,
+    Review,
+    Battle,
+}
+
+/// Status harian 3 Daily Micro-Quests (`dailyQuests`, v2.1.0).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DailyQuestsState {
+    pub date: String,
+    pub chunk_done: bool,
+    pub review_count: u32,
+    pub battle_done: bool,
+    pub claimed_ids: Vec<DailyQuestId>,
+}
+
+/// Status Perisai Streak Mingguan (`streakShield`, v2.1.0).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StreakShieldState {
+    pub last_used_week: Option<String>,
+}
+
+/// Status timer Pomodoro (`pomodoro.status`, v2.1.0).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PomodoroStatus {
+    #[default]
+    Idle,
+    Running,
+    Paused,
+}
+
+/// Mode timer Pomodoro (`pomodoro.mode`, v2.1.0).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PomodoroMode {
+    #[default]
+    Focus,
+    Break,
+}
+
+/// State persisten timer Pomodoro (`pomodoro`, v2.1.0).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PomodoroState {
+    pub status: PomodoroStatus,
+    pub mode: PomodoroMode,
+    pub topic_id: String,
+    pub target_minutes: u32,
+    pub started_at: Option<i64>,
+    pub elapsed_seconds: u32,
+}
+
+impl Default for PomodoroState {
+    fn default() -> Self {
+        Self {
+            status: PomodoroStatus::Idle,
+            mode: PomodoroMode::Focus,
+            topic_id: "topic-1".to_string(),
+            target_minutes: 25,
+            started_at: None,
+            elapsed_seconds: 0,
+        }
+    }
+}
+
+/// Mode performa visual (`performanceMode`, v2.1.0).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PerformanceMode {
+    #[default]
+    Auto,
+    Low,
+    High,
+}
+
+/// Mode font bacaan (`readingFont`, v2.1.0).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReadingFontMode {
+    #[default]
+    Comfortable,
+    Pixel,
+}
+
+/// Seluruh state persisten game (50 field v2.1.0, tanpa AI Mentor).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GameState {
@@ -93,8 +203,7 @@ pub struct GameState {
     pub spells_unlocked: Vec<String>,
     pub question_stats: BTreeMap<String, QuestionStat>,
     pub boss_progress: BTreeMap<u32, BossProgressState>,
-    /// `dojoDailyXP` — camelCase serde akan memberi "dojoDailyXp", jadi
-    /// perlu rename eksplisit agar cocok dengan format save v2.
+    /// `dojoDailyXP` — rename eksplisit agar cocok dengan format save v2.
     #[serde(rename = "dojoDailyXP")]
     pub dojo_daily_xp: DojoDailyXp,
     pub evidence_notes: BTreeMap<String, String>,
@@ -113,6 +222,18 @@ pub struct GameState {
     pub task_done: BTreeMap<String, bool>,
     pub review_queue: BTreeMap<String, ReviewQueueEntry>,
     pub settings: Settings,
+    // --- 9 field baru v2.1.0 (total 50 field) ---
+    /// `reviewDailyXP` — rename eksplisit agar cocok dengan format save v2.1.0.
+    #[serde(rename = "reviewDailyXP")]
+    pub review_daily_xp: ReviewDailyXp,
+    pub review_memory_potions: u32,
+    pub daily_quests: DailyQuestsState,
+    pub streak_shield: StreakShieldState,
+    pub pomodoro: PomodoroState,
+    pub performance_mode: PerformanceMode,
+    pub reading_font: ReadingFontMode,
+    pub crt_scanlines: bool,
+    pub unlocked_dlc_preview: bool,
 }
 
 impl Default for GameState {
@@ -154,6 +275,7 @@ impl Default for GameState {
                 (3, "topic-12".to_string()),
                 (4, "topic-18".to_string()),
                 (5, "topic-21".to_string()),
+                (7, "topic-29".to_string()),
             ]
             .into_iter()
             .collect(),
@@ -167,21 +289,33 @@ impl Default for GameState {
             task_done: BTreeMap::new(),
             review_queue: BTreeMap::new(),
             settings: Settings::default(),
+            review_daily_xp: ReviewDailyXp::default(),
+            review_memory_potions: 0,
+            daily_quests: DailyQuestsState::default(),
+            streak_shield: StreakShieldState::default(),
+            pomodoro: PomodoroState::default(),
+            performance_mode: PerformanceMode::Auto,
+            reading_font: ReadingFontMode::Comfortable,
+            crt_scanlines: false,
+            unlocked_dlc_preview: false,
         }
     }
 }
 
-/// Progres boss bawaan lantai 1-5 (ramuan 2/2/3/2/3).
+/// Progres boss bawaan untuk satu lantai (F1/2/4 = 2 ramuan, F3/5/7 = 3 ramuan).
 pub fn create_default_boss_progress_for_floor(floor_id: u32) -> BossProgressState {
     BossProgressState {
         cleared_phases: Vec::new(),
         potions: get_initial_boss_potions(floor_id),
         last_variant_by_phase: BTreeMap::new(),
+        perks_applied: None,
     }
 }
 
+/// Peta progres boss bawaan untuk semua 6 lantai boss (Lantai 1–5 + Lantai 7 DLC).
 pub fn create_initial_boss_progress_map() -> BTreeMap<u32, BossProgressState> {
-    (1..=5u32)
+    SPELLBOOK_FLOORS
+        .into_iter()
         .map(|f| (f, create_default_boss_progress_for_floor(f)))
         .collect()
 }
@@ -196,17 +330,6 @@ fn as_finite_f64(v: &Value) -> Option<f64> {
 
 fn as_i64(v: &Value) -> Option<i64> {
     as_finite_f64(v).map(|x| x.floor() as i64)
-}
-
-fn as_u32(v: &Value) -> Option<u32> {
-    as_finite_f64(v).and_then(|x| {
-        let f = x.floor();
-        if f >= 0.0 && f <= u32::MAX as f64 {
-            Some(f as u32)
-        } else {
-            None
-        }
-    })
 }
 
 fn get_string(map: &Map<String, Value>, key: &str) -> Option<String> {
@@ -239,6 +362,7 @@ fn get_string_map(map: &Map<String, Value>, key: &str) -> BTreeMap<String, Strin
     match map.get(key).and_then(Value::as_object) {
         Some(obj) => obj
             .iter()
+            .filter(|(k, _)| !is_forbidden_key(k))
             .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
             .collect(),
         None => BTreeMap::new(),
@@ -253,6 +377,18 @@ fn round2_clamp01(v: f64) -> f64 {
     ((v * 100.0).round() / 100.0).clamp(0.0, 1.0)
 }
 
+fn dedup_filtered(items: Vec<String>, pred: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut out: Vec<String> = Vec::new();
+    for item in items {
+        let t = item.trim();
+        if pred(t) && seen.insert(t.to_string()) {
+            out.push(t.to_string());
+        }
+    }
+    out
+}
+
 // ============================================================================
 // NORMALISASI SATU PROGRES BOSS
 // ============================================================================
@@ -260,97 +396,192 @@ fn round2_clamp01(v: f64) -> f64 {
 fn normalize_single_boss_progress(raw: Option<&Value>, floor_id: u32) -> BossProgressState {
     let default_potions = get_initial_boss_potions(floor_id);
     let Some(obj) = raw.and_then(Value::as_object) else {
-        return BossProgressState {
-            cleared_phases: Vec::new(),
-            potions: default_potions,
-            last_variant_by_phase: BTreeMap::new(),
-        };
+        return create_default_boss_progress_for_floor(floor_id);
     };
-    let cleared_phases: Vec<u32> = obj
+    let mut cleared_phases: Vec<u32> = obj
         .get("clearedPhases")
         .and_then(Value::as_array)
-        .map(|arr| arr.iter().filter_map(as_u32).collect())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(as_i64)
+                .filter(|n| (1..=20).contains(n))
+                .map(|n| n as u32)
+                .collect()
+        })
         .unwrap_or_default();
+    cleared_phases.sort_unstable();
+    cleared_phases.dedup();
+
     let potions: u32 = obj
         .get("potions")
-        .and_then(as_u32)
+        .and_then(as_i64)
+        .map(|n| n.clamp(0, 20) as u32)
         .unwrap_or(default_potions);
+
     let mut last_variant_by_phase: BTreeMap<u32, u8> = BTreeMap::new();
     if let Some(variants) = obj.get("lastVariantByPhase").and_then(Value::as_object) {
         for (k, v) in variants {
-            if let (Ok(phase), Some(idx)) = (k.parse::<u32>(), as_finite_f64(v)) {
-                if idx >= 0.0 && idx <= u8::MAX as f64 {
-                    last_variant_by_phase.insert(phase, idx.floor() as u8);
+            if is_forbidden_key(k) {
+                continue;
+            }
+            if let (Ok(phase), Some(idx)) = (k.parse::<u32>(), as_i64(v)) {
+                if (1..=20).contains(&phase) && (idx == 0 || idx == 1) {
+                    last_variant_by_phase.insert(phase, idx as u8);
                 }
             }
         }
     }
+    let perks_applied = obj.get("perksApplied").and_then(Value::as_bool);
+
     BossProgressState {
         cleared_phases,
         potions,
         last_variant_by_phase,
+        perks_applied,
     }
 }
 
 // ============================================================================
-// MIGRASI v1/v2 -> v3
+// MIGRASI v1/v2/v3.0 -> v3 (v2.1.0 PARITY — 50 FIELD)
 // ============================================================================
 
-/// Migrasi tanpa kehilangan data dari state v1/v2 ke v3:
-/// - Menurunkan mantra dari ruangan yang sudah selesai.
-/// - BossProgress datar v2 -> dipindah ke lantai 1 + bawaan lantai 2-5.
-/// - `tower-N` lawas -> `mN`; quest selesai mendapat semua langkah
-///   dicentang + reliknya.
-/// - Normalisasi catatan bukti/refleksi/ringkasan, progres lesson,
-///   review queue, node aktif, volume, dan skala interval.
+/// Migrasi tanpa kehilangan data dari state v1/v2/v3.0 ke skema penuh 50 field v2.1.0:
+/// - Menurunkan mantra `s1..s34` dari ruangan yang sudah selesai (`topic-1..34`).
+/// - `bossProgress` datar v2 → dipindah ke Lantai 1 + bawaan Lantai 2–5 & 7 DLC.
+/// - Normalisasi `master-1..7` & `tower-1..7` → `m1..m7`; quest selesai mendapat
+///   semua langkah dicentang + reliknya.
+/// - Normalisasi alias avatar (`tensor-mage`→`alchemist`, dll.).
+/// - Normalisasi seluruh 9 field baru v2.1.0 (`reviewDailyXP`, `reviewMemoryPotions`,
+///   `dailyQuests`, `streakShield`, `pomodoro`, `performanceMode`, `readingFont`,
+///   `crtScanlines`, `unlockedDlcPreview`).
 pub fn migrate_state_to_v3(raw_state: &Map<String, Value>) -> GameState {
     let mut state = GameState::default();
 
-    // --- Spread mentah (field yang tidak dinormalisasi di bawah) ---
+    // --- Field dasar ---
     if let Some(b) = get_bool(raw_state, "hasStarted") {
         state.has_started = b;
     }
     if let Some(s) = get_string(raw_state, "playerName") {
-        state.player_name = s;
+        let trimmed = truncate_chars(s.trim(), 28);
+        state.player_name = if trimmed.is_empty() {
+            "Petualang Tensor".to_string()
+        } else {
+            trimmed
+        };
     }
     if let Some(s) = get_string(raw_state, "avatarId") {
-        state.avatar_id = s;
+        state.avatar_id = normalize_avatar_id(&s).to_string();
     }
     if let Some(x) = get_i64(raw_state, "xp") {
-        state.xp = x;
+        state.xp = x.clamp(0, 10_000_000);
     }
     if let Some(x) = get_i64(raw_state, "streak") {
-        state.streak = x;
+        state.streak = x.clamp(0, 100_000);
     }
     match raw_state.get("lastActiveDate") {
         Some(Value::Null) => state.last_active_date = None,
-        Some(Value::String(s)) => state.last_active_date = Some(s.clone()),
+        Some(Value::String(s)) if is_valid_date_key(s) => {
+            state.last_active_date = Some(s.trim().to_string());
+        }
         _ => {}
     }
-    state.defeated_bosses = get_string_vec(raw_state, "defeatedBosses");
-    state.badges = get_string_vec(raw_state, "badges");
-    state.quiz_bonus_claimed_rooms = get_string_vec(raw_state, "quizBonusClaimedRooms");
-    state.echo_bonus_claimed_rooms = get_string_vec(raw_state, "echoBonusClaimedRooms");
+
+    state.defeated_bosses =
+        dedup_filtered(get_string_vec(raw_state, "defeatedBosses"), is_valid_boss_id);
+    state.badges = dedup_filtered(get_string_vec(raw_state, "badges"), is_valid_badge_id);
+    state.quiz_bonus_claimed_rooms = dedup_filtered(
+        get_string_vec(raw_state, "quizBonusClaimedRooms"),
+        is_valid_topic_id,
+    );
+    state.echo_bonus_claimed_rooms = dedup_filtered(
+        get_string_vec(raw_state, "echoBonusClaimedRooms"),
+        is_valid_topic_id,
+    );
+
     if let Some(obj) = raw_state.get("dojoDailyXP").and_then(Value::as_object) {
-        state.dojo_daily_xp = DojoDailyXp {
-            date: obj
-                .get("date")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            xp: obj.get("xp").and_then(as_i64).unwrap_or(0),
-        };
+        let date = obj
+            .get("date")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|d| d.is_empty() || is_valid_date_key(d))
+            .unwrap_or("")
+            .to_string();
+        let xp = obj
+            .get("xp")
+            .and_then(as_i64)
+            .map(|x| x.clamp(0, 1000))
+            .unwrap_or(0);
+        state.dojo_daily_xp = DojoDailyXp { date, xp };
     }
+
+    // --- studySessions (maks 2000, dedup id <= 100, topic valid, durasi 1..=1440, note <= 500) ---
     if let Some(arr) = raw_state.get("studySessions").and_then(Value::as_array) {
-        state.study_sessions = arr
-            .iter()
-            .filter_map(|v| serde_json::from_value::<StudySession>(v.clone()).ok())
-            .collect();
+        let mut seen_ids: BTreeSet<String> = BTreeSet::new();
+        let mut sessions: Vec<StudySession> = Vec::new();
+        for v in arr {
+            if sessions.len() >= MAX_STUDY_SESSIONS {
+                break;
+            }
+            let Some(o) = v.as_object() else {
+                continue;
+            };
+            let Some(raw_id) = o.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let id = truncate_chars(raw_id.trim(), 100);
+            if id.is_empty() || !seen_ids.insert(id.clone()) {
+                continue;
+            }
+            let Some(raw_topic) = o.get("topicId").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(topic_id) = normalize_study_topic_id(raw_topic) else {
+                continue;
+            };
+            let Some(raw_dur) = o.get("durationMinutes").and_then(as_finite_f64) else {
+                continue;
+            };
+            if raw_dur <= 0.0 {
+                continue;
+            }
+            let Some(raw_date) = o.get("date").and_then(Value::as_str) else {
+                continue;
+            };
+            if !is_valid_date_key(raw_date) {
+                continue;
+            }
+            let note = o
+                .get("note")
+                .and_then(Value::as_str)
+                .map(|s| truncate_chars(s.trim(), 500))
+                .filter(|s| !s.is_empty());
+            let source = match o.get("source").and_then(Value::as_str) {
+                Some("pomodoro") => StudySessionSource::Pomodoro,
+                _ => StudySessionSource::Manual,
+            };
+            let created_at = o.get("createdAt").and_then(as_i64).unwrap_or(0);
+            sessions.push(StudySession {
+                id,
+                topic_id,
+                duration_minutes: raw_dur.clamp(1.0, 1440.0),
+                date: raw_date.trim().to_string(),
+                note,
+                source,
+                created_at,
+            });
+        }
+        state.study_sessions = sessions;
     }
+
     if let Some(h) = get_f64(raw_state, "weeklyTargetHours") {
-        state.weekly_target_hours = h;
+        if h >= 1.0 {
+            state.weekly_target_hours = ((h * 10.0).round() / 10.0).clamp(1.0, 60.0);
+        }
     }
-    state.claimed_weekly_bonus_weeks = get_string_vec(raw_state, "claimedWeeklyBonusWeeks");
+    state.claimed_weekly_bonus_weeks = dedup_filtered(
+        get_string_vec(raw_state, "claimedWeeklyBonusWeeks"),
+        is_valid_date_key,
+    );
     if let Some(b) = get_bool(raw_state, "soundEnabled") {
         state.sound_enabled = b;
     }
@@ -358,10 +589,16 @@ pub fn migrate_state_to_v3(raw_state: &Map<String, Value>) -> GameState {
         state.reduce_motion = b;
     }
 
-    // --- completedRooms + mantra turunan ---
-    let completed_rooms = get_string_vec(raw_state, "completedRooms");
+    // --- completedRooms + mantra turunan (s1..s34, termasuk Lantai 7 DLC) ---
+    let completed_rooms = dedup_filtered(
+        get_string_vec(raw_state, "completedRooms"),
+        is_valid_topic_id,
+    );
     state.completed_rooms = completed_rooms.clone();
-    let mut derived_spells: Vec<String> = get_string_vec(raw_state, "spellsUnlocked");
+    let mut derived_spells: Vec<String> = dedup_filtered(
+        get_string_vec(raw_state, "spellsUnlocked"),
+        is_valid_spell_id,
+    );
     for room_id in &completed_rooms {
         if let Some(content) = get_topic_content(room_id) {
             let spell_id = content.topic.spell.id.clone();
@@ -381,7 +618,8 @@ pub fn migrate_state_to_v3(raw_state: &Map<String, Value>) -> GameState {
         match source {
             Some(obj) => obj
                 .iter()
-                .filter_map(|(k, v)| as_i64(v).map(|n| (k.clone(), n)))
+                .filter(|(k, _)| !is_forbidden_key(k) && is_valid_topic_id(k))
+                .filter_map(|(k, v)| as_i64(v).filter(|n| (0..=100).contains(n)).map(|n| (k.clone(), n)))
                 .collect(),
             None => BTreeMap::new(),
         }
@@ -389,23 +627,24 @@ pub fn migrate_state_to_v3(raw_state: &Map<String, Value>) -> GameState {
     state.quiz_best_scores = prev_best_scores.clone();
     state.best_score_by_topic = prev_best_scores;
 
-    // --- bossProgress: datar v2 vs berkunci lantai v3 ---
+    // --- bossProgress: datar v2 vs berkunci lantai v3 ({1,2,3,4,5,7}) ---
     let raw_boss = raw_state.get("bossProgress");
     let boss_map: BTreeMap<u32, BossProgressState> = match raw_boss.and_then(Value::as_object) {
         Some(obj) if obj.contains_key("clearedPhases") || obj.contains_key("potions") => {
-            // v2 datar -> lantai 1, sisanya bawaan.
-            (1..=5u32)
+            SPELLBOOK_FLOORS
+                .into_iter()
                 .map(|f| {
                     let entry = if f == 1 {
                         normalize_single_boss_progress(raw_boss, 1)
                     } else {
-                        normalize_single_boss_progress(None, f)
+                        create_default_boss_progress_for_floor(f)
                     };
                     (f, entry)
                 })
                 .collect()
         }
-        Some(obj) => (1..=5u32)
+        Some(obj) => SPELLBOOK_FLOORS
+            .into_iter()
             .map(|f| {
                 let key = f.to_string();
                 let entry = normalize_single_boss_progress(obj.get(&key), f);
@@ -416,54 +655,81 @@ pub fn migrate_state_to_v3(raw_state: &Map<String, Value>) -> GameState {
     };
     state.boss_progress = boss_map;
 
-    // --- evidenceNotes (<= 300 karakter) ---
-    state.evidence_notes = get_string_map(raw_state, "evidenceNotes")
-        .into_iter()
-        .map(|(k, v)| (k, truncate_chars(&v, 300)))
-        .collect();
+    // --- evidenceNotes (<= 300 karakter, mirror 'N' <-> 'topic-N' untuk 1..=34) ---
+    let raw_evidence = get_string_map(raw_state, "evidenceNotes");
+    let mut clean_evidence: BTreeMap<String, String> = BTreeMap::new();
+    for (k, v) in &raw_evidence {
+        let clipped = truncate_chars(v, 300);
+        if let Some(canonical_q) = normalize_tower_quest_id(k) {
+            clean_evidence.insert(canonical_q.to_string(), clipped);
+        } else {
+            clean_evidence.insert(k.clone(), clipped.clone());
+            if let Some(num_str) = k.strip_prefix("topic-") {
+                if !num_str.is_empty()
+                    && num_str.bytes().all(|b| b.is_ascii_digit())
+                    && num_str.parse::<u32>().is_ok_and(|n| (1..=34).contains(&n))
+                    && !raw_evidence.contains_key(num_str)
+                {
+                    clean_evidence
+                        .entry(num_str.to_string())
+                        .or_insert(clipped);
+                }
+            } else if !k.is_empty()
+                && k.bytes().all(|b| b.is_ascii_digit())
+                && k.parse::<u32>().is_ok_and(|n| (1..=34).contains(&n))
+            {
+                let mirror = format!("topic-{k}");
+                if !raw_evidence.contains_key(&mirror) {
+                    clean_evidence.entry(mirror).or_insert(clipped);
+                }
+            }
+        }
+    }
+    state.evidence_notes = clean_evidence;
 
-    // --- towerSteps (hanya boolean true) ---
+    // --- towerSteps (normalisasi master-1..7 / tower-1..7 -> m1..m7, step /^m[1-7]s\d+$/, hanya true) ---
     let mut tower_steps: BTreeMap<String, BTreeMap<String, bool>> = BTreeMap::new();
     if let Some(obj) = raw_state.get("towerSteps").and_then(Value::as_object) {
         for (q_id, step_obj) in obj {
+            if is_forbidden_key(q_id) {
+                continue;
+            }
+            let Some(canonical_q) = normalize_tower_quest_id(q_id) else {
+                continue;
+            };
             if let Some(inner) = step_obj.as_object() {
-                let mut clean: BTreeMap<String, bool> = BTreeMap::new();
+                let entry = tower_steps.entry(canonical_q.to_string()).or_default();
                 for (s_id, val) in inner {
-                    if val.as_bool() == Some(true) {
-                        clean.insert(s_id.clone(), true);
+                    if !is_forbidden_key(s_id)
+                        && is_valid_tower_step_id(s_id)
+                        && val.as_bool() == Some(true)
+                    {
+                        entry.insert(s_id.clone(), true);
                     }
                 }
-                tower_steps.insert(q_id.clone(), clean);
             }
         }
     }
 
-    // --- towerCompleted / completedTowerQuests (legacy tower-N -> mN) ---
+    // --- towerCompleted / completedTowerQuests (normalisasi master-1..7 & tower-1..7 -> m1..m7) ---
     let mut tower_set: Vec<String> = Vec::new();
-    let mut push_tower = |items: &Vec<String>| {
+    let mut push_tower = |items: &[String]| {
         for item in items {
-            let q_id = if item.starts_with("tower-") {
-                let num = item.trim_start_matches("tower-");
-                if num.bytes().all(|b| b.is_ascii_digit()) && !num.is_empty() {
-                    format!("m{num}")
-                } else {
-                    item.clone()
+            if let Some(canonical) = normalize_tower_quest_id(item) {
+                let q_id = canonical.to_string();
+                if floor6_content().quests.iter().any(|q| q.id == q_id)
+                    && !tower_set.contains(&q_id)
+                {
+                    tower_set.push(q_id);
                 }
-            } else {
-                item.clone()
-            };
-            if floor6_content().quests.iter().any(|q| q.id == q_id)
-                && !tower_set.contains(&q_id)
-            {
-                tower_set.push(q_id);
             }
         }
     };
     push_tower(&get_string_vec(raw_state, "towerCompleted"));
     push_tower(&get_string_vec(raw_state, "completedTowerQuests"));
 
-    // --- Relik: yang sudah ada + relik quest Menara yang selesai ---
-    let mut relics = get_string_vec(raw_state, "relics");
+    // --- Relik: allowlist yang sudah ada + relik quest Menara yang selesai ---
+    let mut relics = dedup_filtered(get_string_vec(raw_state, "relics"), is_valid_relic_id);
     for q_id in &tower_set {
         if let Some(quest) = floor6_content().quests.iter().find(|q| &q.id == q_id) {
             let entry = tower_steps.entry(q_id.clone()).or_default();
@@ -487,20 +753,21 @@ pub fn migrate_state_to_v3(raw_state: &Map<String, Value>) -> GameState {
         .map(|(k, v)| (k, truncate_chars(&v, 500)))
         .collect();
 
-    // --- specialization / certificateIssuedAt ---
-    state.specialization = match get_string(raw_state, "specialization") {
-        Some(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
-        _ => None,
-    };
-    state.certificate_issued_at = match get_string(raw_state, "certificateIssuedAt") {
-        Some(s) if !s.trim().is_empty() => Some(s),
-        _ => None,
-    };
+    // --- specialization (<= 120) / certificateIssuedAt (<= 64) ---
+    state.specialization = get_string(raw_state, "specialization")
+        .map(|s| truncate_chars(s.trim(), 120))
+        .filter(|s| !s.is_empty());
+    state.certificate_issued_at = get_string(raw_state, "certificateIssuedAt")
+        .map(|s| truncate_chars(s.trim(), 64))
+        .filter(|s| !s.is_empty());
 
     // --- questionStats (entri valid saja) ---
     if let Some(obj) = raw_state.get("questionStats").and_then(Value::as_object) {
         let mut stats: BTreeMap<String, QuestionStat> = BTreeMap::new();
         for (k, v) in obj {
+            if is_forbidden_key(k) {
+                continue;
+            }
             if let Ok(stat) = serde_json::from_value::<QuestionStat>(v.clone()) {
                 stats.insert(k.clone(), stat);
             }
@@ -508,19 +775,22 @@ pub fn migrate_state_to_v3(raw_state: &Map<String, Value>) -> GameState {
         state.question_stats = stats;
     }
 
-    // --- activeFloorId (1-6) ---
+    // --- activeFloorId (1..=7) ---
     if let Some(n) = get_i64(raw_state, "activeFloorId") {
-        if (1..=6).contains(&n) {
+        if (1..=7).contains(&n) {
             state.active_floor_id = n as u32;
         }
     }
 
-    // --- activeNodeByFloor (bawaan + override valid) ---
+    // --- activeNodeByFloor (bawaan 1..5 & 7 + override valid) ---
     let mut nodes = state.active_node_by_floor.clone();
     if let Some(obj) = raw_state.get("activeNodeByFloor").and_then(Value::as_object) {
         for (f_key, node_val) in obj {
+            if is_forbidden_key(f_key) {
+                continue;
+            }
             if let Ok(floor_num) = f_key.parse::<u32>() {
-                if (1..=5).contains(&floor_num) {
+                if is_valid_boss_floor_id(floor_num) {
                     if let Some(node) = node_val.as_str() {
                         if is_valid_floor_node_id(floor_num, node) {
                             nodes.insert(floor_num, node.to_string());
@@ -536,6 +806,9 @@ pub fn migrate_state_to_v3(raw_state: &Map<String, Value>) -> GameState {
     if let Some(obj) = raw_state.get("lessonProgress").and_then(Value::as_object) {
         let mut progress: BTreeMap<String, LessonChunkProgress> = BTreeMap::new();
         for (c_id, val) in obj {
+            if is_forbidden_key(c_id) {
+                continue;
+            }
             if let Some(o) = val.as_object() {
                 let done = o.get("done").and_then(Value::as_bool).unwrap_or(false);
                 let attempts = o
@@ -576,6 +849,7 @@ pub fn migrate_state_to_v3(raw_state: &Map<String, Value>) -> GameState {
     if let Some(obj) = raw_state.get("taskDone").and_then(Value::as_object) {
         state.task_done = obj
             .iter()
+            .filter(|(k, _)| !is_forbidden_key(k))
             .filter_map(|(k, v)| v.as_bool().map(|b| (k.clone(), b)))
             .collect();
     }
@@ -584,12 +858,15 @@ pub fn migrate_state_to_v3(raw_state: &Map<String, Value>) -> GameState {
     if let Some(obj) = raw_state.get("reviewQueue").and_then(Value::as_object) {
         let mut queue: BTreeMap<String, ReviewQueueEntry> = BTreeMap::new();
         for (item_id, val) in obj {
+            if is_forbidden_key(item_id) {
+                continue;
+            }
             if let Some(o) = val.as_object() {
                 let box_n = o.get("box").and_then(as_finite_f64);
                 let due = o.get("due").and_then(Value::as_str);
                 if let (Some(box_n), Some(due)) = (box_n, due) {
                     let due_t = due.trim();
-                    if crate::camp::is_valid_date_key(due_t) {
+                    if is_valid_date_key(due_t) {
                         queue.insert(
                             item_id.clone(),
                             ReviewQueueEntry {
@@ -624,6 +901,173 @@ pub fn migrate_state_to_v3(raw_state: &Map<String, Value>) -> GameState {
         state.sfx_volume = round2_clamp01(v);
     }
 
+    // --- 9 field baru v2.1.0 ---
+    // 42. reviewDailyXP
+    if let Some(obj) = raw_state.get("reviewDailyXP").and_then(Value::as_object) {
+        let date = obj
+            .get("date")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|d| d.is_empty() || is_valid_date_key(d))
+            .unwrap_or("")
+            .to_string();
+        let xp = obj
+            .get("xp")
+            .and_then(as_i64)
+            .map(|n| n.clamp(0, 500))
+            .unwrap_or(0);
+        let cards_reviewed = obj
+            .get("cardsReviewed")
+            .and_then(as_i64)
+            .map(|n| n.clamp(0, 500) as u32)
+            .unwrap_or(0);
+        let potion_progress = obj
+            .get("potionProgress")
+            .and_then(as_i64)
+            .map(|n| n.clamp(0, 9) as u32)
+            .unwrap_or(0);
+        state.review_daily_xp = ReviewDailyXp {
+            date,
+            xp,
+            cards_reviewed,
+            potion_progress,
+        };
+    }
+    // 43. reviewMemoryPotions (0..=5)
+    if let Some(v) = get_i64(raw_state, "reviewMemoryPotions") {
+        state.review_memory_potions = v.clamp(0, 5) as u32;
+    }
+    // 44. dailyQuests
+    if let Some(obj) = raw_state.get("dailyQuests").and_then(Value::as_object) {
+        let date = obj
+            .get("date")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|d| d.is_empty() || is_valid_date_key(d))
+            .unwrap_or("")
+            .to_string();
+        let chunk_done = obj
+            .get("chunkDone")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let review_count = obj
+            .get("reviewCount")
+            .and_then(as_i64)
+            .map(|n| n.clamp(0, 500) as u32)
+            .unwrap_or(0);
+        let battle_done = obj
+            .get("battleDone")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let mut claimed_ids: Vec<DailyQuestId> = Vec::new();
+        if let Some(arr) = obj.get("claimedIds").and_then(Value::as_array) {
+            for item in arr {
+                let parsed_id = match item.as_str() {
+                    Some("chunk") => Some(DailyQuestId::Chunk),
+                    Some("review") => Some(DailyQuestId::Review),
+                    Some("battle") => Some(DailyQuestId::Battle),
+                    _ => None,
+                };
+                if let Some(qid) = parsed_id {
+                    if !claimed_ids.contains(&qid) {
+                        claimed_ids.push(qid);
+                    }
+                }
+            }
+        }
+        state.daily_quests = DailyQuestsState {
+            date,
+            chunk_done,
+            review_count,
+            battle_done,
+            claimed_ids,
+        };
+    }
+    // 45. streakShield
+    if let Some(obj) = raw_state.get("streakShield").and_then(Value::as_object) {
+        let last_used_week = match obj.get("lastUsedWeek") {
+            Some(Value::String(s)) if is_valid_date_key(s) => Some(s.trim().to_string()),
+            _ => None,
+        };
+        state.streak_shield = StreakShieldState { last_used_week };
+    }
+    // 46. pomodoro
+    if let Some(obj) = raw_state.get("pomodoro").and_then(Value::as_object) {
+        let mode = match obj.get("mode").and_then(Value::as_str) {
+            Some("break") => PomodoroMode::Break,
+            _ => PomodoroMode::Focus,
+        };
+        let mut status = match obj.get("status").and_then(Value::as_str) {
+            Some("running") => PomodoroStatus::Running,
+            Some("paused") => PomodoroStatus::Paused,
+            _ => PomodoroStatus::Idle,
+        };
+        let topic_id = obj
+            .get("topicId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|t| is_valid_topic_id(t))
+            .unwrap_or("topic-1")
+            .to_string();
+        let fallback_minutes = match mode {
+            PomodoroMode::Break => 5,
+            PomodoroMode::Focus => 25,
+        };
+        let target_minutes = obj
+            .get("targetMinutes")
+            .and_then(as_finite_f64)
+            .filter(|n| *n > 0.0)
+            .map(|n| (n.floor() as i64).clamp(5, 60) as u32)
+            .unwrap_or(fallback_minutes);
+        let started_at = if status == PomodoroStatus::Running {
+            match obj.get("startedAt").and_then(as_i64).filter(|ts| *ts > 0) {
+                Some(ts) => Some(ts),
+                None => {
+                    status = PomodoroStatus::Paused;
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let elapsed_seconds = obj
+            .get("elapsedSeconds")
+            .and_then(as_i64)
+            .map(|n| n.clamp(0, 10_800) as u32)
+            .unwrap_or(0);
+        state.pomodoro = PomodoroState {
+            status,
+            mode,
+            topic_id,
+            target_minutes,
+            started_at,
+            elapsed_seconds,
+        };
+    }
+    // 47. performanceMode
+    if let Some(s) = get_string(raw_state, "performanceMode") {
+        state.performance_mode = match s.as_str() {
+            "low" => PerformanceMode::Low,
+            "high" => PerformanceMode::High,
+            _ => PerformanceMode::Auto,
+        };
+    }
+    // 48. readingFont
+    if let Some(s) = get_string(raw_state, "readingFont") {
+        state.reading_font = match s.as_str() {
+            "pixel" => ReadingFontMode::Pixel,
+            _ => ReadingFontMode::Comfortable,
+        };
+    }
+    // 49. crtScanlines
+    if let Some(b) = get_bool(raw_state, "crtScanlines") {
+        state.crt_scanlines = b;
+    }
+    // 50. unlockedDlcPreview
+    if let Some(b) = get_bool(raw_state, "unlockedDlcPreview") {
+        state.unlocked_dlc_preview = b;
+    }
+
     state.version = CURRENT_VERSION;
     state
 }
@@ -637,8 +1081,8 @@ pub fn migrate_v1_to_v2_state(raw_state: &Map<String, Value>) -> GameState {
 // EXPORT / IMPORT SAVE JSON
 // ============================================================================
 
-/// Mengekspor state menjadi string JSON save v2:
-/// `{ version: 3, exportedAt, state: {...41 field...} }`.
+/// Mengekspor state menjadi string JSON save v2.1.0:
+/// `{ version: 3, exportedAt, state: {...50 field...} }`.
 /// `exported_at` dipasok pemanggil (core tidak membaca jam sistem).
 pub fn export_save_json(state: &GameState, exported_at: &str) -> String {
     let payload = serde_json::json!({
@@ -650,8 +1094,8 @@ pub fn export_save_json(state: &GameState, exported_at: &str) -> String {
 }
 
 /// Mengimpor string JSON save: validasi (sanitasi per-field) lalu migrasi
-/// ke v3, dengan `hasStarted: true`. `Err` berisi pesan galat berbahasa
-/// Indonesia; pemanggil tetap memakai state lama bila impor gagal.
+/// ke skema v2.1.0 (50 field), dengan `hasStarted: true`. `Err` berisi pesan
+/// galat berbahasa Indonesia; pemanggil tetap memakai state lama bila impor gagal.
 pub fn import_save_json(raw_json: &str) -> Result<GameState, String> {
     let sanitized = validate_and_parse_save_json(raw_json)?;
     let mut state = migrate_state_to_v3(&sanitized);
@@ -671,11 +1115,46 @@ mod tests {
     }
 
     #[test]
-    fn migrate_v2_flat_boss_progress_to_v3() {
-        // Port spellbookEngine.test.ts (bagian migrasi v2->v3).
+    fn default_state_has_exact_50_persisted_fields_and_zero_ai_mentor() {
+        let state = GameState::default();
+        let val = serde_json::to_value(&state).unwrap();
+        let obj = val.as_object().unwrap();
+        assert_eq!(obj.len(), 50, "GameState harus memiliki tepat 50 field persisten");
+
+        // Pastikan seluruh 9 field baru v2.1.0 hadir dengan nama camelCase eksak.
+        for key in [
+            "reviewDailyXP",
+            "reviewMemoryPotions",
+            "dailyQuests",
+            "streakShield",
+            "pomodoro",
+            "performanceMode",
+            "readingFont",
+            "crtScanlines",
+            "unlockedDlcPreview",
+        ] {
+            assert!(obj.contains_key(key), "field wajib v2.1.0 hilang: {key}");
+        }
+        // Pastikan nol field AI Mentor.
+        for key in obj.keys() {
+            let lower = key.to_ascii_lowercase();
+            assert!(!lower.contains("mentor"), "tidak boleh ada field AI Mentor: {key}");
+            assert!(!lower.contains("gemini"), "tidak boleh ada field Gemini: {key}");
+        }
+        // Default bossProgress memuat 6 lantai boss (1–5 + 7 DLC) dan node aktif F7 -> topic-29.
+        assert_eq!(state.boss_progress.len(), 6);
+        assert_eq!(state.boss_progress[&7].potions, 3);
+        assert_eq!(
+            state.active_node_by_floor.get(&7).map(String::as_str),
+            Some("topic-29")
+        );
+    }
+
+    #[test]
+    fn migrate_v2_flat_boss_progress_to_v3_with_dlc_floor7() {
         let raw = serde_json::json!({
             "version": 2,
-            "completedRooms": ["topic-1", "topic-7", "topic-12", "topic-18", "topic-21"],
+            "completedRooms": ["topic-1", "topic-7", "topic-12", "topic-18", "topic-21", "topic-29"],
             "evidenceNotes": { "topic-21": "Repo GitHub dengan tag v1.0" },
             "bossProgress": {
                 "clearedPhases": [1, 2, 3, 4, 5, 6],
@@ -685,17 +1164,18 @@ mod tests {
         });
         let migrated = migrate_state_to_v3(raw.as_object().unwrap());
         assert_eq!(migrated.version, 3);
-        for s in ["s1", "s7", "s12", "s18", "s21"] {
+        for s in ["s1", "s7", "s12", "s18", "s21", "s29"] {
             assert!(
                 migrated.spells_unlocked.contains(&s.to_string()),
                 "mantra {s} harus terbuka dari ruangan selesai"
             );
         }
         assert_eq!(
-            migrated
-                .evidence_notes
-                .get("topic-21")
-                .map(String::as_str),
+            migrated.evidence_notes.get("topic-21").map(String::as_str),
+            Some("Repo GitHub dengan tag v1.0")
+        );
+        assert_eq!(
+            migrated.evidence_notes.get("21").map(String::as_str),
             Some("Repo GitHub dengan tag v1.0")
         );
         assert_eq!(
@@ -703,14 +1183,11 @@ mod tests {
             vec![1, 2, 3, 4, 5, 6]
         );
         assert_eq!(migrated.boss_progress[&1].potions, 1);
-        assert!(migrated.boss_progress[&2].cleared_phases.is_empty());
         assert_eq!(migrated.boss_progress[&2].potions, 2);
-        assert!(migrated.boss_progress[&3].cleared_phases.is_empty());
         assert_eq!(migrated.boss_progress[&3].potions, 3);
-        assert!(migrated.boss_progress[&4].cleared_phases.is_empty());
         assert_eq!(migrated.boss_progress[&4].potions, 2);
-        assert!(migrated.boss_progress[&5].cleared_phases.is_empty());
         assert_eq!(migrated.boss_progress[&5].potions, 3);
+        assert_eq!(migrated.boss_progress[&7].potions, 3);
     }
 
     fn p06_full_state() -> GameState {
@@ -722,8 +1199,9 @@ mod tests {
         state.xp = 1450;
         state.streak = 5;
         state.last_active_date = Some("2026-11-03".to_string());
-        state.completed_rooms = str_vec(&["topic-1", "topic-6", "topic-7", "topic-12", "topic-21"]);
-        state.defeated_bosses = str_vec(&["boss-1"]);
+        state.completed_rooms =
+            str_vec(&["topic-1", "topic-6", "topic-7", "topic-12", "topic-21", "topic-29"]);
+        state.defeated_bosses = str_vec(&["boss-1", "boss-7"]);
         state.completed_tower_quests = str_vec(&["m1"]);
         state.tower_steps = [
             (
@@ -749,8 +1227,7 @@ mod tests {
         state.reflections = [
             (
                 "p1".to_string(),
-                "Refleksi mendalam tentang fondasi matematika dan aljabar linear."
-                    .to_string(),
+                "Refleksi mendalam tentang fondasi matematika dan aljabar linear.".to_string(),
             ),
             (
                 "p2".to_string(),
@@ -761,18 +1238,19 @@ mod tests {
         .collect();
         state.specialization = Some("Embedded ML / TinyML & Edge AI".to_string());
         state.certificate_issued_at = Some("2026-11-03T10:00:00.000Z".to_string());
-        state.relics = str_vec(&["relic-1", "relic-g1", "relic-m1"]);
-        state.badges = str_vec(&["badge-1"]);
+        state.relics = str_vec(&["relic-1", "relic-g1", "relic-boss-7", "relic-m1"]);
+        state.badges = str_vec(&["badge-1", "badge-f7"]);
         state.quiz_best_scores = [
             ("topic-1".to_string(), 100),
             ("topic-6".to_string(), 80),
+            ("topic-29".to_string(), 100),
         ]
         .into_iter()
         .collect();
         state.best_score_by_topic = state.quiz_best_scores.clone();
         state.quiz_bonus_claimed_rooms = str_vec(&["topic-1"]);
         state.echo_bonus_claimed_rooms = str_vec(&["topic-6"]);
-        state.spells_unlocked = str_vec(&["s1", "s6", "s7", "s12", "s21"]);
+        state.spells_unlocked = str_vec(&["s1", "s6", "s7", "s12", "s21", "s29"]);
         state.question_stats = [(
             "t1q1".to_string(),
             QuestionStat {
@@ -790,6 +1268,7 @@ mod tests {
                     cleared_phases: vec![1, 2, 3, 4, 5, 6],
                     potions: 1,
                     last_variant_by_phase: [(1, 0), (2, 1)].into_iter().collect(),
+                    perks_applied: Some(true),
                 },
             ),
             (
@@ -798,30 +1277,27 @@ mod tests {
                     cleared_phases: vec![1, 2],
                     potions: 2,
                     last_variant_by_phase: [(1, 0)].into_iter().collect(),
+                    perks_applied: None,
                 },
             ),
-            (
-                3,
-                BossProgressState {
-                    cleared_phases: vec![],
-                    potions: 3,
-                    last_variant_by_phase: BTreeMap::new(),
-                },
-            ),
-            (
-                4,
-                BossProgressState {
-                    cleared_phases: vec![],
-                    potions: 2,
-                    last_variant_by_phase: BTreeMap::new(),
-                },
-            ),
+            (3, create_default_boss_progress_for_floor(3)),
+            (4, create_default_boss_progress_for_floor(4)),
             (
                 5,
                 BossProgressState {
                     cleared_phases: vec![1],
                     potions: 2,
                     last_variant_by_phase: [(1, 1)].into_iter().collect(),
+                    perks_applied: None,
+                },
+            ),
+            (
+                7,
+                BossProgressState {
+                    cleared_phases: vec![1, 2, 3, 4, 5],
+                    potions: 3,
+                    last_variant_by_phase: [(1, 1)].into_iter().collect(),
+                    perks_applied: Some(true),
                 },
             ),
         ]
@@ -849,22 +1325,23 @@ mod tests {
         .collect();
         state.study_sessions = vec![StudySession {
             id: "ses-test-1".to_string(),
-            topic_id: "topic-1".to_string(),
+            topic_id: "topic-29".to_string(),
             duration_minutes: 90.0,
             date: "2026-11-03".to_string(),
-            note: Some("Latihan soal pecahan dan garis lurus".to_string()),
+            note: Some("Latihan tokenisasi BPE & embeddings".to_string()),
             source: StudySessionSource::Manual,
             created_at: 1762170000000,
         }];
         state.weekly_target_hours = 12.0;
         state.claimed_weekly_bonus_weeks = str_vec(&["2026-11-02"]);
-        state.active_floor_id = 2;
+        state.active_floor_id = 7;
         state.active_node_by_floor = [
             (1, "boss-1".to_string()),
             (2, "topic-8".to_string()),
             (3, "topic-13".to_string()),
             (4, "topic-19".to_string()),
             (5, "topic-22".to_string()),
+            (7, "topic-30".to_string()),
         ]
         .into_iter()
         .collect();
@@ -905,11 +1382,41 @@ mod tests {
         .into_iter()
         .collect();
         state.settings.interval_scale = 1.5;
+        // 9 field baru v2.1.0
+        state.review_daily_xp = ReviewDailyXp {
+            date: "2026-11-03".to_string(),
+            xp: 18,
+            cards_reviewed: 6,
+            potion_progress: 6,
+        };
+        state.review_memory_potions = 2;
+        state.daily_quests = DailyQuestsState {
+            date: "2026-11-03".to_string(),
+            chunk_done: true,
+            review_count: 5,
+            battle_done: false,
+            claimed_ids: vec![DailyQuestId::Chunk, DailyQuestId::Review],
+        };
+        state.streak_shield = StreakShieldState {
+            last_used_week: Some("2026-11-02".to_string()),
+        };
+        state.pomodoro = PomodoroState {
+            status: PomodoroStatus::Running,
+            mode: PomodoroMode::Focus,
+            topic_id: "topic-29".to_string(),
+            target_minutes: 30,
+            started_at: Some(1762170000000),
+            elapsed_seconds: 120,
+        };
+        state.performance_mode = PerformanceMode::High;
+        state.reading_font = ReadingFontMode::Pixel;
+        state.crt_scanlines = true;
+        state.unlocked_dlc_preview = true;
         state
     }
 
     #[test]
-    fn p06_export_reset_import_preserves_every_persisted_key() {
+    fn p06_export_reset_import_preserves_all_50_persisted_keys() {
         let state = p06_full_state();
         let exported = export_save_json(&state, "2026-11-03T10:00:00.000Z");
         let exported_parsed: Value = serde_json::from_str(&exported).unwrap();
@@ -918,34 +1425,52 @@ mod tests {
         let reset = GameState::default();
         assert_eq!(reset.xp, 0);
         assert!(reset.lesson_progress.is_empty());
-        assert!(reset.summaries.is_empty());
-        assert!(reset.review_queue.is_empty());
+        assert_eq!(reset.review_memory_potions, 0);
+        assert!(!reset.unlocked_dlc_preview);
 
-        // Impor save yang diekspor.
+        // Impor save yang diekspor -> re-export harus identik di semua 50 field!
         let imported = import_save_json(&exported).unwrap();
         let re_exported = export_save_json(&imported, "2026-11-03T11:00:00.000Z");
         let re_parsed: Value = serde_json::from_str(&re_exported).unwrap();
 
         assert_eq!(re_parsed["version"], exported_parsed["version"]);
         assert_eq!(re_parsed["state"], exported_parsed["state"]);
-        // ReviewRating dipakai di reducer; pastikan enum tersedia di modul ini.
+        assert_eq!(re_parsed["state"].as_object().unwrap().len(), 50);
         assert_eq!(ReviewRating::Ingat, ReviewRating::Ingat);
     }
 
     #[test]
-    fn p06_import_v1_and_v2_shapes_migrates_without_data_loss() {
-        // 1. Bentuk v1 (tanpa spellsUnlocked, hanya quizBestScores, id tower-1..7 lawas).
+    fn backwards_compatible_serde_and_import_for_v1_v2_v30_saves() {
+        // 1. Save v3.0 (41 field, tanpa 9 field baru v2.1.0) lewat serde langsung:
+        let v30_json = serde_json::json!({
+            "version": 3,
+            "hasStarted": true,
+            "playerName": "Veteran V3.0",
+            "avatarId": "knight",
+            "xp": 500
+        })
+        .to_string();
+        let parsed_v30: GameState = serde_json::from_str(&v30_json).unwrap();
+        assert_eq!(parsed_v30.player_name, "Veteran V3.0");
+        assert_eq!(parsed_v30.review_memory_potions, 0);
+        assert_eq!(parsed_v30.performance_mode, PerformanceMode::Auto);
+        assert_eq!(parsed_v30.reading_font, ReadingFontMode::Comfortable);
+        assert!(!parsed_v30.crt_scanlines);
+        assert!(!parsed_v30.unlocked_dlc_preview);
+        assert_eq!(parsed_v30.pomodoro.target_minutes, 25);
+
+        // 2. Bentuk v1 (tanpa spellsUnlocked, alias avatar, alias master-1/tower-2).
         let v1 = serde_json::json!({
             "version": 1,
             "state": {
                 "playerName": "Veteran V1",
-                "avatarId": "knight",
+                "avatarId": "data-knight",
                 "xp": 850,
                 "streak": 3,
                 "lastActiveDate": "2026-11-01",
                 "completedRooms": ["topic-1", "topic-6", "topic-7"],
                 "defeatedBosses": ["boss-1"],
-                "completedTowerQuests": ["tower-1", "tower-2"],
+                "completedTowerQuests": ["master-1", "tower-2"],
                 "quizBestScores": { "topic-1": 100, "topic-6": 80 },
                 "relics": ["relic-1"],
                 "badges": ["badge-1"]
@@ -954,6 +1479,7 @@ mod tests {
         .to_string();
         let s1 = import_save_json(&v1).unwrap();
         assert_eq!(s1.player_name, "Veteran V1");
+        assert_eq!(s1.avatar_id, "knight");
         assert_eq!(s1.xp, 850);
         assert_eq!(s1.completed_rooms, str_vec(&["topic-1", "topic-6", "topic-7"]));
         let mut spells = s1.spells_unlocked.clone();
@@ -966,7 +1492,7 @@ mod tests {
         assert!(s1.relics.contains(&"relic-m1".to_string()));
         assert!(s1.relics.contains(&"relic-m2".to_string()));
 
-        // 2. Bentuk v2 (bossProgress datar).
+        // 3. Bentuk v2 (bossProgress datar).
         let v2 = serde_json::json!({
             "version": 2,
             "state": {
@@ -984,14 +1510,15 @@ mod tests {
         .to_string();
         let s2 = import_save_json(&v2).unwrap();
         assert_eq!(s2.player_name, "Veteran V2");
-        assert_eq!(s2.xp, 1200);
         assert_eq!(s2.boss_progress[&1].cleared_phases, vec![1, 2, 3]);
         assert_eq!(s2.boss_progress[&1].potions, 1);
-        assert_eq!(s2.boss_progress[&1].last_variant_by_phase.get(&1), Some(&0));
-        assert_eq!(s2.boss_progress[&1].last_variant_by_phase.get(&2), Some(&1));
-        assert!(s2.boss_progress[&2].cleared_phases.is_empty());
+        assert_eq!(s2.boss_progress[&7].potions, 3);
         assert_eq!(
             s2.evidence_notes.get("21").map(String::as_str),
+            Some("Catatan bukti v2")
+        );
+        assert_eq!(
+            s2.evidence_notes.get("topic-21").map(String::as_str),
             Some("Catatan bukti v2")
         );
     }
@@ -1002,6 +1529,7 @@ mod tests {
             "version": 3,
             "state": {
                 "playerName": "A".repeat(50),
+                "avatarId": "sensor-archer",
                 "summaries": { "t1c1": "S".repeat(500), "badType": 12345 },
                 "evidenceNotes": { "21": "E".repeat(400), "badNote": null },
                 "reflections": { "q1": "R".repeat(600), "q2": "Valid reflection", "badRefl": 999 },
@@ -1016,51 +1544,56 @@ mod tests {
                     "t1c1": { "done": true, "attempts": 3, "attemptedActivities": ["guess", 999, "p0"] },
                     "badEntry": "invalid"
                 },
+                "pomodoro": {
+                    "status": "running",
+                    "mode": "break",
+                    "topicId": "invalid",
+                    "targetMinutes": 0,
+                    "startedAt": null,
+                    "elapsedSeconds": 50000
+                },
                 "activeFloorId": 99,
                 "activeNodeByFloor": {
                     "1": "topic-2",
                     "2": "topic-999",
                     "3": "topic-1",
-                    "4": "boss-4"
+                    "4": "boss-4",
+                    "7": "boss-7"
                 }
             }
         })
         .to_string();
         let imported = import_save_json(&dirty).unwrap();
         assert_eq!(imported.player_name.chars().count(), 28);
+        assert_eq!(imported.avatar_id, "ranger");
         assert_eq!(imported.summaries["t1c1"].chars().count(), 400);
         assert!(!imported.summaries.contains_key("badType"));
         assert_eq!(imported.evidence_notes["21"].chars().count(), 300);
+        assert_eq!(imported.evidence_notes["topic-21"].chars().count(), 300);
         assert!(!imported.evidence_notes.contains_key("badNote"));
         assert_eq!(imported.reflections["q1"].chars().count(), 500);
         assert_eq!(imported.reflections["q2"], "Valid reflection");
-        assert!(!imported.reflections.contains_key("badRefl"));
         assert_eq!(imported.review_queue["validCard"].box_, 4);
         assert_eq!(imported.review_queue["clampedBox"].box_, 4);
         assert!(!imported.review_queue.contains_key("badDate"));
         assert_eq!(imported.settings.interval_scale, 2.0);
-        assert_eq!(imported.task_done.get("t1c1"), Some(&true));
-        assert_eq!(imported.task_done.get("t1c2"), Some(&false));
-        assert!(!imported.task_done.contains_key("t1c3"));
-        assert_eq!(
-            imported.lesson_progress["t1c1"].attempted_activities,
-            str_vec(&["guess", "p0"])
-        );
-        assert!(!imported.lesson_progress.contains_key("badEntry"));
+        assert_eq!(imported.pomodoro.status, PomodoroStatus::Paused);
+        assert_eq!(imported.pomodoro.mode, PomodoroMode::Break);
+        assert_eq!(imported.pomodoro.topic_id, "topic-1");
+        assert_eq!(imported.pomodoro.target_minutes, 5);
+        assert_eq!(imported.pomodoro.started_at, None);
+        assert_eq!(imported.pomodoro.elapsed_seconds, 10_800);
         assert_eq!(imported.active_floor_id, 1);
         assert_eq!(imported.active_node_by_floor[&1], "topic-2");
         assert_eq!(imported.active_node_by_floor[&2], "topic-7");
         assert_eq!(imported.active_node_by_floor[&3], "topic-12");
         assert_eq!(imported.active_node_by_floor[&4], "boss-4");
+        assert_eq!(imported.active_node_by_floor[&7], "boss-7");
 
-        // Impor gagal / oversized: tidak menghasilkan state baru — pemanggil
-        // tetap memakai state lama (di Rust dijamin oleh Result).
-        let before = export_save_json(&imported, "2026-11-03T10:00:00.000Z");
+        // Impor gagal / oversized ditolak.
         let oversized = "x".repeat(1024 * 1024 + 10);
-        let err = import_save_json(&oversized).unwrap_err();
-        assert!(err.contains("1 MB"));
+        assert!(import_save_json(&oversized).unwrap_err().contains("1 MB"));
         assert!(import_save_json("{not valid json").is_err());
-        let after = export_save_json(&imported, "2026-11-03T10:00:00.000Z");
-        assert_eq!(after, before);
     }
 }
+

@@ -4,9 +4,12 @@
 //! Inti game tidak pernah membaca jam sistem: "hari ini" selalu dipasok
 //! pemanggil sebagai kunci tanggal lokal `YYYY-MM-DD`.
 
+#![recursion_limit = "256"]
+
 pub mod camp;
 pub mod dates;
 pub mod formulas;
+pub mod labs_engine;
 pub mod lesson_engine;
 pub mod reducer;
 pub mod rng;
