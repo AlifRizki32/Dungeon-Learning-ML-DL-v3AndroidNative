@@ -11,12 +11,15 @@
 //! - Satuan: egui memakai point; di Android `pixels_per_point` = faktor densitas layar,
 //!   jadi 1 point ≈ 1 dp. Target sentuh minimum 48 dp = 48 point (lihat `TOUCH_MIN`).
 
+use std::borrow::Cow;
+use std::hash::Hash;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use egui::{
     Color32, Context, FontData, FontDefinitions, FontFamily, FontId, RichText, Stroke, Ui,
 };
 
+use crate::ui::motion;
 use crate::ui::sprites::{self, UiIcon};
 
 /// Target sentuh minimum (spec Bagian 4): 48 dp.
@@ -68,6 +71,8 @@ pub mod color {
     pub const CYAN: Color32 = Color32::from_rgb(0x3a, 0xc5, 0xeb);
     /// `#9b5de5`
     pub const PURPLE: Color32 = Color32::from_rgb(0x9b, 0x5d, 0xe5);
+    /// `#c084fc` (`--accent-purple` v2 `pixel.css`, aksen Sayap GenAI Lantai 7 DLC)
+    pub const PURPLE_LIGHT: Color32 = Color32::from_rgb(0xc0, 0x84, 0xfc);
     /// `#fb923c` (aksen oranye Lantai 5, dari DungeonMap v2)
     pub const ORANGE: Color32 = Color32::from_rgb(0xfb, 0x92, 0x3c);
     /// Varian latar pixel-box gold `#241b2f`
@@ -76,6 +81,10 @@ pub mod color {
     pub const RED_BOX_BG: Color32 = Color32::from_rgb(0x29, 0x13, 0x24);
     /// Varian latar pixel-box green `#132924`
     pub const GREEN_BOX_BG: Color32 = Color32::from_rgb(0x13, 0x29, 0x24);
+    /// Varian latar pixel-box cyan `#121e33` (Daily Micro-Quests & kartu GenAI)
+    pub const CYAN_BOX_BG: Color32 = Color32::from_rgb(0x12, 0x1e, 0x33);
+    /// Varian latar pixel-box purple `#21153b` (kartu ekspansi Lantai 7 DLC)
+    pub const PURPLE_BOX_BG: Color32 = Color32::from_rgb(0x21, 0x15, 0x3b);
 }
 
 /// Nama keluarga font kustom (dipakai sebagai `FontFamily::Name`).
@@ -347,25 +356,94 @@ pub fn apply_reading_font(ctx: &Context, mode: ReadingFont) {
     });
 }
 
+/// Kode poin Unicode yang belum tercakup di keempat font lokal terbundel
+/// (`PressStart2P`, `VT323`, `PlusJakartaSans`, `DejaVuSansMono`), seluruhnya
+/// muncul pada aset Floor 7 DLC (`dlc.content.json`, `lessons/dlc.lessons.json`).
+#[inline]
+fn needs_display_sanitization(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{226A}' | '\u{1F525}' | '\u{1F9D9}' | '\u{200D}' | '\u{FE0F}'
+    )
+}
+
+/// Bersihkan 5 kode poin tak-tergambar (`≪`, `🔥`, `🧙`, ZWJ `U+200D`, VS-16
+/// `U+FE0F`) dari teks tampilan sebelum diserahkan ke `egui`/`epaint`, sehingga
+/// seluruh konten JSON (termasuk rumus & grafik BPE Lantai 7 DLC) 100% bebas
+/// kotak tahu `□` tanpa menambah beban ukuran font APK.
+///
+/// Jalur cepat mengembalikan `Cow::Borrowed(text)` tanpa alokasi apa pun bila
+/// tidak ada satu pun dari 5 kode poin tersebut di dalam `text`.
+pub fn sanitize_display_text(text: &str) -> Cow<'_, str> {
+    if !text.chars().any(needs_display_sanitization) {
+        return Cow::Borrowed(text);
+    }
+
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(after) = rest
+            .strip_prefix("🔥🧙\u{200d}♂\u{fe0f}")
+            .or_else(|| rest.strip_prefix("🔥🧙\u{200d}♂"))
+        {
+            out.push_str("[Emoji Api+Penyihir]");
+            rest = after;
+            continue;
+        }
+
+        let mut chars = rest.chars();
+        if let Some(ch) = chars.next() {
+            match ch {
+                '\u{226A}' => out.push_str("<<"),
+                '\u{1F525}' => out.push_str("[Api]"),
+                '\u{1F9D9}' => out.push_str("[Penyihir]"),
+                '\u{200D}' | '\u{FE0F}' => {}
+                other => out.push(other),
+            }
+            rest = chars.as_str();
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// Tinggi baris standar untuk font piksel `PressStart2P` agar judul yang
+/// terbungkus 2–4 baris memiliki celah vertikal lega dan tidak saling menyentuh.
+#[inline]
+pub fn pixel_line_height(size: f32) -> f32 {
+    (size * 1.45).round()
+}
+
 /// Teks judul piksel (`PressStart2P` + fallback PlusJakartaSans & DejaVuSansMono).
+///
+/// Menambahkan `line_height` lega (`(size * 1.45).round()`) untuk judul yang
+/// berpotensi membungkus ke 2–4 baris, sambil membiarkan lencana/kata pendek
+/// satu baris (`<= 8` karakter tanpa baris baru) tetap ringkas.
 pub fn pixel_text(text: &str, size: f32, color: Color32) -> RichText {
-    RichText::new(text)
+    let clean = sanitize_display_text(text);
+    let needs_multiline_leading = clean.contains('\n') || clean.chars().count() > 8;
+    let rt = RichText::new(clean)
         .font(FontId::new(size, FontFamily::Name(FONT_PIXEL.into())))
-        .color(color)
+        .color(color);
+    if needs_multiline_leading {
+        rt.line_height(Some(pixel_line_height(size)))
+    } else {
+        rt
+    }
 }
 
 /// Teks isi utama (mengikuti `ReadingFont` aktif agar seluruh layar otomatis
 /// mendukung toggle Comfortable/Retro; ukuran `size` memakai skala VT323 v2
 /// 18–26 pt dan otomatis dinormalisasi ke dp nyaman saat `Comfortable`).
 pub fn vt_text(text: &str, size: f32, color: Color32) -> RichText {
+    let clean = sanitize_display_text(text);
     match current_reading_font() {
-        ReadingFont::Comfortable => RichText::new(text)
+        ReadingFont::Comfortable => RichText::new(clean)
             .font(FontId::new(
                 snap_half_pt(size * VT_TO_READABLE_SCALE).max(11.0),
                 FontFamily::Name(FONT_READABLE.into()),
             ))
             .color(color),
-        ReadingFont::Retro => RichText::new(text)
+        ReadingFont::Retro => RichText::new(clean)
             .font(FontId::new(size, FontFamily::Name(FONT_VT.into())))
             .color(color),
     }
@@ -373,7 +451,7 @@ pub fn vt_text(text: &str, size: f32, color: Color32) -> RichText {
 
 /// Teks baca nyaman (`PlusJakartaSans` + fallback matematika), ukuran langsung dalam dp.
 pub fn readable_text(text: &str, size: f32, color: Color32) -> RichText {
-    RichText::new(text)
+    RichText::new(sanitize_display_text(text))
         .font(FontId::new(size, FontFamily::Name(FONT_READABLE.into())))
         .color(color)
 }
@@ -381,7 +459,7 @@ pub fn readable_text(text: &str, size: f32, color: Color32) -> RichText {
 /// Teks retro eksplisit (`VT323` + fallback PlusJakartaSans & matematika), selalu
 /// memakai VT323 terlepas dari `ReadingFont`.
 pub fn retro_text(text: &str, size: f32, color: Color32) -> RichText {
-    RichText::new(text)
+    RichText::new(sanitize_display_text(text))
         .font(FontId::new(size, FontFamily::Name(FONT_VT.into())))
         .color(color)
 }
@@ -394,7 +472,7 @@ pub fn body_text(text: &str, size: f32, color: Color32) -> RichText {
         ReadingFont::Comfortable => size,
         ReadingFont::Retro => snap_half_pt(size * READABLE_TO_VT_SCALE),
     };
-    RichText::new(text)
+    RichText::new(sanitize_display_text(text))
         .font(FontId::new(effective, FontFamily::Proportional))
         .color(color)
 }
@@ -402,7 +480,7 @@ pub fn body_text(text: &str, size: f32, color: Color32) -> RichText {
 /// Teks monospace (`DejaVuSansMono` + fallback) untuk blok kode Python/PyTorch
 /// dan rumus sejajar.
 pub fn mono_text(text: &str, size: f32, color: Color32) -> RichText {
-    RichText::new(text)
+    RichText::new(sanitize_display_text(text))
         .font(FontId::new(size, FontFamily::Monospace))
         .color(color)
 }
@@ -421,7 +499,7 @@ fn active_button_font_id(vt_size: f32) -> FontId {
 /// Warna border standar `.pixel-box` autentik v2 (`#6d5db3`).
 const PIXEL_BOX_BORDER: Color32 = Color32::from_rgb(0x6d, 0x5d, 0xb3);
 
-/// Varian kotak piksel (`.pixel-box` + varian gold/red/green di pixel.css).
+/// Varian kotak piksel (`.pixel-box` + varian gold/red/green/cyan/purple v2.1.0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PixelBox {
     /// `.pixel-box`: panel `#1f193d`, border `#6d5db3`.
@@ -432,6 +510,12 @@ pub enum PixelBox {
     Red,
     /// `.pixel-box-green`: bg `#132924`, border hijau.
     Green,
+    /// Varian cyan v2.1.0 (Daily Micro-Quests, Review & aksen GenAI):
+    /// bg `#121e33`, border `#3ac5eb`.
+    Cyan,
+    /// Varian ungu v2.1.0 (kartu ekspansi Lantai 7 DLC "Sayap GenAI & Agen"):
+    /// bg `#21153b`, border `#c084fc`.
+    Purple,
 }
 
 impl PixelBox {
@@ -441,6 +525,8 @@ impl PixelBox {
             PixelBox::Gold => color::GOLD_BOX_BG,
             PixelBox::Red => color::RED_BOX_BG,
             PixelBox::Green => color::GREEN_BOX_BG,
+            PixelBox::Cyan => color::CYAN_BOX_BG,
+            PixelBox::Purple => color::PURPLE_BOX_BG,
         }
     }
 
@@ -450,6 +536,8 @@ impl PixelBox {
             PixelBox::Gold => color::GOLD,
             PixelBox::Red => color::RED,
             PixelBox::Green => color::GREEN,
+            PixelBox::Cyan => color::CYAN,
+            PixelBox::Purple => color::PURPLE_LIGHT,
         }
     }
 
@@ -459,6 +547,8 @@ impl PixelBox {
             PixelBox::Gold => Color32::from_rgb(0x52, 0x3d, 0x38),
             PixelBox::Red => Color32::from_rgb(0x52, 0x26, 0x42),
             PixelBox::Green => Color32::from_rgb(0x23, 0x4c, 0x41),
+            PixelBox::Cyan => Color32::from_rgb(0x1e, 0x3d, 0x5c),
+            PixelBox::Purple => Color32::from_rgb(0x45, 0x2a, 0x70),
         }
     }
 
@@ -467,6 +557,8 @@ impl PixelBox {
             PixelBox::Normal | PixelBox::Gold => color::PANEL_DARK,
             PixelBox::Red => Color32::from_rgb(0x18, 0x0b, 0x16),
             PixelBox::Green => Color32::from_rgb(0x0b, 0x1a, 0x17),
+            PixelBox::Cyan => Color32::from_rgb(0x0a, 0x12, 0x20),
+            PixelBox::Purple => Color32::from_rgb(0x14, 0x0b, 0x26),
         }
     }
 }
@@ -577,10 +669,51 @@ pub fn pixel_box<R>(ui: &mut Ui, variant: PixelBox, add_contents: impl FnOnce(&m
 }
 
 // =========================================================================
+// Helper Gerak Internal (Waktu Frame & Interpolasi Warna)
+// =========================================================================
+
+#[inline]
+fn current_motion_time(ctx: &Context, f: motion::FrameMotionCtx) -> f64 {
+    if f.now > 0.0 {
+        f.now
+    } else {
+        ctx.input(|i| i.time)
+    }
+}
+
+#[inline]
+fn with_alpha(c: Color32, alpha: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
+}
+
+#[inline]
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let k = motion::clamp01(t);
+    let mix = |x: u8, y: u8| -> u8 {
+        ((x as f32) + ((y as f32) - (x as f32)) * k)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Color32::from_rgba_unmultiplied(
+        mix(a.r(), b.r()),
+        mix(a.g(), b.g()),
+        mix(a.b(), b.b()),
+        mix(a.a(), b.a()),
+    )
+}
+
+// =========================================================================
 // Lembar Modal Seluler (`Area` + Scrim Penuh + Header/Footer Tersemat)
 // =========================================================================
 
 type ModalFooterFn<'a, S> = Box<dyn FnOnce(&mut Ui, &mut S) + 'a>;
+
+#[derive(Debug, Clone, Copy, Default)]
+struct ModalOpenAnim {
+    started_at: f64,
+    last_pass: u64,
+    instant: bool,
+}
 
 #[allow(clippy::too_many_arguments)]
 fn show_mobile_modal_internal<S>(
@@ -595,7 +728,10 @@ fn show_mobile_modal_internal<S>(
     add_body: impl FnOnce(&mut Ui, &mut S),
     add_footer: Option<ModalFooterFn<'_, S>>,
 ) {
+    let area_id = egui::Id::unique(id_salt);
+    let open_anim_id = area_id.with("open_t");
     if !*open {
+        ctx.data_mut(|d| d.remove_temp::<ModalOpenAnim>(open_anim_id));
         return;
     }
 
@@ -604,6 +740,52 @@ fn show_mobile_modal_internal<S>(
         raw_vp
     } else {
         ctx.content_rect()
+    };
+
+    let f = motion::frame_ctx(ctx);
+    let now = current_motion_time(ctx, f);
+    let pass = ctx.cumulative_pass_nr();
+    const MODAL_ENTER_SECS: f64 = 0.20;
+
+    let anim_state = ctx.data_mut(|d| {
+        let prev = d.get_temp::<ModalOpenAnim>(open_anim_id);
+        let next = match prev {
+            Some(existing) if pass <= existing.last_pass.saturating_add(1) => ModalOpenAnim {
+                started_at: existing.started_at,
+                last_pass: pass,
+                instant: existing.instant || f.quality.is_minimal(),
+            },
+            _ => ModalOpenAnim {
+                started_at: now,
+                last_pass: pass,
+                instant: f.quality.is_minimal() || now <= 0.01,
+            },
+        };
+        d.insert_temp(open_anim_id, next);
+        next
+    });
+
+    let (slide_y, scrim_alpha) = if anim_state.instant || f.quality.is_minimal() {
+        (0.0_f32, 200_u8)
+    } else {
+        let elapsed = (now - anim_state.started_at).max(0.0);
+        if elapsed >= MODAL_ENTER_SECS {
+            (0.0_f32, 200_u8)
+        } else {
+            motion::request_active_frame(ctx);
+            let raw_t = (elapsed / MODAL_ENTER_SECS) as f32;
+            let eased_pos = motion::ease_out_back(raw_t);
+            let eased_scrim = motion::ease_out_cubic(raw_t);
+            let dy = motion::pixel_snap(18.0 * (1.0 - eased_pos));
+            let alpha = (200.0 * eased_scrim).round().clamp(0.0, 200.0) as u8;
+            (dy, alpha)
+        }
+    };
+
+    let shake_x = if f.quality.is_minimal() {
+        0.0_f32
+    } else {
+        motion::pixel_snap(f.active_shake_x)
     };
 
     let modal_w = (vp.width() - 16.0)
@@ -630,12 +812,21 @@ fn show_mobile_modal_internal<S>(
         (full_h, y)
     };
     let left_x = vp.left() + ((vp.width() - modal_w) * 0.5).max(4.0);
+    let base_left = left_x.round();
+    let base_top = top_y.round();
+    let modal_w_px = modal_w.round();
+    let modal_h_px = modal_h.round();
+    let min_left = (vp.left() + 2.0).min(base_left);
+    let max_left = (vp.right() - modal_w_px - 2.0).max(base_left);
+    let final_left = (base_left + shake_x).clamp(min_left, max_left);
+    let min_top = (vp.top() + 4.0).min(base_top);
+    let max_top = (vp.bottom() - modal_h_px - 4.0).max(base_top);
+    let final_top = (base_top + slide_y).clamp(min_top, max_top);
     let modal_rect = egui::Rect::from_min_size(
-        egui::pos2(left_x.round(), top_y.round()),
-        egui::vec2(modal_w.round(), modal_h.round()),
+        egui::pos2(final_left, final_top),
+        egui::vec2(modal_w_px, modal_h_px),
     );
 
-    let area_id = egui::Id::unique(id_salt);
     let area = egui::Area::new(area_id)
         .kind(egui::UiKind::Modal)
         .order(egui::Order::Foreground)
@@ -661,7 +852,7 @@ fn show_mobile_modal_internal<S>(
         );
         backdrop_ui.set_min_size(vp.size());
         ui.painter()
-            .rect_filled(vp, 0.0, Color32::from_black_alpha(200));
+            .rect_filled(vp, 0.0, Color32::from_black_alpha(scrim_alpha));
         let _backdrop_resp = backdrop_ui.response();
 
         // 2. Kartu lembar modal buram (mencegah klik tembus ke scrim).
@@ -702,13 +893,20 @@ fn show_mobile_modal_internal<S>(
                         let title_max_w =
                             (inner_rect.width() - header_pad * 2.0 - TOUCH_MIN - title_gap)
                                 .max(80.0);
-                        let title_font = FontId::new(11.0, FontFamily::Name(FONT_PIXEL.into()));
-                        let title_galley = ui.painter().layout(
-                            title.to_owned(),
-                            title_font,
-                            color::GOLD,
-                            title_max_w,
+                        let title_size = 11.0_f32;
+                        let title_font =
+                            FontId::new(title_size, FontFamily::Name(FONT_PIXEL.into()));
+                        let mut title_job = egui::text::LayoutJob::single_section(
+                            sanitize_display_text(title).into_owned(),
+                            egui::TextFormat {
+                                font_id: title_font,
+                                color: color::GOLD,
+                                line_height: Some(pixel_line_height(title_size)),
+                                ..Default::default()
+                            },
                         );
+                        title_job.wrap.max_width = title_max_w;
+                        let title_galley = ui.painter().layout_job(title_job);
                         let header_content_h = title_galley.size().y.max(TOUCH_MIN);
                         let header_h = (header_content_h + header_pad * 2.0 + 2.0)
                             .min((inner_rect.height() * 0.35).max(TOUCH_MIN + 18.0));
@@ -1064,7 +1262,7 @@ fn render_pixel_button_internal(
     vt_size: f32,
 ) -> egui::Response {
     let shadow_x = if draw_shadow { 2.0 } else { 0.0 };
-    let shadow_y = if draw_shadow { 2.0 } else { 0.0 };
+    let shadow_y = if draw_shadow { 3.0 } else { 0.0 };
     let icon_size = if icon.is_some() { 16.0 } else { 0.0 };
     let pad_x = 12.0;
     let pad_y = 10.0;
@@ -1086,7 +1284,12 @@ fn render_pixel_button_internal(
     let galley = if label.is_empty() {
         None
     } else {
-        Some(ui.painter().layout(label.to_owned(), font_id, fg, max_text_w))
+        Some(ui.painter().layout(
+            sanitize_display_text(label).into_owned(),
+            font_id,
+            fg,
+            max_text_w,
+        ))
     };
 
     let text_w = galley.as_ref().map_or(0.0, |g| g.size().x);
@@ -1106,14 +1309,35 @@ fn render_pixel_button_internal(
 
     let (outer_rect, resp) =
         ui.allocate_exact_size(egui::vec2(desired_w, desired_h), egui::Sense::click());
+
+    const GLINT_SECS: f64 = 0.16;
+    let f = motion::frame_ctx(ui.ctx());
+    let now = current_motion_time(ui.ctx(), f);
+    let glint_id = resp
+        .id
+        .with("px_glint")
+        .with(label)
+        .with(icon.map(|i| i as u8));
+    if resp.clicked() && !f.quality.is_minimal() {
+        ui.ctx().data_mut(|d| d.insert_temp(glint_id, now));
+    }
+
     if ui.is_rect_visible(outer_rect) {
         let is_pressed = resp.is_pointer_button_down_on();
-        let fill = if is_pressed {
-            pressed_fill(bg)
-        } else if resp.hovered() {
+        let press_dur = if f.quality.is_minimal() { 0.0 } else { 0.075 };
+        let press_t = ui
+            .ctx()
+            .animate_bool_with_time(resp.id.with("px_press"), is_pressed, press_dur);
+
+        let base_fill = if resp.hovered() && !is_pressed {
             brighten_fill(bg, 18)
         } else {
             bg
+        };
+        let fill = if press_t > 0.01 {
+            lerp_color(base_fill, pressed_fill(bg), press_t)
+        } else {
+            base_fill
         };
         let stroke_color = if resp.hovered() || resp.has_focus() {
             hover_border
@@ -1128,8 +1352,8 @@ fn render_pixel_button_internal(
                 (outer_rect.max.y - shadow_y).max(outer_rect.min.y),
             ),
         );
-        let press_offset = if is_pressed && draw_shadow {
-            egui::vec2(1.0, 1.0)
+        let press_offset = if draw_shadow {
+            egui::vec2(1.5 * press_t, 2.5 * press_t)
         } else {
             egui::Vec2::ZERO
         };
@@ -1137,13 +1361,29 @@ fn render_pixel_button_internal(
 
         let painter = ui.painter();
         if draw_shadow {
-            // Bayangan 2 px kanan/bawah tetap 100% di dalam `outer_rect` (tidak
-            // pernah meluber menimpa tombol tetangga yang berjarak 4 dp).
-            let shadow_rect = egui::Rect::from_min_max(
-                egui::pos2(base_face.left() + shadow_x, base_face.top() + shadow_y),
+            // Bibir 3D bawah + bayangan piksel gelap 100% di dalam `outer_rect`
+            // (gaya tekan chunky 16-bit tanpa pernah meluber menimpa tombol tetangga).
+            let bottom_shadow = egui::Rect::from_min_max(
+                egui::pos2(base_face.left() + 1.0, base_face.top() + shadow_y),
                 outer_rect.max,
             );
-            painter.rect_filled(shadow_rect, 0.0, color::BORDER_DARK);
+            painter.rect_filled(bottom_shadow, 0.0, color::BORDER_DARK);
+            let right_shadow = egui::Rect::from_min_max(
+                egui::pos2(base_face.right(), base_face.top() + 1.0),
+                outer_rect.max,
+            );
+            painter.rect_filled(right_shadow, 0.0, color::BORDER_DARK);
+
+            let ledge_rect = egui::Rect::from_min_max(
+                egui::pos2(base_face.left() + 1.0, base_face.bottom() - 1.0),
+                egui::pos2(
+                    (base_face.right() + 1.0).min(outer_rect.right()),
+                    (outer_rect.bottom() - 1.0).max(base_face.bottom()),
+                ),
+            );
+            if ledge_rect.width() >= 2.0 && ledge_rect.height() >= 1.0 {
+                painter.rect_filled(ledge_rect, 0.0, darken_fill(bg, 0.48));
+            }
         }
 
         painter.rect_filled(face_rect, 0.0, fill);
@@ -1151,7 +1391,7 @@ fn render_pixel_button_internal(
         // Bevel tipis 16-bit di dalam border 2 px.
         let inner = face_rect.shrink(2.0);
         if inner.width() >= 4.0 && inner.height() >= 4.0 {
-            let (top_left_col, bot_right_col) = if is_pressed {
+            let (top_left_col, bot_right_col) = if is_pressed || press_t > 0.55 {
                 (
                     Color32::from_black_alpha(48),
                     Color32::from_white_alpha(24),
@@ -1192,6 +1432,83 @@ fn render_pixel_button_internal(
                 0.0,
                 bot_right_col,
             );
+        }
+
+        // Sapuan kilau piksel putih-emas 160 ms saat diklik (non-Minimal).
+        let glint_t: Option<f32> = if f.quality.is_minimal() {
+            None
+        } else {
+            let stored = ui.ctx().data(|d| d.get_temp::<f64>(glint_id));
+            match stored {
+                Some(start) => {
+                    let elapsed = now - start;
+                    if (0.0..GLINT_SECS).contains(&elapsed) {
+                        motion::request_active_frame(ui.ctx());
+                        Some((elapsed / GLINT_SECS) as f32)
+                    } else {
+                        ui.ctx().data_mut(|d| d.remove_temp::<f64>(glint_id));
+                        None
+                    }
+                }
+                None => None,
+            }
+        };
+
+        if let Some(gt) = glint_t {
+            if inner.width() >= 8.0 && inner.height() >= 8.0 {
+                let gp = painter.with_clip_rect(painter.clip_rect().intersect(inner));
+                let sweep = motion::ease_out_cubic(gt);
+                let fade = (1.0 - gt).clamp(0.0, 1.0);
+                let band_w = (inner.width() * 0.18).clamp(10.0, 26.0).round();
+                let trail_w = (band_w * 0.5).clamp(4.0, 10.0).round();
+                let center_x = inner.left() - band_w + (inner.width() + band_w * 2.0) * sweep;
+                let steps = 4usize;
+                let row_h = (inner.height() / steps as f32).ceil().max(2.0);
+                let white_a = (112.0 * fade).round().clamp(0.0, 255.0) as u8;
+                let gold_a = (84.0 * fade).round().clamp(0.0, 255.0) as u8;
+                for s in 0..steps {
+                    let y0 = inner.top() + s as f32 * row_h;
+                    let y1 = (y0 + row_h).min(inner.bottom());
+                    let skew_x = motion::pixel_snap(center_x - (s as f32) * 4.0);
+                    gp.rect_filled(
+                        egui::Rect::from_min_max(
+                            egui::pos2(skew_x, y0),
+                            egui::pos2(skew_x + band_w, y1),
+                        ),
+                        0.0,
+                        with_alpha(color::CREAM, white_a),
+                    );
+                    gp.rect_filled(
+                        egui::Rect::from_min_max(
+                            egui::pos2(skew_x - trail_w, y0),
+                            egui::pos2(skew_x, y1),
+                        ),
+                        0.0,
+                        with_alpha(color::GOLD, gold_a),
+                    );
+                }
+                if gt < 0.78 {
+                    let spark_fade = (1.0 - gt / 0.78).clamp(0.0, 1.0);
+                    let spark_a = (230.0 * spark_fade).round().clamp(0.0, 255.0) as u8;
+                    let sx = motion::pixel_snap(inner.right() - 6.0);
+                    let sy = motion::pixel_snap(inner.top() + 6.0);
+                    gp.rect_filled(
+                        egui::Rect::from_center_size(egui::pos2(sx, sy), egui::vec2(6.0, 2.0)),
+                        0.0,
+                        with_alpha(color::GOLD, spark_a),
+                    );
+                    gp.rect_filled(
+                        egui::Rect::from_center_size(egui::pos2(sx, sy), egui::vec2(2.0, 6.0)),
+                        0.0,
+                        with_alpha(color::GOLD, spark_a),
+                    );
+                    gp.rect_filled(
+                        egui::Rect::from_center_size(egui::pos2(sx, sy), egui::vec2(2.0, 2.0)),
+                        0.0,
+                        with_alpha(color::CREAM, spark_a),
+                    );
+                }
+            }
         }
 
         painter.rect_stroke(
@@ -1394,7 +1711,7 @@ pub fn pixel_icon_only_button(
     if tooltip.is_empty() {
         resp
     } else {
-        resp.on_hover_text(tooltip)
+        resp.on_hover_text(sanitize_display_text(tooltip).into_owned())
     }
 }
 
@@ -1402,20 +1719,175 @@ pub fn pixel_icon_only_button(
 // Bilah Progres Berwarna & Penggeser Piksel Ramah Sentuh
 // =========================================================================
 
-/// Bilah progres piksel serbaguna (tinggi `22 dp`, border `StrokeKind::Inside`,
-/// garis luar gelap di balik label krem agar 100% terbaca di atas hijau terang,
-/// emas, merah, maupun latar gelap).
-pub fn colored_bar(ui: &mut Ui, fraction: f32, fill_color: Color32, label: &str) {
+#[derive(Debug, Clone, Copy)]
+struct BarAnimState {
+    last_target: f32,
+    trail_start: f32,
+    trail_value: f32,
+    trail_started_at: Option<f64>,
+    gain_started_at: Option<f64>,
+}
+
+impl BarAnimState {
+    #[inline]
+    fn settled(value: f32) -> Self {
+        Self {
+            last_target: value,
+            trail_start: value,
+            trail_value: value,
+            trail_started_at: None,
+            gain_started_at: None,
+        }
+    }
+}
+
+fn colored_bar_internal(
+    ui: &mut Ui,
+    bar_id: egui::Id,
+    fraction: f32,
+    fill_color: Color32,
+    label: &str,
+    damage_trail: bool,
+) {
     let bar_w = ui.available_width().max(48.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(bar_w, 22.0), egui::Sense::hover());
     if !ui.is_rect_visible(rect) {
         return;
     }
+
+    let target = if fraction.is_finite() {
+        fraction.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let f = motion::frame_ctx(ui.ctx());
+    let now = current_motion_time(ui.ctx(), f);
+    let fill_anim_id = bar_id.with("fill");
+    let prev_state = ui.ctx().data(|d| d.get_temp::<BarAnimState>(bar_id));
+
+    const TRAIL_SECS: f64 = 0.55;
+    const TRAIL_HOLD_SECS: f64 = 0.08;
+    const GAIN_GLINT_SECS: f64 = 0.42;
+
+    let (displayed, trail_frac, gain_glint_t) = match prev_state {
+        None => {
+            // Frame pertama: langsung tepat di `target` tanpa lag agar snapshot instan akurat.
+            let _ = ui.ctx().animate_value_with_time(fill_anim_id, target, 0.0);
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(bar_id, BarAnimState::settled(target)));
+            (target, target, None)
+        }
+        Some(_) if f.quality.is_minimal() => {
+            let _ = ui.ctx().animate_value_with_time(fill_anim_id, target, 0.0);
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(bar_id, BarAnimState::settled(target)));
+            (target, target, None)
+        }
+        Some(mut state) => {
+            if target < state.last_target - 0.005 {
+                if damage_trail || (state.last_target - target) >= 0.04 {
+                    state.trail_start = state.trail_value.max(state.last_target);
+                    state.trail_value = state.trail_start;
+                    state.trail_started_at = Some(now);
+                }
+                state.gain_started_at = None;
+            } else if target > state.last_target + 0.005 {
+                state.gain_started_at = Some(now);
+                if target >= state.trail_value {
+                    state.trail_value = target;
+                    state.trail_started_at = None;
+                }
+            }
+            state.last_target = target;
+
+            let anim_time = if state.trail_started_at.is_some() {
+                0.18_f32
+            } else {
+                0.28_f32
+            };
+            let displayed = ui
+                .ctx()
+                .animate_value_with_time(fill_anim_id, target, anim_time)
+                .clamp(0.0, 1.0);
+
+            if let Some(started) = state.trail_started_at {
+                let elapsed = now - started;
+                if elapsed < 0.0 || elapsed >= TRAIL_SECS {
+                    state.trail_value = target;
+                    state.trail_started_at = None;
+                } else {
+                    let move_t =
+                        ((elapsed - TRAIL_HOLD_SECS).max(0.0) / (TRAIL_SECS - TRAIL_HOLD_SECS))
+                            as f32;
+                    let eased = motion::ease_out_cubic(move_t);
+                    state.trail_value =
+                        (state.trail_start + (target - state.trail_start) * eased).clamp(0.0, 1.0);
+                    motion::request_active_frame(ui.ctx());
+                }
+            } else {
+                state.trail_value = displayed;
+            }
+
+            let gain_glint = if let Some(started) = state.gain_started_at {
+                let elapsed = now - started;
+                if (0.0..GAIN_GLINT_SECS).contains(&elapsed) {
+                    motion::request_active_frame(ui.ctx());
+                    Some((elapsed / GAIN_GLINT_SECS) as f32)
+                } else {
+                    state.gain_started_at = None;
+                    if displayed < target - 0.004 {
+                        Some(0.65)
+                    } else {
+                        None
+                    }
+                }
+            } else if displayed < target - 0.004 {
+                Some(0.5)
+            } else {
+                None
+            };
+
+            let trail = state.trail_value;
+            ui.ctx().data_mut(|d| d.insert_temp(bar_id, state));
+            (displayed, trail, gain_glint)
+        }
+    };
+
     let painter = ui.painter();
     painter.rect_filled(rect, 0.0, color::ABYSS);
 
     let inner = rect.shrink(2.0);
-    let fill_w = (inner.width() * fraction.clamp(0.0, 1.0)).round().max(0.0);
+    let fill_w = (inner.width() * displayed).round().max(0.0);
+    let trail_w = (inner.width() * trail_frac).round().max(0.0);
+
+    // Jejak kerusakan amber/emas-krem (arcade fighting-game & HP drop Duolingo).
+    if trail_w > fill_w + 0.5 && inner.height() >= 2.0 {
+        let trail_rect = egui::Rect::from_min_max(
+            egui::pos2(inner.left() + fill_w, inner.top()),
+            egui::pos2((inner.left() + trail_w).min(inner.right()), inner.bottom()),
+        );
+        if trail_rect.width() >= 1.0 {
+            let amber_trail = Color32::from_rgb(0xfb, 0xbf, 0x36);
+            let cream_top = Color32::from_rgb(0xff, 0xf1, 0xc2);
+            painter.rect_filled(trail_rect, 0.0, amber_trail);
+            let top_h = 3.0_f32.min(trail_rect.height());
+            painter.rect_filled(
+                egui::Rect::from_min_size(trail_rect.min, egui::vec2(trail_rect.width(), top_h)),
+                0.0,
+                cream_top,
+            );
+            let cap_w = 2.0_f32.min(trail_rect.width());
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(trail_rect.right() - cap_w, trail_rect.top()),
+                    trail_rect.right_bottom(),
+                ),
+                0.0,
+                color::CREAM,
+            );
+        }
+    }
+
     if fill_w >= 1.0 && inner.height() >= 2.0 {
         let fill = egui::Rect::from_min_size(inner.min, egui::vec2(fill_w, inner.height()));
         painter.rect_filled(fill, 0.0, fill_color);
@@ -1434,6 +1906,47 @@ pub fn colored_bar(ui: &mut Ui, fraction: f32, fill_color: Color32, label: &str)
                 Color32::from_white_alpha(38),
             );
         }
+
+        // Kilau kenaikan (Gain Shine Glint): sorot tepi depan 4 dp + pita kilau bergerak.
+        if let Some(gt) = gain_glint_t {
+            let fade = (1.0 - gt * 0.85).clamp(0.15, 1.0);
+            let gp = painter.with_clip_rect(painter.clip_rect().intersect(fill));
+            let strip_w = 10.0_f32.min(fill.width());
+            if fill.width() >= 12.0 {
+                let sweep = motion::ease_out_cubic(gt);
+                let sx = motion::pixel_snap(
+                    fill.left() - strip_w + (fill.width() + strip_w) * sweep,
+                );
+                let strip_a = (84.0 * fade).round().clamp(0.0, 255.0) as u8;
+                gp.rect_filled(
+                    egui::Rect::from_min_size(
+                        egui::pos2(sx, fill.top()),
+                        egui::vec2(strip_w, fill.height()),
+                    ),
+                    0.0,
+                    Color32::from_white_alpha(strip_a),
+                );
+            }
+            let edge_w = 4.0_f32.min(fill.width());
+            let edge_a = (215.0 * fade).round().clamp(0.0, 255.0) as u8;
+            gp.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(fill.right() - edge_w, fill.top()),
+                    fill.right_bottom(),
+                ),
+                0.0,
+                with_alpha(color::CREAM, edge_a),
+            );
+            let core_w = 1.0_f32.min(fill.width());
+            gp.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(fill.right() - core_w, fill.top()),
+                    fill.right_bottom(),
+                ),
+                0.0,
+                Color32::from_white_alpha((245.0 * fade).round().clamp(0.0, 255.0) as u8),
+            );
+        }
     }
 
     painter.rect_stroke(
@@ -1444,6 +1957,7 @@ pub fn colored_bar(ui: &mut Ui, fraction: f32, fill_color: Color32, label: &str)
     );
 
     if !label.is_empty() {
+        let label = sanitize_display_text(label);
         let font = FontId::new(10.5, FontFamily::Name(FONT_PIXEL.into()));
         let outline = Color32::from_rgba_unmultiplied(0x08, 0x06, 0x12, 245);
         let center = rect.center();
@@ -1451,7 +1965,7 @@ pub fn colored_bar(ui: &mut Ui, fraction: f32, fill_color: Color32, label: &str)
             painter.text(
                 center + egui::vec2(dx, dy),
                 egui::Align2::CENTER_CENTER,
-                label,
+                label.as_ref(),
                 font.clone(),
                 outline,
             );
@@ -1459,11 +1973,61 @@ pub fn colored_bar(ui: &mut Ui, fraction: f32, fill_color: Color32, label: &str)
         painter.text(
             center,
             egui::Align2::CENTER_CENTER,
-            label,
+            label.as_ref(),
             font,
             color::CREAM,
         );
     }
+}
+
+/// Bilah progres piksel serbaguna (tinggi `22 dp`, border `StrokeKind::Inside`,
+/// garis luar gelap di balik label krem agar 100% terbaca di atas hijau terang,
+/// emas, merah, maupun latar gelap). Meluncur halus saat nilai berubah dengan
+/// kilau kenaikan & jejak penurunan, serta langsung instan di frame pertama/`Minimal`.
+pub fn colored_bar(ui: &mut Ui, fraction: f32, fill_color: Color32, label: &str) {
+    let bar_id = ui.next_auto_id().with("colored_bar");
+    colored_bar_internal(ui, bar_id, fraction, fill_color, label, false);
+}
+
+/// Bilah progres piksel beranimasi dengan `id_salt` stabil eksplisit (ideal untuk
+/// bilah XP, HP Monster, HP Bos, Review HUD, dan progres Pelajaran) serta opsi
+/// `damage_trail` (jejak kerusakan amber-emas 0,55 dtk saat nilai turun).
+pub fn colored_bar_animated(
+    ui: &mut Ui,
+    id_salt: impl Hash,
+    fraction: f32,
+    fill_color: Color32,
+    label: &str,
+    damage_trail: bool,
+) {
+    use std::hash::Hasher as _;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    id_salt.hash(&mut hasher);
+    let bar_id = ui.scope_id().with("colored_bar").with(hasher.finish());
+    colored_bar_internal(ui, bar_id, fraction, fill_color, label, damage_trail);
+}
+
+/// Bilah progres piksel dengan `id_salt` stabil eksplisit tanpa jejak kerusakan khusus.
+pub fn colored_bar_with_id(
+    ui: &mut Ui,
+    id_salt: impl Hash,
+    fraction: f32,
+    fill_color: Color32,
+    label: &str,
+) {
+    colored_bar_animated(ui, id_salt, fraction, fill_color, label, false);
+}
+
+/// Bilah HP piksel beranimasi dengan `id_salt` stabil dan jejak kerusakan amber-emas
+/// bergaya arcade/Duolingo selalu aktif saat HP berkurang.
+pub fn hp_bar_animated(
+    ui: &mut Ui,
+    id_salt: impl Hash,
+    fraction: f32,
+    fill_color: Color32,
+    label: &str,
+) {
+    colored_bar_animated(ui, id_salt, fraction, fill_color, label, true);
 }
 
 /// Bilah progres gaya XP v2: delegasi ke `colored_bar` berwarna hijau.
@@ -1552,6 +2116,14 @@ pub fn pixel_slider(
     }
 
     if ui.is_rect_visible(outer_rect) {
+        let f = motion::frame_ctx(ui.ctx());
+        let is_active = resp.dragged() || resp.is_pointer_button_down_on();
+        let drag_t = ui.ctx().animate_bool_with_time(
+            slider_id.with("px_drag"),
+            is_active,
+            if f.quality.is_minimal() { 0.0 } else { 0.09 },
+        );
+
         let t = if span > 0.0 {
             ((*value - min) / span).clamp(0.0, 1.0) as f32
         } else {
@@ -1561,46 +2133,95 @@ pub fn pixel_slider(
         let thumb_x = track_left + track_span * t;
         let painter = ui.painter();
 
-        // Jalur piksel gelap 10 dp.
+        // Jalur piksel gelap 10 dp (+ pendar tipis saat kenop diseret).
         let track_rect = egui::Rect::from_min_max(
             egui::pos2(track_left, cy - TRACK_H * 0.5),
             egui::pos2(track_right, cy + TRACK_H * 0.5),
         );
+        if drag_t > 0.02 {
+            let glow_a = (95.0 * drag_t).round().clamp(0.0, 255.0) as u8;
+            painter.rect_stroke(
+                track_rect.expand(1.0),
+                0.0,
+                Stroke::new(1.0, with_alpha(color::CYAN, glow_a)),
+                egui::StrokeKind::Inside,
+            );
+        }
         painter.rect_filled(track_rect, 0.0, color::ABYSS);
 
-        // Isi aktif cyan terang.
+        // Isi aktif cyan terang (lebih bercahaya saat aktif diseret).
         let active_w = (thumb_x - track_left).max(0.0);
         if active_w >= 1.0 {
             let active_rect = egui::Rect::from_min_size(
                 track_rect.min,
                 egui::vec2(active_w.min(track_rect.width()), track_rect.height()),
             );
-            painter.rect_filled(active_rect, 0.0, color::CYAN);
+            let active_fill = if drag_t > 0.02 {
+                lerp_color(color::CYAN, brighten_fill(color::CYAN, 38), drag_t)
+            } else {
+                color::CYAN
+            };
+            let active_top = if drag_t > 0.02 {
+                lerp_color(brighten_fill(color::CYAN, 40), color::CREAM, drag_t * 0.75)
+            } else {
+                brighten_fill(color::CYAN, 40)
+            };
+            painter.rect_filled(active_rect, 0.0, active_fill);
             painter.rect_filled(
                 egui::Rect::from_min_size(active_rect.min, egui::vec2(active_rect.width(), 2.0)),
                 0.0,
-                brighten_fill(color::CYAN, 40),
+                active_top,
             );
         }
 
+        let track_border = if drag_t > 0.02 {
+            lerp_color(color::BORDER_LIGHT, color::CYAN, drag_t * 0.7)
+        } else {
+            color::BORDER_LIGHT
+        };
         painter.rect_stroke(
             track_rect,
             0.0,
-            Stroke::new(2.0, color::BORDER_LIGHT),
+            Stroke::new(2.0, track_border),
             egui::StrokeKind::Inside,
         );
 
-        // Kenop piksel solid emas 18×28 dp berborder krem + bayangan 2 px.
+        // Kenop piksel solid emas 18×28 dp berborder krem + bayangan 2 px + halo cyan-emas 2 px saat aktif.
         let thumb_rect = egui::Rect::from_center_size(
             egui::pos2(thumb_x, cy),
             egui::vec2(THUMB_W, THUMB_H),
         );
+        if drag_t > 0.02 {
+            let halo_rect = thumb_rect.expand(2.0);
+            let cyan_a = (205.0 * drag_t).round().clamp(0.0, 255.0) as u8;
+            let gold_a = (235.0 * drag_t).round().clamp(0.0, 255.0) as u8;
+            painter.rect_stroke(
+                halo_rect,
+                0.0,
+                Stroke::new(2.0, with_alpha(color::CYAN, cyan_a)),
+                egui::StrokeKind::Inside,
+            );
+            // 4 aksen piksel sudut emas 2×2 pada halo untuk sentuhan 16-bit tajam.
+            let gold_corner = with_alpha(color::GOLD, gold_a);
+            for corner in [
+                halo_rect.left_top(),
+                egui::pos2(halo_rect.right() - 2.0, halo_rect.top()),
+                egui::pos2(halo_rect.left(), halo_rect.bottom() - 2.0),
+                egui::pos2(halo_rect.right() - 2.0, halo_rect.bottom() - 2.0),
+            ] {
+                painter.rect_filled(
+                    egui::Rect::from_min_size(corner, egui::vec2(2.0, 2.0)),
+                    0.0,
+                    gold_corner,
+                );
+            }
+        }
         painter.rect_filled(
             thumb_rect.translate(egui::vec2(2.0, 2.0)),
             0.0,
             color::BORDER_DARK,
         );
-        let thumb_fill = if resp.dragged() || resp.is_pointer_button_down_on() {
+        let thumb_fill = if is_active {
             darken_fill(color::GOLD, 0.82)
         } else if resp.hovered() || resp.has_focus() {
             brighten_fill(color::GOLD, 24)
@@ -1781,28 +2402,66 @@ mod tests {
         let _guard = FONT_MODE_TEST_LOCK.lock().unwrap();
         let ctx = Context::default();
 
-        // Kumpulkan seluruh karakter non-kontrol dari seluruh JSON aset dungeon-data.
+        // Kumpulkan seluruh karakter non-kontrol dari seluruh JSON aset dungeon-data
+        // (termasuk Floor 7 DLC) setelah melewati `sanitize_display_text`.
         let mut all_chars = BTreeSet::new();
+        let mut json_file_count = 0usize;
         let assets_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../dungeon-data/assets");
-        fn collect_json_chars(dir: &std::path::Path, out: &mut BTreeSet<char>) {
-            for entry in std::fs::read_dir(dir).expect("read dungeon-data/assets") {
-                let path = entry.expect("dir entry").path();
-                if path.is_dir() {
-                    collect_json_chars(&path, out);
-                } else if path.extension().and_then(|s| s.to_str()) == Some("json") {
-                    let raw = std::fs::read_to_string(&path).expect("read json");
-                    for ch in raw.chars() {
+        fn collect_value_chars(val: &serde_json::Value, out: &mut BTreeSet<char>) {
+            match val {
+                serde_json::Value::String(s) => {
+                    for ch in sanitize_display_text(s).chars() {
                         if !ch.is_control() {
                             out.insert(ch);
                         }
                     }
                 }
+                serde_json::Value::Array(items) => {
+                    for item in items {
+                        collect_value_chars(item, out);
+                    }
+                }
+                serde_json::Value::Object(map) => {
+                    for v in map.values() {
+                        collect_value_chars(v, out);
+                    }
+                }
+                _ => {}
             }
         }
-        collect_json_chars(&assets_dir, &mut all_chars);
-        // Tambahkan seluruh karakter matematika/Yunani dari core & prompt.
-        for ch in "ΣΔαβγεηθλμσ←→↔▶▸∇∂∩⌊⌋ᵀᵢ⁰¹²³⁴⁸⁻ⁿ₂ₖ≤≥≠≈×÷·−—–…•°√∞ŷ✓✕✗✦↩".chars() {
+        fn collect_json_chars(
+            dir: &std::path::Path,
+            out: &mut BTreeSet<char>,
+            file_count: &mut usize,
+        ) {
+            for entry in std::fs::read_dir(dir).expect("read dungeon-data/assets") {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    collect_json_chars(&path, out, file_count);
+                } else if path.extension().and_then(|s| s.to_str()) == Some("json") {
+                    *file_count += 1;
+                    let raw = std::fs::read_to_string(&path).expect("read json");
+                    for ch in sanitize_display_text(&raw).chars() {
+                        if !ch.is_control() {
+                            out.insert(ch);
+                        }
+                    }
+                    let parsed: serde_json::Value =
+                        serde_json::from_str(&raw).expect("valid json asset");
+                    collect_value_chars(&parsed, out);
+                }
+            }
+        }
+        collect_json_chars(&assets_dir, &mut all_chars, &mut json_file_count);
+        assert!(
+            json_file_count >= 15,
+            "expected all 15 dungeon-data JSON files (incl. Floor 7 DLC), found {json_file_count}"
+        );
+        // Tambahkan seluruh karakter matematika/Yunani dari core, prompt, dan DLC.
+        for ch in "ΣΔαβγεηθλμσπ←→↔▶▸∇∂∩⌊⌋⌈⌉ᵀᵢ⁰¹²³⁴⁵⁸⁻ⁿ₁₂₃₄ₖ≤≥≠≈×÷·−—–…•°√∞ŷȳ‖∈♂✓✕✗✦↩"
+            .chars()
+        {
             all_chars.insert(ch);
         }
         assert!(all_chars.len() > 120, "expected full JSON character set");
@@ -1840,6 +2499,142 @@ mod tests {
         }
         // Kembalikan ke default Comfortable.
         ACTIVE_READING_FONT.store(ReadingFont::Comfortable.to_u8(), Ordering::Relaxed);
+    }
+
+    #[test]
+    fn sanitize_display_text_handles_floor7_dlc_glyphs_and_fast_path() {
+        let _guard = FONT_MODE_TEST_LOCK.lock().unwrap();
+
+        // Jalur cepat: tidak mengalokasikan bila 5 kode poin bermasalah tidak ada.
+        let clean_input = "y = γ·x̂ + β, Σ αᵢ ≤ ∞ (ȳ, π, ‖x‖, ⌈n/2⌉)";
+        let borrowed = sanitize_display_text(clean_input);
+        assert!(
+            matches!(borrowed, Cow::Borrowed(_)),
+            "clean text must stay Cow::Borrowed"
+        );
+        assert!(std::ptr::eq(borrowed.as_ref(), clean_input));
+
+        // 3 lokasi nyata di aset Floor 7 DLC (`dlc.content.json` & `dlc.lessons.json`).
+        let lora_formula = "r·(d + k) ≪ d·k";
+        let lora_clean = sanitize_display_text(lora_formula);
+        assert_eq!(lora_clean.as_ref(), "r·(d + k) << d·k");
+
+        let lora_lesson = "r × (baris + kolom) ≪ baris × kolom";
+        assert_eq!(
+            sanitize_display_text(lora_lesson).as_ref(),
+            "r × (baris + kolom) << baris × kolom"
+        );
+
+        let bpe_emoji_vs = "\"🔥🧙\u{200d}♂\u{fe0f}\"";
+        let bpe_clean = sanitize_display_text(bpe_emoji_vs);
+        assert_eq!(bpe_clean.as_ref(), "\"[Emoji Api+Penyihir]\"");
+
+        let bpe_emoji_no_vs = "🔥🧙\u{200d}♂";
+        assert_eq!(
+            sanitize_display_text(bpe_emoji_no_vs).as_ref(),
+            "[Emoji Api+Penyihir]"
+        );
+
+        // Penggantian individual & pembersihan ZWJ/VS-16 terpisah.
+        assert_eq!(
+            sanitize_display_text("Api 🔥 dan penyihir 🧙\u{200d}\u{fe0f}!").as_ref(),
+            "Api [Api] dan penyihir [Penyihir]!"
+        );
+
+        // Seluruh 6 pembangun RichText menyaring teks secara transparan.
+        assert_eq!(
+            pixel_text(lora_formula, 12.0, color::GOLD).text(),
+            "r·(d + k) << d·k"
+        );
+        assert_eq!(
+            vt_text(bpe_emoji_vs, 20.0, color::CREAM).text(),
+            "\"[Emoji Api+Penyihir]\""
+        );
+        assert_eq!(
+            readable_text(lora_formula, 16.0, color::CREAM).text(),
+            "r·(d + k) << d·k"
+        );
+        assert_eq!(
+            retro_text(bpe_emoji_vs, 20.0, color::CREAM).text(),
+            "\"[Emoji Api+Penyihir]\""
+        );
+        assert_eq!(
+            body_text(lora_formula, 16.0, color::CREAM).text(),
+            "r·(d + k) << d·k"
+        );
+        assert_eq!(
+            mono_text(bpe_emoji_vs, 14.0, color::CYAN).text(),
+            "\"[Emoji Api+Penyihir]\""
+        );
+
+        // Pastikan 100% karakter keluaran sanitizer tercakup oleh epaint di semua keluarga font.
+        let ctx = Context::default();
+        for mode in [ReadingFont::Comfortable, ReadingFont::Retro] {
+            install_theme_with_font(&ctx, mode);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.ctx().fonts_mut(|fonts| {
+                    for family in [
+                        FontFamily::Name(FONT_PIXEL.into()),
+                        FontFamily::Name(FONT_VT.into()),
+                        FontFamily::Name(FONT_READABLE.into()),
+                        FontFamily::Proportional,
+                        FontFamily::Monospace,
+                    ] {
+                        let font_id = FontId::new(16.0, family.clone());
+                        for sample in [lora_clean.as_ref(), bpe_clean.as_ref()] {
+                            for ch in sample.chars() {
+                                assert!(
+                                    fonts.has_glyph(&font_id, ch),
+                                    "mode {mode:?} family {family:?} missing sanitized glyph U+{:04X} ({ch})",
+                                    ch as u32
+                                );
+                            }
+                        }
+                    }
+                });
+            });
+            out.textures_delta.clear();
+        }
+        ACTIVE_READING_FONT.store(ReadingFont::Comfortable.to_u8(), Ordering::Relaxed);
+    }
+
+    #[test]
+    fn pixel_box_cyan_and_purple_render_cleanly() {
+        let _guard = FONT_MODE_TEST_LOCK.lock().unwrap();
+        assert_eq!(PixelBox::Cyan.bg(), Color32::from_rgb(0x12, 0x1e, 0x33));
+        assert_eq!(PixelBox::Cyan.border(), color::CYAN);
+        assert_eq!(PixelBox::Purple.bg(), Color32::from_rgb(0x21, 0x15, 0x3b));
+        assert_eq!(PixelBox::Purple.border(), Color32::from_rgb(0xc0, 0x84, 0xfc));
+
+        let ctx = Context::default();
+        install_theme(&ctx);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(360.0, 780.0),
+            )),
+            ..Default::default()
+        };
+        let mut max_right = 0.0_f32;
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                pixel_box(ui, PixelBox::Cyan, |ui| {
+                    ui.label(pixel_text("MISI HARIAN", 11.0, color::CYAN));
+                    ui.label(vt_text("Selesaikan 1 kuis harian.", 19.0, color::CREAM));
+                });
+                ui.add_space(8.0);
+                pixel_box(ui, PixelBox::Purple, |ui| {
+                    ui.label(pixel_text("SAYAP GENAI & AGEN", 11.0, color::PURPLE_LIGHT));
+                    ui.label(vt_text("r·(d + k) ≪ d·k — \"🔥🧙\u{200d}♂\u{fe0f}\"", 19.0, color::CREAM));
+                });
+                max_right = ui.min_rect().right();
+            });
+        });
+        out.textures_delta.clear();
+        assert!(
+            max_right <= 360.0,
+            "Cyan/Purple PixelBox must stay inside 360dp viewport, got {max_right}"
+        );
     }
 
     #[test]
@@ -2154,6 +2949,608 @@ mod tests {
             ime_footer_rect.bottom() <= 640.0 - 300.0 - 8.0 + 1.0,
             "compact modal must clamp above IME safe_bottom, got bottom={}",
             ime_footer_rect.bottom()
+        );
+    }
+
+    #[test]
+    fn pixel_button_press_physics_and_click_glint_settle_cleanly() {
+        let _guard = FONT_MODE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = Context::default();
+        install_theme(&ctx);
+
+        let make_input = |time: f64, events: Vec<egui::Event>| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(360.0, 780.0),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+
+        let mut btn_rect = egui::Rect::NOTHING;
+        let mut btn_id = egui::Id::NULL;
+        let mut out = ctx.run_ui(make_input(1.0, vec![]), |ui| {
+            motion::store_frame_ctx(
+                ui.ctx(),
+                motion::FrameMotionCtx {
+                    now: 1.0,
+                    quality: motion::MotionQuality::Balanced,
+                    ..Default::default()
+                },
+            );
+            egui::CentralPanel::default().show(ui, |ui| {
+                let r = pixel_button_full_width(ui, "Serang Monster!", color::GREEN_DARK, color::CREAM);
+                btn_rect = r.rect;
+                btn_id = r.id;
+            });
+            motion::flush_schedule(ui.ctx());
+        });
+        out.textures_delta.clear();
+
+        // Bayangan 3D bawah (`shadow_y = 3.0`) + tinggi wajah `>= TOUCH_MIN (48.0)` -> `>= 51.0`.
+        assert!(
+            btn_rect.height() >= TOUCH_MIN + 3.0 - 0.1,
+            "shadowed button must reserve 3dp bottom ledge over TOUCH_MIN, got {}",
+            btn_rect.height()
+        );
+        assert!(btn_rect.right() <= 360.0);
+
+        // Tekan lalu lepas untuk memicu klik + sapuan kilau 160 ms.
+        let center = btn_rect.center();
+        let press_events = vec![
+            egui::Event::PointerMoved(center),
+            egui::Event::PointerButton {
+                pos: center,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        let mut out = ctx.run_ui(make_input(1.05, press_events), |ui| {
+            motion::store_frame_ctx(
+                ui.ctx(),
+                motion::FrameMotionCtx {
+                    now: 1.05,
+                    quality: motion::MotionQuality::Balanced,
+                    ..Default::default()
+                },
+            );
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = pixel_button_full_width(ui, "Serang Monster!", color::GREEN_DARK, color::CREAM);
+            });
+            motion::flush_schedule(ui.ctx());
+        });
+        out.textures_delta.clear();
+
+        let release_events = vec![
+            egui::Event::PointerMoved(center),
+            egui::Event::PointerButton {
+                pos: center,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        let mut clicked = false;
+        let mut out = ctx.run_ui(make_input(1.10, release_events), |ui| {
+            motion::store_frame_ctx(
+                ui.ctx(),
+                motion::FrameMotionCtx {
+                    now: 1.10,
+                    quality: motion::MotionQuality::Balanced,
+                    ..Default::default()
+                },
+            );
+            egui::CentralPanel::default().show(ui, |ui| {
+                clicked = pixel_button_full_width(
+                    ui,
+                    "Serang Monster!",
+                    color::GREEN_DARK,
+                    color::CREAM,
+                )
+                .clicked();
+            });
+            motion::flush_schedule(ui.ctx());
+        });
+        out.textures_delta.clear();
+        assert!(clicked, "pointer press+release on button center must trigger click");
+
+        let glint_id = btn_id
+            .with("px_glint")
+            .with("Serang Monster!")
+            .with(None::<u8>);
+        let glint_stored = ctx.data(|d| d.get_temp::<f64>(glint_id));
+        assert!(glint_stored.is_some(), "click in Balanced mode must arm 160ms glint");
+
+        // Tombol berbeda label atau ikon pada slot ID sama tidak boleh mewarisi kilau klik.
+        let swapped_label_id = btn_id
+            .with("px_glint")
+            .with("Lupa · Kotak 1 (1h)")
+            .with(None::<u8>);
+        let swapped_icon_id = btn_id
+            .with("px_glint")
+            .with("Serang Monster!")
+            .with(Some(UiIcon::Sword as u8));
+        assert!(
+            ctx.data(|d| d.get_temp::<f64>(swapped_label_id)).is_none(),
+            "different button label must never inherit previous click glint"
+        );
+        assert!(
+            ctx.data(|d| d.get_temp::<f64>(swapped_icon_id)).is_none(),
+            "different button icon must never inherit previous click glint"
+        );
+
+        // Majukan frame bertahap > 160 ms (+ durasi press 75 ms + 1 settle pass egui):
+        // kilau harus hilang dan berhenti repaint total (`Duration::MAX`).
+        let mut last_repaint = std::time::Duration::ZERO;
+        for step in 1..=14 {
+            let t = 1.10 + step as f64 * 0.025;
+            let mut out = ctx.run_ui(make_input(t, vec![]), |ui| {
+                motion::store_frame_ctx(
+                    ui.ctx(),
+                    motion::FrameMotionCtx {
+                        now: t,
+                        quality: motion::MotionQuality::Balanced,
+                        ..Default::default()
+                    },
+                );
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = pixel_button_full_width(
+                        ui,
+                        "Serang Monster!",
+                        color::GREEN_DARK,
+                        color::CREAM,
+                    );
+                });
+                motion::flush_schedule(ui.ctx());
+            });
+            out.textures_delta.clear();
+            last_repaint = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        assert!(
+            ctx.data(|d| d.get_temp::<f64>(glint_id)).is_none(),
+            "click glint must clear cleanly after 160ms"
+        );
+        assert_eq!(
+            last_repaint,
+            std::time::Duration::MAX,
+            "settled pixel button must not request unnecessary repaints"
+        );
+    }
+
+    #[test]
+    fn animated_bars_snap_first_frame_and_handle_damage_trail_gain_glint_and_minimal() {
+        let _guard = FONT_MODE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = Context::default();
+        install_theme(&ctx);
+
+        let make_input = |time: f64| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(360.0, 640.0),
+            )),
+            time: Some(time),
+            ..Default::default()
+        };
+
+        // Warmup 2 frame agar layout CentralPanel egui tenang sebelum bar pertama muncul.
+        for i in 0..2 {
+            let mut warm = ctx.run_ui(make_input(0.5 + i as f64 * 0.05), |ui| {
+                egui::CentralPanel::default().show(ui, |_ui| {});
+            });
+            warm.textures_delta.clear();
+        }
+
+        // Frame pertama bar muncul: semua varian bar harus langsung snap ke target tanpa repaint aktif.
+        let mut out = ctx.run_ui(make_input(1.0), |ui| {
+            motion::store_frame_ctx(
+                ui.ctx(),
+                motion::FrameMotionCtx {
+                    now: 1.0,
+                    quality: motion::MotionQuality::Balanced,
+                    ..Default::default()
+                },
+            );
+            egui::CentralPanel::default().show(ui, |ui| {
+                colored_bar(ui, 0.4, color::GREEN, "2/5 kartu");
+                colored_bar_with_id(ui, "xp_test", 0.3, color::GREEN, "30/100 XP");
+                hp_bar_animated(ui, "hp_test", 1.0, color::RED, "HP 100/100");
+            });
+            motion::flush_schedule(ui.ctx());
+        });
+        out.textures_delta.clear();
+        assert_eq!(
+            out.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+            std::time::Duration::MAX,
+            "first frame of bars must snap straight to target without lag or repaint"
+        );
+
+        // Frame 2: HP turun 1.0 -> 0.5 (jejak kerusakan), XP naik 0.3 -> 0.7 (kilau kenaikan),
+        // dan `colored_bar` berganti label ("2/5 kartu" -> "4/5 kartu") tetap stabil ID-nya.
+        let mut out = ctx.run_ui(make_input(1.05), |ui| {
+            motion::store_frame_ctx(
+                ui.ctx(),
+                motion::FrameMotionCtx {
+                    now: 1.05,
+                    quality: motion::MotionQuality::Balanced,
+                    ..Default::default()
+                },
+            );
+            egui::CentralPanel::default().show(ui, |ui| {
+                colored_bar(ui, 0.8, color::GREEN, "4/5 kartu");
+                colored_bar_with_id(ui, "xp_test", 0.7, color::GREEN, "70/100 XP");
+                hp_bar_animated(ui, "hp_test", 0.5, color::RED, "HP 50/100");
+            });
+            motion::flush_schedule(ui.ctx());
+        });
+        out.textures_delta.clear();
+        assert!(
+            out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+                < std::time::Duration::from_millis(50),
+            "changing bars in Balanced mode must animate smoothly"
+        );
+
+        // Setelah > 0.60 dtk (+ 1 settle pass egui): semua animasi trail & kilau selesai total -> idle 0%.
+        let mut settled_delay = std::time::Duration::ZERO;
+        for t in [1.80, 1.85] {
+            let mut out = ctx.run_ui(make_input(t), |ui| {
+                motion::store_frame_ctx(
+                    ui.ctx(),
+                    motion::FrameMotionCtx {
+                        now: t,
+                        quality: motion::MotionQuality::Balanced,
+                        ..Default::default()
+                    },
+                );
+                egui::CentralPanel::default().show(ui, |ui| {
+                    colored_bar(ui, 0.8, color::GREEN, "4/5 kartu");
+                    colored_bar_with_id(ui, "xp_test", 0.7, color::GREEN, "70/100 XP");
+                    hp_bar_animated(ui, "hp_test", 0.5, color::RED, "HP 50/100");
+                });
+                motion::flush_schedule(ui.ctx());
+            });
+            out.textures_delta.clear();
+            settled_delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        assert_eq!(
+            settled_delay,
+            std::time::Duration::MAX,
+            "bars must stop repainting completely once trail and glint settle"
+        );
+
+        // Mode Minimal: perubahan drastis langsung snap tanpa repaint.
+        let mut out = ctx.run_ui(make_input(2.0), |ui| {
+            motion::store_frame_ctx(
+                ui.ctx(),
+                motion::FrameMotionCtx {
+                    now: 2.0,
+                    quality: motion::MotionQuality::Minimal,
+                    ..Default::default()
+                },
+            );
+            egui::CentralPanel::default().show(ui, |ui| {
+                colored_bar(ui, 0.1, color::GREEN, "1/5 kartu");
+                colored_bar_animated(ui, "hp_test", 0.1, color::RED, "HP 10/100", true);
+            });
+            motion::flush_schedule(ui.ctx());
+        });
+        out.textures_delta.clear();
+        assert_eq!(
+            out.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+            std::time::Duration::MAX,
+            "Minimal mode must snap bar changes immediately with zero repaint"
+        );
+    }
+
+    #[test]
+    fn mobile_modal_entrance_reopen_and_impact_shake_stay_inside_viewport() {
+        let _guard = FONT_MODE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = Context::default();
+        install_theme(&ctx);
+
+        let make_input = |time: f64| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(360.0, 780.0),
+            )),
+            time: Some(time),
+            ..Default::default()
+        };
+
+        let mut open = true;
+        let mut open_top_t0 = 0.0_f32;
+        let mut open_top_settled = 0.0_f32;
+        let mut shaken_left = 0.0_f32;
+        let mut shaken_right = 0.0_f32;
+        let mut rest_left = 0.0_f32;
+
+        // t = 2.00: baru terbuka (bukan frame t=0), mulai slide-up +18 dp.
+        let mut out = ctx.run_ui(make_input(2.00), |ui| {
+            motion::store_frame_ctx(
+                ui.ctx(),
+                motion::FrameMotionCtx {
+                    now: 2.00,
+                    quality: motion::MotionQuality::Balanced,
+                    ..Default::default()
+                },
+            );
+            show_compact_mobile_modal_with_footer(
+                ui.ctx(),
+                "test_modal_anim",
+                "PERTARUNGAN",
+                28.0,
+                20.0,
+                360.0,
+                &mut open,
+                |ui| {
+                    open_top_t0 = ui.min_rect().top();
+                    ui.label("Konten");
+                },
+                |ui| {
+                    let _ = pixel_button_full_width(ui, "OK", color::GREEN_DARK, color::CREAM);
+                },
+            );
+            motion::flush_schedule(ui.ctx());
+        });
+        out.textures_delta.clear();
+
+        // t = 2.25: selesai 0.20 dtk -> posisi tenang persis + nol repaint aktif.
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(make_input(2.25), |ui| {
+                motion::store_frame_ctx(
+                    ui.ctx(),
+                    motion::FrameMotionCtx {
+                        now: 2.25,
+                        quality: motion::MotionQuality::Balanced,
+                        ..Default::default()
+                    },
+                );
+                show_compact_mobile_modal_with_footer(
+                    ui.ctx(),
+                    "test_modal_anim",
+                    "PERTARUNGAN",
+                    28.0,
+                    20.0,
+                    360.0,
+                    &mut open,
+                    |ui| {
+                        open_top_settled = ui.min_rect().top();
+                        rest_left = ui.max_rect().left();
+                        ui.label("Konten");
+                    },
+                    |ui| {
+                        let _ = pixel_button_full_width(ui, "OK", color::GREEN_DARK, color::CREAM);
+                    },
+                );
+                motion::flush_schedule(ui.ctx());
+            });
+            out.textures_delta.clear();
+        }
+        assert!(
+            open_top_t0 > open_top_settled + 10.0,
+            "modal should slide upward from below during 200ms entrance (t0={open_top_t0}, settled={open_top_settled})"
+        );
+
+        // t = 2.30 dengan impact shake +6.0 dp -> bergeser horizontal tetapi tetap di dalam 360 dp.
+        let mut out = ctx.run_ui(make_input(2.30), |ui| {
+            motion::store_frame_ctx(
+                ui.ctx(),
+                motion::FrameMotionCtx {
+                    now: 2.30,
+                    quality: motion::MotionQuality::Balanced,
+                    active_shake_x: 6.0,
+                    ..Default::default()
+                },
+            );
+            show_compact_mobile_modal_with_footer(
+                ui.ctx(),
+                "test_modal_anim",
+                "PERTARUNGAN",
+                28.0,
+                20.0,
+                360.0,
+                &mut open,
+                |ui| {
+                    shaken_left = ui.max_rect().left();
+                    shaken_right = ui.max_rect().right();
+                    ui.label("Konten");
+                },
+                |ui| {
+                    let _ = pixel_button_full_width(ui, "OK", color::GREEN_DARK, color::CREAM);
+                },
+            );
+            motion::flush_schedule(ui.ctx());
+        });
+        out.textures_delta.clear();
+        assert!(
+            shaken_left > rest_left,
+            "active_shake_x should shift modal horizontally (rest={rest_left}, shaken={shaken_left})"
+        );
+        assert!(
+            shaken_right <= 360.0,
+            "shaken modal must remain clamped inside 360dp viewport, got right={shaken_right}"
+        );
+
+        // Tutup 1 frame (tanpa memanggil modal), lalu buka lagi -> deteksi pass reset animasi.
+        let mut out = ctx.run_ui(make_input(2.40), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.label("Modal tertutup");
+            });
+        });
+        out.textures_delta.clear();
+
+        let mut reopened_top = 0.0_f32;
+        let mut out = ctx.run_ui(make_input(3.00), |ui| {
+            motion::store_frame_ctx(
+                ui.ctx(),
+                motion::FrameMotionCtx {
+                    now: 3.00,
+                    quality: motion::MotionQuality::Balanced,
+                    ..Default::default()
+                },
+            );
+            show_compact_mobile_modal_with_footer(
+                ui.ctx(),
+                "test_modal_anim",
+                "PERTARUNGAN",
+                28.0,
+                20.0,
+                360.0,
+                &mut open,
+                |ui| {
+                    reopened_top = ui.min_rect().top();
+                    ui.label("Konten");
+                },
+                |ui| {
+                    let _ = pixel_button_full_width(ui, "OK", color::GREEN_DARK, color::CREAM);
+                },
+            );
+            motion::flush_schedule(ui.ctx());
+        });
+        out.textures_delta.clear();
+        assert!(
+            reopened_top > open_top_settled + 10.0,
+            "reopening modal after a closed frame must restart entrance animation (reopened={reopened_top}, settled={open_top_settled})"
+        );
+    }
+
+    #[test]
+    fn pixel_slider_drag_glow_stays_within_bounds_and_settles() {
+        let _guard = FONT_MODE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = Context::default();
+        install_theme(&ctx);
+
+        let make_input = |time: f64, events: Vec<egui::Event>| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(360.0, 780.0),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+
+        let mut val = 0.5_f64;
+        let mut slider_rect = egui::Rect::NOTHING;
+        for i in 0..2 {
+            let mut out = ctx.run_ui(make_input(0.5 + i as f64 * 0.05, vec![]), |ui| {
+                motion::store_frame_ctx(
+                    ui.ctx(),
+                    motion::FrameMotionCtx {
+                        now: 0.5 + i as f64 * 0.05,
+                        quality: motion::MotionQuality::Balanced,
+                        ..Default::default()
+                    },
+                );
+                egui::CentralPanel::default().show(ui, |ui| {
+                    slider_rect = pixel_slider(ui, &mut val, 0.0..=1.0, Some(0.05)).rect;
+                });
+                motion::flush_schedule(ui.ctx());
+            });
+            out.textures_delta.clear();
+        }
+        assert!(slider_rect.right() <= 360.0);
+
+        // Tekan lalu seret kenop ke kanan untuk mengaktifkan halo cyan-emas 2 px.
+        let start_pos = slider_rect.center();
+        let drag_pos = egui::pos2(
+            slider_rect.left() + slider_rect.width() * 0.8,
+            slider_rect.center().y,
+        );
+        let press_events = vec![
+            egui::Event::PointerMoved(start_pos),
+            egui::Event::PointerButton {
+                pos: start_pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        let mut out = ctx.run_ui(make_input(1.0, press_events), |ui| {
+            motion::store_frame_ctx(
+                ui.ctx(),
+                motion::FrameMotionCtx {
+                    now: 1.0,
+                    quality: motion::MotionQuality::Balanced,
+                    ..Default::default()
+                },
+            );
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = pixel_slider(ui, &mut val, 0.0..=1.0, Some(0.05));
+            });
+            motion::flush_schedule(ui.ctx());
+        });
+        out.textures_delta.clear();
+
+        let move_events = vec![egui::Event::PointerMoved(drag_pos)];
+        let mut out = ctx.run_ui(make_input(1.02, move_events), |ui| {
+            motion::store_frame_ctx(
+                ui.ctx(),
+                motion::FrameMotionCtx {
+                    now: 1.02,
+                    quality: motion::MotionQuality::Balanced,
+                    ..Default::default()
+                },
+            );
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = pixel_slider(ui, &mut val, 0.0..=1.0, Some(0.05));
+            });
+            motion::flush_schedule(ui.ctx());
+        });
+        out.textures_delta.clear();
+        assert!(val > 0.65, "dragging slider right should increase value, got {val}");
+
+        // Lepas & majukan frame bertahap -> halo 90 ms meredup habis, 0 repaint idle.
+        let release_events = vec![
+            egui::Event::PointerMoved(drag_pos),
+            egui::Event::PointerButton {
+                pos: drag_pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        let mut out = ctx.run_ui(make_input(1.05, release_events), |ui| {
+            motion::store_frame_ctx(
+                ui.ctx(),
+                motion::FrameMotionCtx {
+                    now: 1.05,
+                    quality: motion::MotionQuality::Balanced,
+                    ..Default::default()
+                },
+            );
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = pixel_slider(ui, &mut val, 0.0..=1.0, Some(0.05));
+            });
+            motion::flush_schedule(ui.ctx());
+        });
+        out.textures_delta.clear();
+
+        let mut last_delay = std::time::Duration::ZERO;
+        for step in 1..=12 {
+            let t = 1.05 + step as f64 * 0.02;
+            let mut out = ctx.run_ui(make_input(t, vec![]), |ui| {
+                motion::store_frame_ctx(
+                    ui.ctx(),
+                    motion::FrameMotionCtx {
+                        now: t,
+                        quality: motion::MotionQuality::Balanced,
+                        ..Default::default()
+                    },
+                );
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = pixel_slider(ui, &mut val, 0.0..=1.0, Some(0.05));
+                });
+                motion::flush_schedule(ui.ctx());
+            });
+            out.textures_delta.clear();
+            last_delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        assert_eq!(
+            last_delay,
+            std::time::Duration::MAX,
+            "released slider must settle to zero idle repaints"
         );
     }
 }

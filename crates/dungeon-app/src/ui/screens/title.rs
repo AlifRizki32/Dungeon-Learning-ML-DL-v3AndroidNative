@@ -6,7 +6,12 @@
 //! dan catatan roadmap 66–88 minggu dalam `ScrollArea` ramah 360 dp.
 //! Tidak ada menu AI Mentor (dilarang di v3.0).
 
-use dungeon_core::{formulas::get_level_progress, reducer::Action};
+use dungeon_core::{
+    formulas::get_level_progress,
+    reducer::Action,
+    spellbook::get_avatar_perk,
+    state::LearningMode,
+};
 use dungeon_data::roadmap::Avatar;
 use egui::{Align, Color32, FontFamily, FontId, Layout, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2};
 
@@ -14,7 +19,8 @@ use crate::{
     app::{App, Screen},
     audio::SfxKind,
     ui::{
-        sprites::{self, UiIcon},
+        motion::{self, BurstKind},
+        sprites::{self, SpriteMotion, UiIcon},
         theme::{self, color, PixelBox, ReadingFont},
     },
 };
@@ -24,6 +30,117 @@ const MAX_PLAYER_NAME_CHARS: usize = 28;
 const DEFAULT_PLAYER_NAME: &str = "Petualang Tensor";
 /// Merah koral kontras tinggi di atas latar merah gelap `#291324`.
 const RESET_WARNING_FG: Color32 = Color32::from_rgb(255, 110, 120);
+/// Durasi lompatan perayaan avatar saat kartu kelas diketuk (0,45 detik).
+const AVATAR_HOP_SECS: f64 = 0.45;
+
+#[derive(Clone, Debug, Default)]
+struct AvatarTapAnim {
+    avatar_id: String,
+    tapped_at: f64,
+}
+
+#[inline]
+fn current_motion_time(ctx: &egui::Context, f: motion::FrameMotionCtx) -> f64 {
+    if f.now > 0.0 {
+        f.now
+    } else {
+        ctx.input(|i| i.time)
+    }
+}
+
+/// Kilau sudut piksel 16-bit + napas bingkai emas halus pada tombol CTA utama
+/// (`MULAI PETUALANGAN` / `Lanjutkan Petualangan`), tanpa menambah tinggi tata letak.
+fn paint_cta_glint(painter: &egui::Painter, btn_rect: Rect, f: motion::FrameMotionCtx) {
+    if f.quality.is_minimal() || !btn_rect.is_positive() {
+        return;
+    }
+    let face = Rect::from_min_max(
+        btn_rect.min,
+        Pos2::new(
+            (btn_rect.max.x - 2.0).max(btn_rect.min.x),
+            (btn_rect.max.y - 2.0).max(btn_rect.min.y),
+        ),
+    );
+    if face.width() < 24.0 || face.height() < 16.0 {
+        return;
+    }
+
+    let t = if f.now.is_finite() { f.now as f32 } else { 0.0 };
+    let wave = ((t * 2.6).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+    let border_a = (42.0 + wave * 110.0).round().clamp(0.0, 255.0) as u8;
+    let gold_glow = Color32::from_rgba_unmultiplied(
+        color::GOLD.r(),
+        color::GOLD.g(),
+        color::GOLD.b(),
+        border_a,
+    );
+    painter.rect_stroke(face, 0.0, Stroke::new(2.0, gold_glow), StrokeKind::Inside);
+
+    // 2 kilau bintang piksel sudut (kanan-atas & kiri-bawah) berkedip bergantian.
+    let corners = [
+        (Pos2::new(face.right() - 5.0, face.top() + 5.0), 0.0_f32),
+        (
+            Pos2::new(face.left() + 5.0, face.bottom() - 5.0),
+            std::f32::consts::PI,
+        ),
+    ];
+    for (anchor, phase) in corners {
+        let tw = ((t * 4.0 + phase).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+        let a = (95.0 + tw * 160.0).round().clamp(0.0, 255.0) as u8;
+        let sx = motion::pixel_snap(anchor.x);
+        let sy = motion::pixel_snap(anchor.y);
+        let gold = Color32::from_rgba_unmultiplied(
+            color::GOLD.r(),
+            color::GOLD.g(),
+            color::GOLD.b(),
+            a,
+        );
+        let cream = Color32::from_rgba_unmultiplied(
+            color::CREAM.r(),
+            color::CREAM.g(),
+            color::CREAM.b(),
+            a,
+        );
+        if tw > 0.48 {
+            painter.rect_filled(
+                Rect::from_center_size(Pos2::new(sx, sy), Vec2::new(6.0, 2.0)),
+                0.0,
+                gold,
+            );
+            painter.rect_filled(
+                Rect::from_center_size(Pos2::new(sx, sy), Vec2::new(2.0, 6.0)),
+                0.0,
+                gold,
+            );
+            painter.rect_filled(
+                Rect::from_center_size(Pos2::new(sx, sy), Vec2::new(2.0, 2.0)),
+                0.0,
+                cream,
+            );
+        } else {
+            painter.rect_filled(
+                Rect::from_center_size(Pos2::new(sx, sy), Vec2::new(2.0, 2.0)),
+                0.0,
+                gold,
+            );
+        }
+    }
+
+    motion::request_ambient_frame(painter.ctx());
+}
+
+/// Ringkasan satu baris Perk RPG aktif dari kelas avatar (v2.1.0).
+fn format_avatar_perk_summary(avatar_id: &str) -> String {
+    let perk = get_avatar_perk(avatar_id);
+    let detail = match perk.avatar_id {
+        "alchemist" => "1× Intip Rumus gratis per Boss",
+        "knight" => "+50% XP Ulasan Harian",
+        "ranger" => "+1 Petunjuk otomatis per Ruangan",
+        "tinker" => "+1 Ramuan Memori per Boss",
+        _ => perk.perk_description,
+    };
+    format!("Perk: {} — {}", perk.perk_name, detail)
+}
 
 /// Potong nama secara aman berdasarkan jumlah karakter Unicode (bukan byte)
 /// agar masukan emoji atau karakter multi-byte tidak pernah panic.
@@ -51,9 +168,31 @@ fn avatar_name_font() -> FontId {
     }
 }
 
+#[inline]
+fn learning_mode_colors(mode: LearningMode, active: bool) -> (Color32, Color32) {
+    if !active {
+        return (color::DUNGEON, color::CREAM);
+    }
+    match mode {
+        LearningMode::Beginner => (color::GREEN, color::ABYSS),
+        LearningMode::Standard => (color::CYAN, color::ABYSS),
+        LearningMode::Expert => (color::GOLD, color::ABYSS),
+    }
+}
+
+#[inline]
+fn learning_mode_compact_hint(mode: LearningMode) -> &'static str {
+    match mode {
+        LearningMode::Beginner => "Pemula: bahasa sederhana, analogi & arti simbol terbuka.",
+        LearningMode::Standard => "Standar: alur seimbang + chip Dekoder Simbol siap ketuk.",
+        LearningMode::Expert => "Ringkas: intisari padat, nuansa produksi & lompat cepat.",
+    }
+}
+
 pub fn show_title(app: &mut App, ui: &mut Ui) {
     let safe_top = app.safe_top_dp().max(theme::SAFE_TOP);
     let safe_bottom = app.safe_bottom_dp().max(theme::SAFE_BOTTOM);
+    let f = motion::frame_ctx(ui.ctx());
 
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
@@ -67,19 +206,29 @@ pub fn show_title(app: &mut App, ui: &mut Ui) {
                 .show(ui, |ui| {
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
                         ui.set_min_width(ui.available_width());
-                        ui.add_space(safe_top + 2.0);
+                        ui.add_space(if app.state.has_started {
+                            safe_top + 2.0
+                        } else {
+                            safe_top
+                        });
 
                         // Jika progres tersimpan sudah ada, tampilkan banner
                         // "Lanjutkan Petualangan" di bagian paling atas agar langsung
                         // terlihat di layar 360 dp tanpa perlu menggulir.
                         if app.state.has_started {
-                            saved_progress_banner(app, ui);
+                            saved_progress_banner(app, ui, f);
                             ui.add_space(10.0);
                         }
 
-                        // Kartu hero crest & judul terpusat bergaya v2 (`v2_01_title.png`).
-                        ui.vertical_centered(|ui| {
-                            let crest_size = if app.state.has_started { 58.0 } else { 64.0 };
+                        // Kartu hero crest & judul terpusat bergaya v2 (`v2_01_title.png`)
+                        // diapit sepasang obor dinding dungeon 16-bit simetris.
+                        let col_left = ui.max_rect().left();
+                        let col_right = ui.max_rect().right();
+                        let header_resp = ui.vertical_centered(|ui| {
+                            if !app.state.has_started {
+                                ui.spacing_mut().item_spacing.y = 3.0;
+                            }
+                            let crest_size = if app.state.has_started { 56.0 } else { 42.0 };
                             let (rect, _) = ui.allocate_exact_size(
                                 Vec2::splat(crest_size),
                                 egui::Sense::hover(),
@@ -93,45 +242,86 @@ pub fn show_title(app: &mut App, ui: &mut Ui) {
                             );
                             sprites::draw(
                                 ui.painter(),
-                                rect.shrink(10.0),
+                                rect.shrink(if app.state.has_started { 9.0 } else { 7.0 }),
                                 &sprites::SWORD,
                                 color::CREAM,
                             );
 
-                            ui.add_space(6.0);
+                            ui.add_space(if app.state.has_started { 4.0 } else { 2.0 });
                             ui.add(
                                 egui::Label::new(theme::pixel_text(
-                                    "PETUALANGAN RPG KURIKULUM 28 TOPIK",
+                                    "PETUALANGAN RPG ML & DL",
                                     8.5,
                                     color::GREEN,
                                 ))
                                 .wrap(),
                             );
-                            ui.add_space(3.0);
-                            ui.label(theme::pixel_text("DUNGEON", 22.0, color::GREEN));
-                            ui.label(theme::pixel_text("BELAJAR", 14.5, color::CREAM));
-                            ui.label(theme::pixel_text("ML & DL", 18.5, color::GOLD));
-                            ui.add_space(4.0);
-                            ui.add(
-                                egui::Label::new(theme::vt_text(
-                                    "RPG belajar Machine Learning & Deep Learning — 28 topik, 6 lantai, 5 boss.",
-                                    18.0,
-                                    color::MUTED,
-                                ))
-                                .wrap(),
-                            );
+                            if app.state.has_started {
+                                ui.add_space(2.0);
+                                ui.label(theme::pixel_text("DUNGEON", 21.0, color::GREEN));
+                                ui.label(theme::pixel_text("BELAJAR", 14.0, color::CREAM));
+                                ui.label(theme::pixel_text("ML & DL", 18.0, color::GOLD));
+                                ui.add_space(3.0);
+                                ui.add(
+                                    egui::Label::new(theme::vt_text(
+                                        "28 topik inti + 6 DLC GenAI, 6 lantai inti + Sayap Ekspansi.",
+                                        17.5,
+                                        color::MUTED,
+                                    ))
+                                    .wrap(),
+                                );
+                            } else {
+                                ui.label(theme::pixel_text("DUNGEON", 18.0, color::GREEN));
+                                let mut sub_logo = egui::text::LayoutJob::default();
+                                sub_logo.append(
+                                    "BELAJAR ",
+                                    0.0,
+                                    egui::TextFormat::simple(
+                                        FontId::new(
+                                            13.0,
+                                            FontFamily::Name(theme::FONT_PIXEL.into()),
+                                        ),
+                                        color::CREAM,
+                                    ),
+                                );
+                                sub_logo.append(
+                                    "ML & DL",
+                                    0.0,
+                                    egui::TextFormat::simple(
+                                        FontId::new(
+                                            13.0,
+                                            FontFamily::Name(theme::FONT_PIXEL.into()),
+                                        ),
+                                        color::GOLD,
+                                    ),
+                                );
+                                ui.label(sub_logo);
+                                ui.add(
+                                    egui::Label::new(theme::vt_text(
+                                        "28 topik inti + 6 DLC GenAI · 6 lantai + Sayap Ekspansi.",
+                                        16.0,
+                                        color::MUTED,
+                                    ))
+                                    .wrap(),
+                                );
+                            }
                         });
-                        ui.add_space(8.0);
+                        let header_rect = Rect::from_min_max(
+                            Pos2::new(col_left, header_resp.response.rect.top()),
+                            Pos2::new(col_right, header_resp.response.rect.bottom()),
+                        );
+                        motion::paint_dungeon_torches(ui.painter(), header_rect, f);
+                        ui.add_space(if app.state.has_started { 6.0 } else { 4.0 });
 
                         if !app.state.has_started {
-                            new_adventure_form(app, ui);
+                            new_adventure_form(app, ui, f);
                             ui.add_space(10.0);
                         }
 
                         ui.vertical_centered(|ui| {
                             ui.add(
                                 egui::Label::new(theme::vt_text(
-                                    "Peta roadmap: 66–88 minggu efektif (2–4 jam/minggu).",
+                                    "Peta roadmap inti: 66–88 minggu efektif (2–4 jam/minggu) + Sayap GenAI opsional.",
                                     17.5,
                                     color::MUTED,
                                 ))
@@ -154,9 +344,23 @@ pub fn show_title(app: &mut App, ui: &mut Ui) {
 
 /// Banner progres tersimpan di puncak layar judul dengan tombol lanjut ≥ 48 dp
 /// dan konfirmasi 2 langkah sebelum menghapus progres lama.
-fn saved_progress_banner(app: &mut App, ui: &mut Ui) {
+fn saved_progress_banner(app: &mut App, ui: &mut Ui, f: motion::FrameMotionCtx) {
     let level = get_level_progress(app.state.xp);
-    let rooms_done = app.state.completed_rooms.len();
+    let core_rooms_done = dungeon_data::roadmap::all_topics()
+        .iter()
+        .filter(|t| app.state.completed_rooms.iter().any(|r| r == &t.id))
+        .count();
+    let dlc_rooms_done = dungeon_data::roadmap::dlc_floor()
+        .topics
+        .iter()
+        .filter(|t| app.state.completed_rooms.iter().any(|r| r == &t.id))
+        .count();
+    let rooms_label = if dlc_rooms_done > 0 {
+        format!("{core_rooms_done}/28 inti · {dlc_rooms_done}/6 DLC selesai")
+    } else {
+        format!("{core_rooms_done}/28 ruangan inti selesai")
+    };
+    let perk_summary = format_avatar_perk_summary(&app.state.avatar_id);
     let confirm_id = ui.make_persistent_id("title_confirm_reset");
     let mut confirming_reset = ui
         .ctx()
@@ -177,7 +381,13 @@ fn saved_progress_banner(app: &mut App, ui: &mut Ui) {
                 Stroke::new(2.0, color::GOLD),
                 StrokeKind::Inside,
             );
-            sprites::draw_avatar(ui.painter(), rect.shrink(6.0), &app.state.avatar_id);
+            sprites::draw_avatar_animated(
+                ui.painter(),
+                rect.shrink(5.0),
+                &app.state.avatar_id,
+                SpriteMotion::IdleBob { phase: 0.0 },
+                f,
+            );
 
             ui.vertical(|ui| {
                 ui.set_max_width(ui.available_width());
@@ -194,26 +404,24 @@ fn saved_progress_banner(app: &mut App, ui: &mut Ui) {
                     .wrap(),
                 );
                 ui.add(
-                    egui::Label::new(theme::vt_text(
-                        &format!("{rooms_done}/28 ruangan selesai"),
-                        18.5,
-                        color::GREEN,
-                    ))
-                    .wrap(),
+                    egui::Label::new(theme::vt_text(&rooms_label, 18.0, color::GREEN)).wrap(),
+                );
+                ui.add(
+                    egui::Label::new(theme::vt_text(&perk_summary, 17.0, color::CYAN)).wrap(),
                 );
             });
         });
 
         ui.add_space(10.0);
-        if theme::pixel_icon_button_full_width(
+        let continue_resp = theme::pixel_icon_button_full_width(
             ui,
             UiIcon::Play,
             "Lanjutkan Petualangan",
             color::GREEN_DARK,
             color::CREAM,
-        )
-        .clicked()
-        {
+        );
+        paint_cta_glint(ui.painter(), continue_resp.rect, f);
+        if continue_resp.clicked() {
             app.play_sfx(SfxKind::Click);
             app.apply(Action::ContinueAdventure);
             app.screen = Screen::Dungeon;
@@ -289,9 +497,15 @@ fn saved_progress_banner(app: &mut App, ui: &mut Ui) {
 }
 
 /// Gambar satu kartu kelas avatar pada grid 2×2 (lebar penuh kolom, tinggi seragam ≥ 48 dp).
-fn render_avatar_card(ui: &mut Ui, avatar: &Avatar, selected: bool) -> egui::Response {
+fn render_avatar_card(
+    ui: &mut Ui,
+    avatar: &Avatar,
+    selected: bool,
+    f: motion::FrameMotionCtx,
+    hopping: bool,
+) -> egui::Response {
     let w = ui.available_width().max(theme::TOUCH_MIN);
-    let card_h = 78.0;
+    let card_h = 58.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, card_h), egui::Sense::click());
 
     if ui.is_rect_visible(rect) {
@@ -330,8 +544,8 @@ fn render_avatar_card(ui: &mut Ui, avatar: &Avatar, selected: bool) -> egui::Res
         );
 
         let sprite_box = Rect::from_center_size(
-            Pos2::new(rect.center().x, rect.top() + 25.0),
-            Vec2::splat(36.0),
+            Pos2::new(rect.center().x, rect.top() + 19.0),
+            Vec2::splat(28.0),
         );
         painter.rect_filled(sprite_box, 0.0, color::ABYSS);
         painter.rect_stroke(
@@ -340,12 +554,30 @@ fn render_avatar_card(ui: &mut Ui, avatar: &Avatar, selected: bool) -> egui::Res
             Stroke::new(1.5, if selected { color::GOLD } else { accent }),
             StrokeKind::Inside,
         );
-        sprites::draw_avatar(&painter, sprite_box.shrink(4.0), &avatar.id);
+        if hopping && !f.quality.is_minimal() {
+            sprites::draw_avatar_animated(
+                &painter,
+                sprite_box.shrink(3.0),
+                &avatar.id,
+                SpriteMotion::CelebrateHop { phase: 0.0 },
+                f,
+            );
+        } else if selected {
+            sprites::draw_avatar_animated(
+                &painter,
+                sprite_box.shrink(3.5),
+                &avatar.id,
+                SpriteMotion::IdleBob { phase: 0.0 },
+                f,
+            );
+        } else {
+            sprites::draw_avatar(&painter, sprite_box.shrink(3.5), &avatar.id);
+        }
 
         if selected {
             let check_rect = Rect::from_min_size(
-                Pos2::new(rect.right() - 17.0, rect.top() + 5.0),
-                Vec2::splat(11.0),
+                Pos2::new(rect.right() - 15.0, rect.top() + 4.0),
+                Vec2::splat(10.0),
             );
             sprites::draw_ui_icon(&painter, check_rect, UiIcon::Check, color::GOLD);
         }
@@ -359,21 +591,56 @@ fn render_avatar_card(ui: &mut Ui, avatar: &Avatar, selected: bool) -> egui::Res
             max_text_w,
         );
         let text_x = (rect.center().x - galley.size().x * 0.5).max(rect.left() + 5.0);
-        let text_y = rect.top() + 48.0;
+        let text_y = rect.top() + 36.0;
         painter.galley(Pos2::new(text_x, text_y), galley, name_color);
     }
 
     resp
 }
 
-/// Formulir petualangan baru: nama + pilih avatar (grid 2×2) + mulai.
-fn new_adventure_form(app: &mut App, ui: &mut Ui) {
+/// Formulir petualangan baru: nama + pilih avatar (grid 2×2) + perk aktif + gaya belajar + mulai.
+fn new_adventure_form(app: &mut App, ui: &mut Ui, f: motion::FrameMotionCtx) {
+    let now = current_motion_time(ui.ctx(), f);
+    let tap_anim_id = ui.make_persistent_id("title_avatar_tap_anim");
+    let hopping_avatar: Option<String> = if f.quality.is_minimal() {
+        ui.ctx().data_mut(|d| d.remove_temp::<AvatarTapAnim>(tap_anim_id));
+        None
+    } else {
+        match ui.ctx().data(|d| d.get_temp::<AvatarTapAnim>(tap_anim_id)) {
+            Some(anim) => {
+                let elapsed = now - anim.tapped_at;
+                if (0.0..AVATAR_HOP_SECS).contains(&elapsed) {
+                    motion::request_active_frame(ui.ctx());
+                    Some(anim.avatar_id)
+                } else {
+                    ui.ctx().data_mut(|d| d.remove_temp::<AvatarTapAnim>(tap_anim_id));
+                    None
+                }
+            }
+            None => None,
+        }
+    };
+
     theme::pixel_box(ui, PixelBox::Normal, |ui| {
         ui.set_min_width(ui.available_width());
-        ui.add(
-            egui::Label::new(theme::pixel_text("1. NAMA PETUALANG", 10.0, color::GOLD)).wrap(),
-        );
-        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing.y = 4.0;
+
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::Label::new(theme::pixel_text("1. NAMA PETUALANG", 9.5, color::GOLD)).wrap(),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(theme::vt_text(
+                    &format!(
+                        "{}/{}",
+                        app.title_name.chars().count(),
+                        MAX_PLAYER_NAME_CHARS
+                    ),
+                    15.5,
+                    color::MUTED,
+                ));
+            });
+        });
 
         let mut name = app.title_name.clone();
         let resp = ui.add(
@@ -383,82 +650,142 @@ fn new_adventure_form(app: &mut App, ui: &mut Ui) {
                 .char_limit(MAX_PLAYER_NAME_CHARS)
                 .desired_width(ui.available_width())
                 .min_size(egui::vec2(ui.available_width(), theme::TOUCH_MIN))
-                .margin(egui::Margin::symmetric(10, 12))
+                .margin(egui::Margin::symmetric(10, 8))
                 .hint_text(DEFAULT_PLAYER_NAME),
         );
         if resp.changed() {
             clamp_player_name(&mut name);
             app.title_name = name;
         }
-        ui.add_space(1.0);
-        ui.label(theme::vt_text(
-            &format!(
-                "{}/{} karakter",
-                app.title_name.chars().count(),
-                MAX_PLAYER_NAME_CHARS
-            ),
-            16.5,
-            color::MUTED,
-        ));
 
-        ui.add_space(6.0);
+        ui.add_space(2.0);
         ui.add(
-            egui::Label::new(theme::pixel_text("2. PILIH KELAS AVATAR", 10.0, color::GOLD)).wrap(),
+            egui::Label::new(theme::pixel_text("2. PILIH KELAS AVATAR", 9.5, color::GOLD)).wrap(),
         );
-        ui.add_space(4.0);
 
         let avatars = &dungeon_data::roadmap::roadmap().avatars;
-        let mut chosen_avatar: Option<String> = None;
+        let mut chosen_avatar: Option<(String, Pos2)> = None;
         let rows: Vec<&[Avatar]> = avatars.chunks(2).collect();
-        for (row_idx, pair) in rows.iter().enumerate() {
-            ui.spacing_mut().item_spacing.x = 8.0;
+        for pair in &rows {
+            ui.spacing_mut().item_spacing.x = 6.0;
             ui.columns(2, |cols| {
                 for (col_idx, av) in pair.iter().enumerate() {
                     let selected = app.title_avatar == av.id;
-                    if render_avatar_card(&mut cols[col_idx], av, selected).clicked() {
-                        chosen_avatar = Some(av.id.clone());
+                    let hopping = hopping_avatar.as_deref() == Some(av.id.as_str());
+                    let card_resp = render_avatar_card(&mut cols[col_idx], av, selected, f, hopping);
+                    if card_resp.clicked() {
+                        chosen_avatar = Some((av.id.clone(), card_resp.rect.center()));
                     }
                 }
             });
-            if row_idx + 1 < rows.len() {
-                ui.add_space(6.0);
+        }
+        if let Some((av_id, burst_center)) = chosen_avatar {
+            app.play_sfx(SfxKind::Click);
+            app.title_avatar = av_id.clone();
+            if !f.quality.is_minimal() {
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(
+                        tap_anim_id,
+                        AvatarTapAnim {
+                            avatar_id: av_id,
+                            tapped_at: now,
+                        },
+                    );
+                });
+                app.motion
+                    .trigger_burst(BurstKind::CorrectSpark, Some(burst_center));
+                motion::request_active_frame(ui.ctx());
             }
         }
-        if let Some(av_id) = chosen_avatar {
-            app.play_sfx(SfxKind::Click);
-            app.title_avatar = av_id;
-        }
 
-        ui.add_space(6.0);
-        // Ringkasan nama + peran avatar terpilih dalam kotak gelap.
+        // Ringkasan nama + peran + Perk RPG aktif avatar terpilih dalam kotak gelap.
         if let Some(av) = avatars.iter().find(|a| a.id == app.title_avatar) {
+            let perk_summary = format_avatar_perk_summary(&av.id);
             egui::Frame::default()
                 .fill(color::PANEL_DARK)
                 .stroke(Stroke::new(1.5, color::GOLD_DARK))
-                .inner_margin(egui::Margin::symmetric(10, 6))
+                .inner_margin(egui::Margin::symmetric(8, 4))
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 1.0;
                     ui.add(
                         egui::Label::new(theme::vt_text(
                             &format!("{} — {}", av.name, av.role),
-                            17.5,
+                            16.0,
                             color::GOLD,
                         ))
                         .wrap(),
                     );
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        sprites::paint_ui_icon(ui, UiIcon::Sparkle, 12.0, color::CYAN);
+                        ui.add(
+                            egui::Label::new(theme::vt_text(&perk_summary, 15.5, color::CYAN))
+                                .wrap(),
+                        );
+                    });
                 });
         }
 
-        ui.add_space(8.0);
-        if theme::pixel_icon_button_full_width(
+        ui.add_space(2.0);
+        ui.add(
+            egui::Label::new(theme::pixel_text("3. GAYA BELAJAR", 9.5, color::GOLD)).wrap(),
+        );
+
+        let gap = 4.0_f32;
+        let col_w = ((ui.available_width() - gap * 2.0) / 3.0)
+            .floor()
+            .max(theme::TOUCH_MIN);
+        let mut chosen_mode: Option<LearningMode> = None;
+        egui::Grid::new("title_learning_mode_grid")
+            .num_columns(3)
+            .spacing([gap, 4.0])
+            .min_col_width(col_w)
+            .max_col_width(col_w)
+            .show(ui, |ui| {
+                for mode in LearningMode::ALL {
+                    ui.push_id(("title_learning_mode", mode as u8), |ui| {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(col_w, theme::TOUCH_MIN),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ui.set_width(col_w);
+                                ui.set_max_width(col_w);
+                                let active = app.state.learning_mode == mode;
+                                let (bg, fg) = learning_mode_colors(mode, active);
+                                if theme::pixel_button_full_width(ui, mode.label_id(), bg, fg)
+                                    .clicked()
+                                {
+                                    chosen_mode = Some(mode);
+                                }
+                            },
+                        );
+                    });
+                }
+                ui.end_row();
+            });
+        if let Some(mode) = chosen_mode {
+            app.set_learning_mode(mode);
+        }
+        ui.add(
+            egui::Label::new(theme::vt_text(
+                learning_mode_compact_hint(app.state.learning_mode),
+                15.5,
+                color::MUTED,
+            ))
+            .wrap(),
+        );
+
+        ui.add_space(2.0);
+        let start_resp = theme::pixel_icon_button_full_width(
             ui,
             UiIcon::Play,
             "MULAI PETUALANGAN",
             color::GREEN_DARK,
             color::CREAM,
-        )
-        .clicked()
-        {
+        );
+        paint_cta_glint(ui.painter(), start_resp.rect, f);
+        if start_resp.clicked() {
             app.play_sfx(SfxKind::Click);
             let clean_name = sanitize_player_name(&app.title_name);
             app.title_name = clean_name.clone();
@@ -503,6 +830,30 @@ mod tests {
     }
 
     #[test]
+    fn avatar_perk_summaries_cover_all_four_classes_and_legacy_aliases() {
+        assert_eq!(
+            format_avatar_perk_summary("alchemist"),
+            "Perk: Mata Grimoire — 1× Intip Rumus gratis per Boss"
+        );
+        assert_eq!(
+            format_avatar_perk_summary("knight"),
+            "Perk: Disiplin Ulasan — +50% XP Ulasan Harian"
+        );
+        assert_eq!(
+            format_avatar_perk_summary("ranger"),
+            "Perk: Radar Petunjuk — +1 Petunjuk otomatis per Ruangan"
+        );
+        assert_eq!(
+            format_avatar_perk_summary("tinker"),
+            "Perk: Kapasitor Cadangan — +1 Ramuan Memori per Boss"
+        );
+        assert_eq!(
+            format_avatar_perk_summary("data-knight"),
+            format_avatar_perk_summary("knight")
+        );
+    }
+
+    #[test]
     fn fresh_title_primary_cta_fits_above_fold_at_360x780() {
         let tmp_dir = std::env::temp_dir().join(format!(
             "dungeon_title_cta_test_{}",
@@ -512,42 +863,140 @@ mod tests {
         let mut app = App::new_with_storage(crate::storage::SaveStorage::new(tmp_dir.clone()));
         app.state.has_started = false;
         app.set_safe_insets(32.0, 24.0);
+        assert_eq!(app.state.learning_mode, LearningMode::Standard);
 
-        let ctx = egui::Context::default();
-        theme::install_theme_with_font(&ctx, ReadingFont::Comfortable);
         let raw_input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 780.0))),
             ..Default::default()
         };
 
-        let mut cta_rect = None;
-        for _ in 0..2 {
-            let mut out = ctx.run_ui(raw_input.clone(), |ui| {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::default().fill(color::ABYSS))
-                    .show(ui, |ui| {
-                        show_title(&mut app, ui);
-                    });
-            });
+        for font in [ReadingFont::Comfortable, ReadingFont::Retro] {
+            let ctx = egui::Context::default();
+            theme::install_theme_with_font(&ctx, font);
+            for mode in LearningMode::ALL {
+                app.set_learning_mode(mode);
+                let expected_hint = learning_mode_compact_hint(mode);
+                for av in &dungeon_data::roadmap::roadmap().avatars {
+                    app.title_avatar = av.id.clone();
+                    let expected_perk = get_avatar_perk(&av.id).perk_name;
+                    let mut cta_rect = None;
+                    let mut saw_perk = false;
+                    let mut saw_style_header = false;
+                    let mut saw_pemula = false;
+                    let mut saw_standar = false;
+                    let mut saw_ringkas = false;
+                    let mut saw_hint = false;
+                    let mut max_right = 0.0_f32;
+                    for _ in 0..2 {
+                        let mut out = ctx.run_ui(raw_input.clone(), |ui| {
+                            egui::CentralPanel::default()
+                                .frame(egui::Frame::default().fill(color::ABYSS))
+                                .show(ui, |ui| {
+                                    show_title(&mut app, ui);
+                                });
+                        });
+                        for clipped in &out.shapes {
+                            if let egui::Shape::Text(text) = &clipped.shape {
+                                let r = text.visual_bounding_rect();
+                                max_right = max_right.max(r.max.x);
+                                let content = text.galley.text();
+                                if content.contains("MULAI PETUALANGAN") {
+                                    cta_rect = Some(r);
+                                }
+                                if content.contains(expected_perk) {
+                                    saw_perk = true;
+                                }
+                                if content.contains("3. GAYA BELAJAR") {
+                                    saw_style_header = true;
+                                }
+                                if content == "Pemula" {
+                                    saw_pemula = true;
+                                }
+                                if content == "Standar" {
+                                    saw_standar = true;
+                                }
+                                if content == "Ringkas" {
+                                    saw_ringkas = true;
+                                }
+                                if content.contains(expected_hint) {
+                                    saw_hint = true;
+                                }
+                            }
+                        }
+                        out.textures_delta.clear();
+                    }
+
+                    assert!(
+                        saw_perk,
+                        "Active RPG perk '{expected_perk}' must be visible for avatar '{}'",
+                        av.id
+                    );
+                    assert!(saw_style_header, "3. GAYA BELAJAR header must be visible");
+                    assert!(
+                        saw_pemula && saw_standar && saw_ringkas,
+                        "All 3 LearningMode buttons must render"
+                    );
+                    assert!(saw_hint, "Compact hint for {mode:?} must be visible");
+                    assert!(
+                        max_right <= 360.5,
+                        "Title text overflowed 360dp (max_right={max_right:.1}) for avatar='{}' mode={mode:?} font={font:?}",
+                        av.id
+                    );
+                    let text_rect = cta_rect.expect("MULAI PETUALANGAN CTA label must be painted");
+                    // Tombol 48 dp memiliki ~16 dp bantalan bawah + bayangan di bawah teks; pastikan
+                    // seluruh tombol (text_rect.max.y + 18 dp) tetap di atas gesture bar (780 - 24 = 756 dp).
+                    assert!(
+                        text_rect.max.y + 18.0 <= 756.0,
+                        "CTA button bottom ({:.1}) exceeds safe fold 756.0 for avatar '{}' mode={mode:?} font={font:?} (text_rect={:?})",
+                        text_rect.max.y + 18.0,
+                        av.id,
+                        text_rect
+                    );
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn headless_title_torches_and_motion_render_cleanly_in_balanced_and_minimal() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "dungeon_title_motion_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let mut app = App::new_with_storage(crate::storage::SaveStorage::new(tmp_dir.clone()));
+        app.screen = Screen::Title;
+
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+        for (has_started, reduce_motion, h) in [
+            (false, false, 640.0_f32),
+            (true, false, 780.0_f32),
+            (true, true, 640.0_f32),
+        ] {
+            app.state.has_started = has_started;
+            app.state.reduce_motion = reduce_motion;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, h))),
+                time: Some(1.35),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.show(ui));
+            assert!(!out.shapes.is_empty());
             for clipped in &out.shapes {
                 if let egui::Shape::Text(text) = &clipped.shape {
-                    if text.galley.text().contains("MULAI PETUALANGAN") {
-                        cta_rect = Some(text.visual_bounding_rect());
-                    }
+                    let r = text.visual_bounding_rect();
+                    assert!(
+                        r.max.x <= 361.0,
+                        "Title text overflow (max_x={:.1}): '{}'",
+                        r.max.x,
+                        text.galley.text()
+                    );
                 }
             }
             out.textures_delta.clear();
         }
         let _ = std::fs::remove_dir_all(&tmp_dir);
-
-        let text_rect = cta_rect.expect("MULAI PETUALANGAN CTA label must be painted");
-        // Tombol 48 dp memiliki ~16 dp bantalan bawah + bayangan di bawah teks; pastikan
-        // seluruh tombol (text_rect.max.y + 18 dp) tetap di atas gesture bar (780 - 24 = 756 dp).
-        assert!(
-            text_rect.max.y + 18.0 <= 756.0,
-            "CTA button bottom ({:.1}) exceeds safe fold 756.0 (text_rect={:?})",
-            text_rect.max.y + 18.0,
-            text_rect
-        );
     }
 }

@@ -511,7 +511,26 @@ fn parse_persisted_save_json(raw_json: &str) -> Result<GameState, String> {
         );
     }
     let cleaned = strip_utf8_bom(raw_json);
-    let sanitized = validate_and_parse_save_json(cleaned)?;
+    let mut sanitized = validate_and_parse_save_json(cleaned)?;
+    // Pertahankan field aditif v3.2 `learningMode` (validator v2.1.0 di camp.rs
+    // hanya menyalin 50 field klasik; nilai hilang/tak dikenal jatuh ke `Standard`).
+    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(cleaned) {
+        if let Some(obj) = parsed.as_object() {
+            let candidate = match obj.get("state") {
+                Some(serde_json::Value::Object(inner)) => inner,
+                _ => obj,
+            };
+            if let Some(raw_mode) = candidate
+                .get("learningMode")
+                .and_then(serde_json::Value::as_str)
+            {
+                sanitized.insert(
+                    "learningMode".to_string(),
+                    serde_json::Value::String(raw_mode.to_string()),
+                );
+            }
+        }
+    }
     Ok(migrate_state_to_v3(&sanitized))
 }
 
@@ -618,7 +637,11 @@ mod tests {
     use dungeon_core::camp::{StudySession, StudySessionSource};
     use dungeon_core::lesson_engine::{LessonChunkProgress, ReviewQueueEntry};
     use dungeon_core::spellbook::QuestionStat;
-    use dungeon_core::state::{BossProgressState, DojoDailyXp};
+    use dungeon_core::state::{
+        BossProgressState, DailyQuestId, DailyQuestsState, DojoDailyXp, LearningMode,
+        PerformanceMode, PomodoroMode, PomodoroState, PomodoroStatus, ReadingFontMode,
+        ReviewDailyXp, StreakShieldState,
+    };
     use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -671,6 +694,10 @@ mod tests {
             "topic-21".to_string(),
             "Commit Git rapi + unit test hijau".to_string(),
         );
+        s.evidence_notes.insert(
+            "21".to_string(),
+            "Commit Git rapi + unit test hijau".to_string(),
+        );
         s.review_queue.insert(
             "t1c1r1".to_string(),
             ReviewQueueEntry {
@@ -701,6 +728,7 @@ mod tests {
                 cleared_phases: vec![1, 2, 3],
                 potions: 1,
                 last_variant_by_phase: BTreeMap::from([(1, 0), (2, 1)]),
+                perks_applied: None,
             },
         );
         s.lesson_progress.insert(
@@ -950,8 +978,9 @@ mod tests {
     #[test]
     fn prepare_import_authentic_v2_export_fixture_and_legacy_v2_migration() {
         // Berkas ekspor asli format v2 (`useGameStore.ts:exportSaveJSON`, kunci `dungeon-ml-dl:v1`),
-        // lengkap dengan field camelCase v2.1 (termasuk field ekstra seperti readingFont/pomodoro/dailyQuests
-        // yang harus diabaikan aman oleh validator 41-field v3).
+        // lengkap dengan seluruh 50 field camelCase v2.1.0 (termasuk reviewDailyXP,
+        // reviewMemoryPotions, dailyQuests, streakShield, pomodoro, performanceMode,
+        // readingFont, crtScanlines, unlockedDlcPreview, serta bossProgress Lantai 7 DLC).
         let authentic_v2_export = r#"{
   "version": 3,
   "exportedAt": "2026-12-18T05:45:12.000Z",
@@ -1089,6 +1118,32 @@ mod tests {
             state.evidence_notes.get("topic-21").map(String::as_str),
             Some("Repo GitHub dengan 12 commit bersih dan pytest hijau.")
         );
+        // Verifikasi seluruh 9 field baru v2.1.0 (skema 50-field) terjaga utuh saat impor.
+        assert_eq!(state.review_daily_xp.date, "2026-12-18");
+        assert_eq!(state.review_daily_xp.xp, 12);
+        assert_eq!(state.review_daily_xp.cards_reviewed, 4);
+        assert_eq!(state.review_daily_xp.potion_progress, 4);
+        assert_eq!(state.review_memory_potions, 2);
+        assert_eq!(state.daily_quests.date, "2026-12-18");
+        assert!(state.daily_quests.chunk_done);
+        assert_eq!(state.daily_quests.review_count, 4);
+        assert!(state.daily_quests.battle_done);
+        assert_eq!(state.daily_quests.claimed_ids, vec![DailyQuestId::Chunk]);
+        assert_eq!(
+            state.streak_shield.last_used_week.as_deref(),
+            Some("2026-12-14")
+        );
+        assert_eq!(state.pomodoro.status, PomodoroStatus::Paused);
+        assert_eq!(state.pomodoro.mode, PomodoroMode::Focus);
+        assert_eq!(state.pomodoro.topic_id, "topic-6");
+        assert_eq!(state.pomodoro.target_minutes, 25);
+        assert_eq!(state.pomodoro.elapsed_seconds, 300);
+        assert_eq!(state.performance_mode, PerformanceMode::Low);
+        assert_eq!(state.reading_font, ReadingFontMode::Comfortable);
+        assert!(!state.crt_scanlines);
+        assert!(!state.unlocked_dlc_preview);
+        assert_eq!(state.learning_mode, LearningMode::Standard);
+        assert_eq!(state.boss_progress[&7].potions, 3);
 
         assert_eq!(
             preview,
@@ -1137,6 +1192,7 @@ mod tests {
         assert_eq!(v2_preview.review_items, 1);
         assert_eq!(v2_state.tower_completed, vec!["m1".to_string()]);
         assert_eq!(v2_state.boss_progress[&1].cleared_phases, vec![1, 2, 3]);
+        assert_eq!(v2_state.learning_mode, LearningMode::Standard);
         assert!(v2_state.spells_unlocked.contains(&"s1".to_string()));
         assert!(v2_state.spells_unlocked.contains(&"s2".to_string()));
         assert!(v2_state.spells_unlocked.contains(&"s6".to_string()));
@@ -1266,5 +1322,114 @@ mod tests {
             assert_eq!(sched.next_flush_delay(t0), Some(DEFAULT_DEBOUNCE_DURATION));
             assert!(sched.should_flush(t0 + DEFAULT_DEBOUNCE_DURATION));
         }
+    }
+
+    #[test]
+    fn roundtrip_v32_51_field_save_preserves_all_fields_including_dlc_and_settings() {
+        let dir = TempTestDir::new("v32_51_field");
+        let storage = dir.storage();
+
+        let mut s = sample_state("Arsitek GenAI", 2400, true);
+        s.completed_rooms.push("topic-29".to_string());
+        s.defeated_bosses.push("boss-3".to_string());
+        s.defeated_bosses.push("boss-7".to_string());
+        s.spells_unlocked.push("s29".to_string());
+        s.relics.push("relic-boss-7".to_string());
+        s.badges.push("badge-f7".to_string());
+        s.active_floor_id = 7;
+        s.active_node_by_floor.insert(7, "boss-7".to_string());
+        s.boss_progress.insert(
+            7,
+            BossProgressState {
+                cleared_phases: vec![1, 2, 3, 4, 5],
+                potions: 2,
+                last_variant_by_phase: BTreeMap::from([(1, 1), (5, 0)]),
+                perks_applied: Some(true),
+            },
+        );
+        s.summaries.insert(
+            "d29c1".to_string(),
+            "Attention memberi bobot relevansi antar token dalam konteks.".to_string(),
+        );
+        s.review_daily_xp = ReviewDailyXp {
+            date: "2026-12-18".to_string(),
+            xp: 18,
+            cards_reviewed: 6,
+            potion_progress: 6,
+        };
+        s.review_memory_potions = 3;
+        s.daily_quests = DailyQuestsState {
+            date: "2026-12-18".to_string(),
+            chunk_done: true,
+            review_count: 5,
+            battle_done: true,
+            claimed_ids: vec![
+                DailyQuestId::Chunk,
+                DailyQuestId::Review,
+                DailyQuestId::Battle,
+            ],
+        };
+        s.streak_shield = StreakShieldState {
+            last_used_week: Some("2026-12-14".to_string()),
+        };
+        s.pomodoro = PomodoroState {
+            status: PomodoroStatus::Paused,
+            mode: PomodoroMode::Focus,
+            topic_id: "topic-29".to_string(),
+            target_minutes: 30,
+            started_at: None,
+            elapsed_seconds: 420,
+        };
+        s.performance_mode = PerformanceMode::High;
+        s.reading_font = ReadingFontMode::Pixel;
+        s.crt_scanlines = true;
+        s.unlocked_dlc_preview = true;
+        s.learning_mode = LearningMode::Beginner;
+
+        // 1. Round-trip penyimpanan lokal atomik.
+        storage
+            .save_atomic_with_timestamp(&s, "2026-12-18T14:00:00.000Z")
+            .expect("save_atomic 51-field harus berhasil");
+        assert_eq!(storage.load(), LoadOutcome::Loaded(s.clone()));
+
+        // 2. Round-trip ekspor -> impor pengguna (51 field termasuk learningMode).
+        let exported = export_for_user_at(&s, "2026-12-18T14:00:00.000Z")
+            .expect("export_for_user 51-field harus berhasil");
+        let mut parsed_json: serde_json::Value =
+            serde_json::from_str(&exported).expect("JSON ekspor harus valid");
+        let state_obj = parsed_json["state"]
+            .as_object()
+            .expect("field state harus berupa objek JSON");
+        assert_eq!(
+            state_obj.len(),
+            51,
+            "skema save v3.2 wajib tepat 51 field persisten (50 field v2.1.0 + learningMode)"
+        );
+        assert_eq!(
+            state_obj.get("learningMode"),
+            Some(&serde_json::json!("beginner")),
+            "field learningMode wajib terekspor dalam camelCase"
+        );
+
+        let (reimported, preview) =
+            prepare_import(&exported).expect("prepare_import 51-field harus berhasil");
+        assert_eq!(reimported, s);
+        assert_eq!(reimported.learning_mode, LearningMode::Beginner);
+        assert_eq!(preview.completed_rooms, 3);
+        assert_eq!(preview.defeated_bosses, 3);
+
+        // 3. Save lama 50-field (tanpa learningMode) tetap terimpor mulus dengan bawaan Standard.
+        let legacy_state = parsed_json["state"]
+            .as_object_mut()
+            .expect("field state harus berupa objek JSON");
+        assert!(legacy_state.remove("learningMode").is_some());
+        assert_eq!(legacy_state.len(), 50);
+        let legacy_50_json =
+            serde_json::to_string_pretty(&parsed_json).expect("serialisasi 50-field harus valid");
+        let (legacy_imported, _) =
+            prepare_import(&legacy_50_json).expect("prepare_import 50-field lama harus berhasil");
+        assert_eq!(legacy_imported.learning_mode, LearningMode::Standard);
+        assert_eq!(legacy_imported.player_name, s.player_name);
+        assert_eq!(legacy_imported.xp, s.xp);
     }
 }

@@ -1,13 +1,18 @@
-//! Peta Dungeon (`DungeonMap.tsx` v2, 756 baris).
+//! Peta Dungeon (`DungeonMap.tsx` v2.1.0).
 //!
-//! Pemilih 6 pintu lantai, node ruangan zigzag ramah 360 dp, pemilih seluruh
-//! chunk pelajaran per topik (+ tombol cepat "Lanjut Chunk Berikutnya"),
-//! ruang boss, dan catatan bukti (evidence) Lantai 5 Guild Hall.
+//! Pemilih 6 pintu lantai inti (`L1–L5` + `L6 Menara Master`), portal Ekspansi
+//! Opsional Lantai 7 (*Sayap GenAI & Agen*), node ruangan ramah 360 dp dengan
+//! lencana rujukan lantai paralel Lantai 5, pemilih seluruh 166 chunk pelajaran,
+//! ruang boss (termasuk Boss 7 *Ilusionis Halusinasi Agung*), dan catatan bukti
+//! (evidence) Lantai 5 & Lantai 7.
 
 use std::collections::BTreeMap;
 
 use dungeon_core::{
-    formulas::{calculate_room_xp, is_boss_unlocked, is_floor_unlocked, is_room_unlocked},
+    formulas::{
+        calculate_room_xp, is_boss_unlocked_with_dlc, is_floor_unlocked_with_dlc,
+        is_room_unlocked_with_dlc,
+    },
     lesson_engine::{get_lesson_chunks_for_topic_number, is_chunk_complete, LessonChunkProgress},
     reducer::Action,
     state::GameState,
@@ -19,13 +24,108 @@ use crate::{
     app::{App, Dialog, Screen},
     audio::SfxKind,
     ui::{
-        sprites::{self, UiIcon},
+        motion::{self, BurstKind},
+        sprites::{self, SpriteMotion, UiIcon},
         theme::{self, color, PixelBox, ReadingFont},
     },
 };
 
-/// Batas karakter catatan bukti Lantai 5 (paritas reducer core).
+/// Batas karakter catatan bukti Lantai 5 & Lantai 7 (paritas reducer core).
 const MAX_EVIDENCE_NOTE_CHARS: usize = 300;
+/// Pesan toast saat portal Lantai 7 DLC diketuk dalam keadaan terkunci.
+const DLC_LOCKED_TOAST: &str =
+    "Kalahkan Boss Lantai 3 atau aktifkan Pratinjau DLC di Pengaturan";
+
+/// Kilau sudut emas/hijau berdenyut lembut pada pintu lantai aktif (non-Minimal).
+fn paint_active_door_glint(
+    painter: &egui::Painter,
+    rect: Rect,
+    boss_defeated: bool,
+    f: motion::FrameMotionCtx,
+) {
+    if f.quality.is_minimal() || !rect.is_positive() {
+        return;
+    }
+    let t = if f.now.is_finite() { f.now as f32 } else { 0.0 };
+    let wave = ((t * 3.0).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+    let alpha = (85.0 + wave * 165.0).round().clamp(0.0, 255.0) as u8;
+    let base = if boss_defeated {
+        color::GREEN
+    } else {
+        color::GOLD
+    };
+    let tint = Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), alpha);
+    let cream = Color32::from_rgba_unmultiplied(
+        color::CREAM.r(),
+        color::CREAM.g(),
+        color::CREAM.b(),
+        alpha,
+    );
+
+    let inner = rect.shrink(3.0);
+    if inner.width() < 20.0 || inner.height() < 20.0 {
+        return;
+    }
+    let arm = 6.0_f32;
+    let th = 2.0_f32;
+    // Sudut kiri-atas
+    painter.rect_filled(Rect::from_min_size(inner.left_top(), Vec2::new(arm, th)), 0.0, tint);
+    painter.rect_filled(Rect::from_min_size(inner.left_top(), Vec2::new(th, arm)), 0.0, tint);
+    // Sudut kanan-atas
+    painter.rect_filled(
+        Rect::from_min_size(Pos2::new(inner.right() - arm, inner.top()), Vec2::new(arm, th)),
+        0.0,
+        tint,
+    );
+    painter.rect_filled(
+        Rect::from_min_size(Pos2::new(inner.right() - th, inner.top()), Vec2::new(th, arm)),
+        0.0,
+        tint,
+    );
+    // Sudut kiri-bawah
+    painter.rect_filled(
+        Rect::from_min_size(Pos2::new(inner.left(), inner.bottom() - th), Vec2::new(arm, th)),
+        0.0,
+        tint,
+    );
+    painter.rect_filled(
+        Rect::from_min_size(Pos2::new(inner.left(), inner.bottom() - arm), Vec2::new(th, arm)),
+        0.0,
+        tint,
+    );
+    // Sudut kanan-bawah
+    painter.rect_filled(
+        Rect::from_min_size(
+            Pos2::new(inner.right() - arm, inner.bottom() - th),
+            Vec2::new(arm, th),
+        ),
+        0.0,
+        tint,
+    );
+    painter.rect_filled(
+        Rect::from_min_size(
+            Pos2::new(inner.right() - th, inner.bottom() - arm),
+            Vec2::new(th, arm),
+        ),
+        0.0,
+        tint,
+    );
+
+    if wave > 0.52 {
+        painter.rect_filled(
+            Rect::from_min_size(inner.left_top(), Vec2::splat(2.0)),
+            0.0,
+            cream,
+        );
+        painter.rect_filled(
+            Rect::from_min_size(Pos2::new(inner.right() - 2.0, inner.bottom() - 2.0), Vec2::splat(2.0)),
+            0.0,
+            cream,
+        );
+    }
+
+    motion::request_ambient_frame(painter.ctx());
+}
 
 /// Data satu kartu pintu lantai pada grid 2×3 Gerbang Dungeon (L1–L5 + L6 Menara Master).
 #[derive(Debug, Clone, PartialEq)]
@@ -44,12 +144,29 @@ struct FloorDoorCard {
     accent: Color32,
 }
 
-/// Susun seluruh 6 pintu lantai (Lantai 1–5 + Lantai 6 Menara Master) sesuai state pemain.
+/// Data portal Ekspansi Opsional Lantai 7 (*Sayap GenAI & Agen*).
+#[derive(Debug, Clone, PartialEq)]
+struct DlcPortalCard {
+    floor_id: u32,
+    title: String,
+    weeks_badge: String,
+    done: usize,
+    total: usize,
+    unlocked: bool,
+    boss_defeated: bool,
+    preview_active: bool,
+    active: bool,
+    status_text: String,
+    status_color: Color32,
+}
+
+/// Susun seluruh 6 pintu lantai inti (Lantai 1–5 + Lantai 6 Menara Master) sesuai state pemain.
 fn build_floor_door_cards(state: &GameState) -> Vec<FloorDoorCard> {
     let mut cards = Vec::with_capacity(6);
 
     for floor in dungeon_data::roadmap::floors() {
-        let unlocked = is_floor_unlocked(floor.id, &state.defeated_bosses);
+        let unlocked =
+            is_floor_unlocked_with_dlc(floor.id, &state.defeated_bosses, state.unlocked_dlc_preview);
         let boss_defeated = state.defeated_bosses.iter().any(|b| b == &floor.boss.id);
         let done = floor
             .topics
@@ -87,7 +204,8 @@ fn build_floor_door_cards(state: &GameState) -> Vec<FloorDoorCard> {
     }
 
     let tower = &dungeon_data::roadmap::roadmap().tower_floor;
-    let tower_unlocked = is_floor_unlocked(tower.id, &state.defeated_bosses);
+    let tower_unlocked =
+        is_floor_unlocked_with_dlc(tower.id, &state.defeated_bosses, state.unlocked_dlc_preview);
     let tower_content_quests = &dungeon_data::content::floor6_content().quests;
     let tower_total = tower_content_quests.len().max(tower.quests.len());
     let tower_done = tower_content_quests
@@ -124,6 +242,45 @@ fn build_floor_door_cards(state: &GameState) -> Vec<FloorDoorCard> {
     });
 
     cards
+}
+
+/// Susun data kartu portal Lantai 7 DLC (*Sayap GenAI & Agen — Ekspansi Opsional*).
+fn build_dlc_portal_card(state: &GameState) -> DlcPortalCard {
+    let dlc = dungeon_data::roadmap::dlc_floor();
+    let unlocked =
+        is_floor_unlocked_with_dlc(dlc.id, &state.defeated_bosses, state.unlocked_dlc_preview);
+    let boss_defeated = state.defeated_bosses.iter().any(|b| b == &dlc.boss.id);
+    let has_boss_3 = state.defeated_bosses.iter().any(|b| b == "boss-3");
+    let preview_active = unlocked && state.unlocked_dlc_preview && !has_boss_3;
+    let done = dlc
+        .topics
+        .iter()
+        .filter(|t| state.completed_rooms.iter().any(|r| r == &t.id))
+        .count();
+    let total = dlc.topics.len();
+    let (status_text, status_color) = if !unlocked {
+        ("KUNCI".to_string(), color::MUTED)
+    } else if boss_defeated {
+        ("★ BOS".to_string(), color::GOLD)
+    } else if preview_active {
+        ("PRATINJAU".to_string(), color::CYAN)
+    } else {
+        ("BUKA".to_string(), color::GREEN)
+    };
+
+    DlcPortalCard {
+        floor_id: dlc.id,
+        title: "Sayap GenAI & Agen — L7 Ekspansi Opsional".to_string(),
+        weeks_badge: format!("{}–{} mgg (Opsional)", dlc.weeks.min, dlc.weeks.max),
+        done,
+        total,
+        unlocked,
+        boss_defeated,
+        preview_active,
+        active: state.active_floor_id == dlc.id,
+        status_text,
+        status_color,
+    }
 }
 
 /// Ringkasan chunk pelajaran satu topik untuk UI Peta Dungeon.
@@ -182,7 +339,11 @@ fn door_pixel_font(size: f32) -> FontId {
 
 /// Gambar satu kartu pintu lantai bergaya v2 (`v2_02_dungeon_f1.png`) dengan
 /// area sentuh penuh ≥ 48 dp dan nol overflow horizontal.
-fn render_floor_door_card(ui: &mut Ui, door: &FloorDoorCard) -> egui::Response {
+fn render_floor_door_card(
+    ui: &mut Ui,
+    door: &FloorDoorCard,
+    f: motion::FrameMotionCtx,
+) -> egui::Response {
     let w = ui.available_width().max(theme::TOUCH_MIN);
     let card_h = 98.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, card_h), egui::Sense::click());
@@ -228,11 +389,14 @@ fn render_floor_door_card(ui: &mut Ui, door: &FloorDoorCard) -> egui::Response {
             Stroke::new(border_w, border_color),
             StrokeKind::Inside,
         );
+        if door.active && door.unlocked {
+            paint_active_door_glint(&painter, rect, door.boss_defeated, f);
+        }
 
         let pad = 8.0;
         let inner_w = (rect.width() - pad * 2.0).max(40.0);
 
-        // Kiri atas: sprite pintu / gembok dalam bingkai gelap 30×30 dp.
+        // Kiri atas: sprite monster aktif (bernafas) / pintu / gembok dalam bingkai gelap 30×30 dp.
         let icon_box = Rect::from_min_size(
             Pos2::new(rect.left() + pad, rect.top() + pad),
             Vec2::splat(30.0),
@@ -254,7 +418,28 @@ fn render_floor_door_card(ui: &mut Ui, door: &FloorDoorCard) -> egui::Response {
         if !door.unlocked {
             sprites::draw(&painter, icon_box.shrink(4.0), &sprites::LOCK, color::RED);
         } else {
-            sprites::draw(&painter, icon_box.shrink(4.0), &sprites::DOOR, door.accent);
+            if door.active {
+                if door.floor_id <= 5 {
+                    sprites::draw_monster_animated(
+                        &painter,
+                        icon_box.shrink(2.0),
+                        door.floor_id,
+                        SpriteMotion::IdleBob { phase: 0.0 },
+                        f,
+                    );
+                } else {
+                    sprites::draw_animated(
+                        &painter,
+                        icon_box.shrink(2.0),
+                        &sprites::DOOR,
+                        door.accent,
+                        SpriteMotion::IdleBob { phase: 0.0 },
+                        f,
+                    );
+                }
+            } else {
+                sprites::draw(&painter, icon_box.shrink(4.0), &sprites::DOOR, door.accent);
+            }
             if door.boss_defeated || door.floor_id == 6 {
                 let badge_icon = if door.floor_id == 6 {
                     UiIcon::Crown
@@ -343,7 +528,143 @@ fn render_floor_door_card(ui: &mut Ui, door: &FloorDoorCard) -> egui::Response {
     resp
 }
 
+/// Gambar kartu portal Lantai 7 Ekspansi Opsional (*Sayap GenAI & Agen*) dalam
+/// `PixelBox::Purple`, mengembalikan `true` saat pemain mengetuk portal.
+fn render_dlc_portal_card(ui: &mut Ui, card: &DlcPortalCard, f: motion::FrameMotionCtx) -> bool {
+    let mut tapped = false;
+    let scope_resp = ui.scope(|ui| {
+        theme::pixel_box(ui, PixelBox::Purple, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(46.0), egui::Sense::hover());
+                let frame_border = if card.active {
+                    color::GOLD
+                } else if card.unlocked {
+                    color::PURPLE_LIGHT
+                } else {
+                    color::PANEL_LIGHT
+                };
+                ui.painter().rect_filled(icon_rect, 0.0, color::ABYSS);
+                ui.painter().rect_stroke(
+                    icon_rect,
+                    0.0,
+                    Stroke::new(1.5, frame_border),
+                    StrokeKind::Inside,
+                );
+                sprites::draw_animated(
+                    ui.painter(),
+                    icon_rect.shrink(3.0),
+                    &sprites::ILLUSIONIST,
+                    if card.unlocked {
+                        color::PURPLE_LIGHT
+                    } else {
+                        color::MUTED
+                    },
+                    SpriteMotion::HoverFloat { phase: 0.4 },
+                    f,
+                );
+                if !card.unlocked || card.boss_defeated {
+                    let corner = Rect::from_min_size(
+                        Pos2::new(icon_rect.right() - 12.0, icon_rect.top() - 2.0),
+                        Vec2::splat(13.0),
+                    );
+                    ui.painter().rect_filled(corner, 0.0, color::ABYSS);
+                    let (c_icon, c_color) = if !card.unlocked {
+                        (UiIcon::Lock, color::RED)
+                    } else {
+                        (UiIcon::Check, color::GOLD)
+                    };
+                    sprites::draw_ui_icon(ui.painter(), corner.shrink(1.5), c_icon, c_color);
+                }
+
+                ui.vertical(|ui| {
+                    ui.set_max_width(ui.available_width());
+                    sprites::icon_pixel_label(
+                        ui,
+                        UiIcon::Dlc,
+                        "SAYAP GENAI & AGEN — L7 EKSPANSI OPSIONAL",
+                        8.5,
+                        color::PURPLE_LIGHT,
+                    );
+                    ui.add_space(3.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        egui::Frame::default()
+                            .fill(color::ABYSS)
+                            .stroke(Stroke::new(1.0, card.status_color))
+                            .inner_margin(egui::Margin::symmetric(6, 2))
+                            .show(ui, |ui| {
+                                ui.label(theme::pixel_text(&card.status_text, 7.5, card.status_color));
+                            });
+                        ui.label(theme::vt_text(
+                            &format!("{}/{} topik · {}", card.done, card.total, card.weeks_badge),
+                            17.5,
+                            if card.unlocked {
+                                color::CREAM
+                            } else {
+                                color::MUTED
+                            },
+                        ));
+                    });
+                });
+            });
+
+            ui.add_space(5.0);
+            ui.add(
+                egui::Label::new(theme::vt_text(
+                    "Opsional — tidak menghambat Lantai 4 atau Menara Master.",
+                    17.5,
+                    color::MUTED,
+                ))
+                .wrap(),
+            );
+            ui.add_space(6.0);
+
+            let (btn_icon, btn_label, btn_bg, btn_fg) = if card.active {
+                (
+                    UiIcon::Check,
+                    "Aktif: Sayap GenAI & Agen (L7)",
+                    color::PURPLE,
+                    color::CREAM,
+                )
+            } else if card.unlocked {
+                (
+                    UiIcon::Dlc,
+                    "Masuk Sayap GenAI & Agen (L7)",
+                    color::PURPLE,
+                    color::CREAM,
+                )
+            } else {
+                (
+                    UiIcon::Lock,
+                    "Terkunci — Sayap GenAI & Agen (L7)",
+                    color::DUNGEON,
+                    color::MUTED,
+                )
+            };
+            if theme::pixel_icon_button_full_width(ui, btn_icon, btn_label, btn_bg, btn_fg)
+                .clicked()
+            {
+                tapped = true;
+            }
+        });
+    });
+    let outer = scope_resp.response.rect;
+    let card_rect = Rect::from_min_max(
+        outer.min,
+        Pos2::new(
+            (outer.max.x - 3.0).max(outer.min.x),
+            (outer.max.y - 4.0).max(outer.min.y),
+        ),
+    );
+    if ui.is_rect_visible(card_rect) {
+        motion::paint_arcane_motes(ui.painter(), card_rect.shrink(4.0), color::PURPLE_LIGHT, f);
+    }
+    tapped
+}
+
 pub fn show_dungeon(app: &mut App, ui: &mut Ui) {
+    let f = motion::frame_ctx(ui.ctx());
     sprites::icon_pixel_label(ui, UiIcon::Sword, "PETA DUNGEON", 15.0, color::GREEN);
     ui.add(
         egui::Label::new(theme::vt_text(
@@ -355,11 +676,12 @@ pub fn show_dungeon(app: &mut App, ui: &mut Ui) {
     );
     ui.add_space(8.0);
 
-    // Gerbang Dungeon: grid 2-kolom × 3-baris untuk seluruh 6 pintu lantai (L1–L5 + L6 Menara Master).
+    // Gerbang Dungeon: grid 2-kolom × 3-baris untuk seluruh 6 pintu lantai inti (L1–L5 + L6 Menara Master).
     let doors = build_floor_door_cards(&app.state);
+    let dlc_card = build_dlc_portal_card(&app.state);
     let defeated_core_bosses = dungeon_data::roadmap::floors()
         .iter()
-        .filter(|f| app.state.defeated_bosses.iter().any(|b| b == &f.boss.id))
+        .filter(|fl| app.state.defeated_bosses.iter().any(|b| b == &fl.boss.id))
         .count();
     let mut clicked_floor: Option<u32> = None;
 
@@ -367,8 +689,8 @@ pub fn show_dungeon(app: &mut App, ui: &mut Ui) {
         ui.set_min_width(ui.available_width());
         ui.add(
             egui::Label::new(theme::pixel_text(
-                "GERBANG DUNGEON (6 LANTAI)",
-                10.5,
+                "GERBANG DUNGEON (6 LANTAI INTI)",
+                10.0,
                 color::GOLD,
             ))
             .wrap(),
@@ -391,7 +713,7 @@ pub fn show_dungeon(app: &mut App, ui: &mut Ui) {
             ui.spacing_mut().item_spacing.x = 8.0;
             ui.columns(2, |cols| {
                 for (col_idx, door) in pair.iter().enumerate() {
-                    if render_floor_door_card(&mut cols[col_idx], door).clicked() {
+                    if render_floor_door_card(&mut cols[col_idx], door, f).clicked() {
                         clicked_floor = Some(door.floor_id);
                     }
                 }
@@ -402,28 +724,49 @@ pub fn show_dungeon(app: &mut App, ui: &mut Ui) {
         }
     });
 
+    ui.add_space(8.0);
+    // Portal Ekspansi Opsional Lantai 7 (Sayap GenAI & Agen) tepat di bawah grid 2×3 inti.
+    if render_dlc_portal_card(ui, &dlc_card, f) {
+        clicked_floor = Some(dlc_card.floor_id);
+    }
+
     if let Some(target_floor) = clicked_floor {
         if target_floor == 6 {
             app.play_sfx(SfxKind::Click);
-            if is_floor_unlocked(6, &app.state.defeated_bosses) {
+            if is_floor_unlocked_with_dlc(
+                6,
+                &app.state.defeated_bosses,
+                app.state.unlocked_dlc_preview,
+            ) {
                 app.apply(Action::SelectFloor { floor_id: 6 });
             }
             app.screen = Screen::Tower;
             return;
         }
-        let unlocked = is_floor_unlocked(target_floor, &app.state.defeated_bosses);
+        let unlocked = is_floor_unlocked_with_dlc(
+            target_floor,
+            &app.state.defeated_bosses,
+            app.state.unlocked_dlc_preview,
+        );
         if unlocked {
             app.play_sfx(SfxKind::Click);
+            if target_floor == 7 && app.state.active_floor_id != 7 {
+                app.motion.trigger_burst(BurstKind::MagicCast, None);
+            }
             app.apply(Action::SelectFloor {
                 floor_id: target_floor,
             });
         } else {
             app.play_sfx(SfxKind::Fizzle);
-            app.toast = Some(format!(
-                "Kalahkan boss Lantai {} untuk membuka Lantai {}.",
-                target_floor.saturating_sub(1),
-                target_floor
-            ));
+            if target_floor == 7 {
+                app.show_toast(DLC_LOCKED_TOAST);
+            } else {
+                app.show_toast(format!(
+                    "Kalahkan boss Lantai {} untuk membuka Lantai {}.",
+                    target_floor.saturating_sub(1),
+                    target_floor
+                ));
+            }
         }
     }
 
@@ -461,11 +804,53 @@ pub fn show_dungeon(app: &mut App, ui: &mut Ui) {
         return;
     }
 
+    if floor_id == 7
+        && !is_floor_unlocked_with_dlc(
+            7,
+            &app.state.defeated_bosses,
+            app.state.unlocked_dlc_preview,
+        )
+    {
+        theme::pixel_box(ui, PixelBox::Purple, |ui| {
+            ui.set_min_width(ui.available_width());
+            sprites::icon_pixel_label(
+                ui,
+                UiIcon::Lock,
+                "SAYAP GENAI & AGEN TERKUNCI",
+                10.0,
+                color::PURPLE_LIGHT,
+            );
+            ui.add_space(4.0);
+            ui.add(
+                egui::Label::new(theme::vt_text(DLC_LOCKED_TOAST, 18.5, color::CREAM)).wrap(),
+            );
+            ui.add_space(8.0);
+            if theme::pixel_icon_button_full_width(
+                ui,
+                UiIcon::Back,
+                "Kembali ke Lantai 1",
+                color::DUNGEON,
+                color::CREAM,
+            )
+            .clicked()
+            {
+                app.play_sfx(SfxKind::Click);
+                app.apply(Action::SelectFloor { floor_id: 1 });
+            }
+        });
+        return;
+    }
+
     let Some(floor) = dungeon_data::roadmap::floor(floor_id) else {
         ui.add(egui::Label::new(theme::vt_text("Lantai tidak dikenal.", 20.0, color::RED)).wrap());
         return;
     };
-    let theme_color = sprites::parse_hex(&floor.theme_color);
+    let is_dlc_floor = floor_id == 7;
+    let theme_color = if is_dlc_floor {
+        color::PURPLE_LIGHT
+    } else {
+        sprites::parse_hex(&floor.theme_color)
+    };
     let done_in_floor = floor
         .topics
         .iter()
@@ -473,93 +858,167 @@ pub fn show_dungeon(app: &mut App, ui: &mut Ui) {
         .count();
 
     // Kepala lantai aktif.
-    theme::pixel_box(ui, PixelBox::Normal, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.horizontal_top(|ui| {
-            let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
-            ui.painter().rect_filled(icon_rect, 0.0, color::PANEL_DARK);
-            ui.painter().rect_stroke(
-                icon_rect,
-                0.0,
-                Stroke::new(1.5, theme_color),
-                StrokeKind::Inside,
-            );
-            sprites::draw(ui.painter(), icon_rect.shrink(6.0), &sprites::DOOR, theme_color);
+    let floor_header_scope = ui.scope(|ui| {
+        theme::pixel_box(
+            ui,
+            if is_dlc_floor {
+                PixelBox::Purple
+            } else {
+                PixelBox::Normal
+            },
+            |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal_top(|ui| {
+                    let (icon_rect, _) =
+                        ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
+                    ui.painter().rect_filled(icon_rect, 0.0, color::PANEL_DARK);
+                    ui.painter().rect_stroke(
+                        icon_rect,
+                        0.0,
+                        Stroke::new(1.5, theme_color),
+                        StrokeKind::Inside,
+                    );
+                    if is_dlc_floor {
+                        sprites::draw_animated(
+                            ui.painter(),
+                            icon_rect.shrink(3.0),
+                            &sprites::ILLUSIONIST,
+                            theme_color,
+                            SpriteMotion::HoverFloat { phase: 0.4 },
+                            f,
+                        );
+                    } else {
+                        sprites::draw(
+                            ui.painter(),
+                            icon_rect.shrink(6.0),
+                            &sprites::DOOR,
+                            theme_color,
+                        );
+                    }
 
-            ui.vertical(|ui| {
-                ui.set_max_width(ui.available_width());
-                ui.add(
-                    egui::Label::new(theme::pixel_text(&floor.short_title, 11.0, theme_color))
-                        .wrap(),
-                );
-                ui.add_space(2.0);
-                ui.add(
-                    egui::Label::new(theme::vt_text(&floor.phase_title, 19.0, color::CREAM)).wrap(),
-                );
-            });
-        });
-        ui.add_space(4.0);
-        ui.add(
-            egui::Label::new(theme::vt_text(
-                &format!(
-                    "Monster: {} · {}–{} minggu · {}/{} selesai",
-                    floor.monster_family,
-                    floor.weeks.min,
-                    floor.weeks.max,
-                    done_in_floor,
-                    floor.topics.len()
-                ),
-                18.0,
-                color::MUTED,
-            ))
-            .wrap(),
-        );
-        if let Some(tag) = &floor.parallel_tag {
-            ui.add_space(6.0);
-            egui::Frame::default()
-                .fill(color::GOLD_BOX_BG)
-                .stroke(Stroke::new(1.0, color::GOLD_DARK))
-                .inner_margin(egui::Margin::symmetric(8, 6))
-                .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.horizontal_top(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        sprites::paint_ui_icon(ui, UiIcon::Sparkle, 14.0, color::GOLD);
-                        ui.add(egui::Label::new(theme::vt_text(tag, 17.5, color::GOLD)).wrap());
+                    ui.vertical(|ui| {
+                        ui.set_max_width(ui.available_width());
+                        ui.add(
+                            egui::Label::new(theme::pixel_text(
+                                &floor.short_title,
+                                10.5,
+                                theme_color,
+                            ))
+                            .wrap(),
+                        );
+                        ui.add_space(2.0);
+                        ui.add(
+                            egui::Label::new(theme::vt_text(
+                                &floor.phase_title,
+                                19.0,
+                                color::CREAM,
+                            ))
+                            .wrap(),
+                        );
                     });
                 });
-        }
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Label::new(theme::vt_text(
+                        &format!(
+                            "Monster: {} · {}–{} minggu · {}/{} selesai",
+                            floor.monster_family,
+                            floor.weeks.min,
+                            floor.weeks.max,
+                            done_in_floor,
+                            floor.topics.len()
+                        ),
+                        18.0,
+                        color::MUTED,
+                    ))
+                    .wrap(),
+                );
+                if let Some(tag) = &floor.parallel_tag {
+                    ui.add_space(6.0);
+                    let (tag_bg, tag_stroke, tag_fg, tag_icon) = if is_dlc_floor {
+                        (
+                            color::CYAN_BOX_BG,
+                            color::CYAN,
+                            color::CYAN,
+                            UiIcon::Dlc,
+                        )
+                    } else {
+                        (
+                            color::GOLD_BOX_BG,
+                            color::GOLD_DARK,
+                            color::GOLD,
+                            UiIcon::Sparkle,
+                        )
+                    };
+                    egui::Frame::default()
+                        .fill(tag_bg)
+                        .stroke(Stroke::new(1.0, tag_stroke))
+                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.horizontal_top(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                sprites::paint_ui_icon(ui, tag_icon, 14.0, tag_fg);
+                                ui.add(egui::Label::new(theme::vt_text(tag, 17.5, tag_fg)).wrap());
+                            });
+                        });
+                }
+            },
+        );
     });
+    if is_dlc_floor {
+        let outer = floor_header_scope.response.rect;
+        let card_rect = Rect::from_min_max(
+            outer.min,
+            Pos2::new(
+                (outer.max.x - 3.0).max(outer.min.x),
+                (outer.max.y - 4.0).max(outer.min.y),
+            ),
+        );
+        if ui.is_rect_visible(card_rect) {
+            motion::paint_arcane_motes(
+                ui.painter(),
+                card_rect.shrink(4.0),
+                color::PURPLE_LIGHT,
+                f,
+            );
+        }
+    }
     ui.add_space(8.0);
 
     // Seluruh kartu ruangan dirender langsung dalam aliran vertikal lebar penuh
     // (tanpa pembungkus `ui.horizontal`) agar nol overflow horizontal pada 360 dp.
     for topic in &floor.topics {
         let done = app.state.completed_rooms.iter().any(|r| r == &topic.id);
-        let unlocked = is_room_unlocked(
+        let unlocked = is_room_unlocked_with_dlc(
             topic,
             &floor.topics,
             &app.state.completed_rooms,
             &app.state.defeated_bosses,
+            app.state.unlocked_dlc_preview,
         );
-        theme::pixel_box(
-            ui,
-            if done { PixelBox::Green } else { PixelBox::Normal },
-            |ui| {
-                ui.set_min_width(ui.available_width());
-                room_node(app, ui, floor_id, topic, done, unlocked, theme_color);
-            },
-        );
+        let box_style = if done {
+            PixelBox::Green
+        } else if is_dlc_floor {
+            PixelBox::Purple
+        } else {
+            PixelBox::Normal
+        };
+        theme::pixel_box(ui, box_style, |ui| {
+            ui.set_min_width(ui.available_width());
+            room_node(app, ui, floor_id, topic, done, unlocked, theme_color);
+        });
         ui.add_space(6.0);
     }
 
-    // Ruang boss.
+    // Ruang boss (Lantai 1–5 + Boss 7 Ilusionis Halusinasi Agung).
     ui.add_space(4.0);
-    let boss_unlocked = is_boss_unlocked(
+    let boss_unlocked = is_boss_unlocked_with_dlc(
         floor_id,
         &floor.topics,
         &app.state.completed_rooms,
         &app.state.defeated_bosses,
+        app.state.unlocked_dlc_preview,
     );
     let boss_done = app
         .state
@@ -577,19 +1036,39 @@ pub fn show_dungeon(app: &mut App, ui: &mut Ui) {
                 ui.painter().rect_stroke(
                     boss_rect,
                     0.0,
-                    Stroke::new(1.5, if boss_done { color::GOLD } else { color::RED }),
+                    Stroke::new(
+                        1.5,
+                        if boss_done {
+                            color::GOLD
+                        } else if is_dlc_floor {
+                            color::PURPLE_LIGHT
+                        } else {
+                            color::RED
+                        },
+                    ),
                     StrokeKind::Inside,
                 );
                 sprites::draw(
                     ui.painter(),
                     boss_rect.shrink(6.0),
                     sprites::monster_sprite(&floor.boss.sprite_type),
-                    if boss_done { color::GOLD } else { color::RED },
+                    if boss_done {
+                        color::GOLD
+                    } else if is_dlc_floor {
+                        color::PURPLE_LIGHT
+                    } else {
+                        color::RED
+                    },
                 );
 
                 ui.vertical(|ui| {
                     ui.set_max_width(ui.available_width());
-                    sprites::icon_pixel_label(ui, UiIcon::Crown, "RUANG BOSS", 10.5, color::GOLD);
+                    let boss_heading = if is_dlc_floor {
+                        "RUANG BOSS EKSPANSI (L7)"
+                    } else {
+                        "RUANG BOSS"
+                    };
+                    sprites::icon_pixel_label(ui, UiIcon::Crown, boss_heading, 10.0, color::GOLD);
                     ui.add(
                         egui::Label::new(theme::pixel_text(&floor.boss.name, 12.0, color::CREAM))
                             .wrap(),
@@ -1075,57 +1554,89 @@ mod tests {
     }
 
     #[test]
-    fn topic_chunk_summary_exposes_all_109_topic_chunks_and_picks_next_incomplete() {
-        // Pastikan seluruh 28 topik Lantai 1–5 memiliki total 109 chunk yang terjangkau.
+    fn topic_chunk_summary_exposes_all_146_topic_chunks_and_picks_next_incomplete() {
+        // Pastikan seluruh 28 topik inti Lantai 1–5 memiliki 128 chunk + 6 topik DLC Lantai 7 memiliki 18 chunk.
         let empty = BTreeMap::new();
-        let total_chunks: usize = (1..=28)
+        let core_chunks: usize = (1..=28)
             .map(|n| TopicChunkSummary::for_topic(n, &empty).chunks.len())
             .sum();
-        assert_eq!(total_chunks, 109);
+        assert_eq!(core_chunks, 128);
+        let dlc_chunks: usize = (29..=34)
+            .map(|n| TopicChunkSummary::for_topic(n, &empty).chunks.len())
+            .sum();
+        assert_eq!(dlc_chunks, 18);
 
-        // Topik 1 punya 3 chunk: progres bertahap menggeser next_index 0 -> 1 -> 2 -> 0.
+        // Topik 1 punya 4 chunk (t1c1..t1c4): progres bertahap menggeser next_index 0 -> 1 -> 2 -> 3 -> 0.
         let mut progress = BTreeMap::new();
         let s0 = TopicChunkSummary::for_topic(1, &progress);
-        assert_eq!(s0.chunks.len(), 3);
+        assert_eq!(s0.chunks.len(), 4);
         assert_eq!(s0.completed, 0);
         assert_eq!(s0.next_index, 0);
         assert!(!s0.all_done());
 
-        progress.insert(
-            s0.chunks[0].chunk_id.clone(),
-            LessonChunkProgress {
-                done: true,
-                attempts: 1,
-                attempted_activities: Vec::new(),
-            },
-        );
-        let s1 = TopicChunkSummary::for_topic(1, &progress);
-        assert_eq!(s1.completed, 1);
-        assert_eq!(s1.next_index, 1);
+        for (i, chunk) in s0.chunks.iter().enumerate() {
+            progress.insert(
+                chunk.chunk_id.clone(),
+                LessonChunkProgress {
+                    done: true,
+                    attempts: 1,
+                    attempted_activities: Vec::new(),
+                },
+            );
+            let st = TopicChunkSummary::for_topic(1, &progress);
+            assert_eq!(st.completed, i + 1);
+            if i + 1 < s0.chunks.len() {
+                assert!(!st.all_done());
+                assert_eq!(st.next_index, i + 1);
+            } else {
+                assert!(st.all_done());
+                assert_eq!(st.next_index, 0);
+            }
+        }
+    }
 
-        progress.insert(
-            s0.chunks[1].chunk_id.clone(),
-            LessonChunkProgress {
-                done: true,
-                attempts: 1,
-                attempted_activities: Vec::new(),
-            },
-        );
-        let s2 = TopicChunkSummary::for_topic(1, &progress);
-        assert_eq!(s2.completed, 2);
-        assert_eq!(s2.next_index, 2);
+    #[test]
+    fn headless_dungeon_motion_renders_without_overflow_at_360x640_and_360x780() {
+        let dir = std::env::temp_dir().join(format!(
+            "dungeon_map_motion_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::new_with_storage(crate::storage::SaveStorage::new(dir.clone()));
+        app.state.has_started = true;
+        app.state.unlocked_dlc_preview = true;
+        app.screen = Screen::Dungeon;
 
-        progress.insert(
-            s0.chunks[2].chunk_id.clone(),
-            LessonChunkProgress {
-                done: true,
-                attempts: 1,
-                attempted_activities: Vec::new(),
-            },
-        );
-        let s3 = TopicChunkSummary::for_topic(1, &progress);
-        assert_eq!(s3.completed, 3);
-        assert!(s3.all_done());
-        assert_eq!(s3.next_index, 0);
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+
+        for (floor_id, reduce_motion, h) in [
+            (1u32, false, 780.0_f32),
+            (7u32, false, 640.0_f32),
+            (7u32, true, 640.0_f32),
+        ] {
+            app.state.active_floor_id = floor_id;
+            app.state.reduce_motion = reduce_motion;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, h))),
+                time: Some(1.25),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.show(ui));
+            assert!(!out.shapes.is_empty());
+            for clipped in &out.shapes {
+                if let egui::Shape::Text(text) = &clipped.shape {
+                    let r = text.visual_bounding_rect();
+                    assert!(
+                        r.max.x <= 361.0,
+                        "Dungeon text overflow at floor {floor_id} (max_x={:.1}): '{}'",
+                        r.max.x,
+                        text.galley.text()
+                    );
+                }
+            }
+            out.textures_delta.clear();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

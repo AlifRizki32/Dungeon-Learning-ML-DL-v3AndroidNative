@@ -1,0 +1,2051 @@
+{
+  "version": 1,
+  "chunks": [
+    {
+      "chunkId": "t12c1",
+      "intuitionBridge": "Saat menilai apakah rumah baru layak dibeli, kamu menimbang lokasi, harga, dan luas bangunan dengan bobot berbeda, lalu menambah selera pribadimu sebelum memutuskan. Satu neuron di jaringan saraf bekerja persis seperti timbangan keputusan sederhana itu.",
+      "extraTerms": [
+        {
+          "term": "pre-aktivasi (z)",
+          "plain": "skor mentah hasil penjumlahan berbobot dan bias sebelum masuk fungsi aktivasi"
+        },
+        {
+          "term": "vektor masukan (x)",
+          "plain": "daftar angka fitur yang menjadi bukti awal bagi neuron"
+        },
+        {
+          "term": "dot product (w·x)",
+          "plain": "hasil mengalikan tiap masukan dengan bobot pasangannya lalu menjumlahkan semua"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Perhatikan tanda negatif pada bobot kedua: bukti yang bernilai positif tetap bisa mengurangi skor akhir jika bobotnya negatif."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Bias ditambahkan sekali saja di akhir agar ambang keputusan neuron bebas bergeser, tidak harus selalu berpusat di nol."
+        }
+      ],
+      "quickRecap": [
+        "Satu neuron linear menghitung transformasi afin z = w·x + b sebelum fungsi aktivasi.",
+        "Bobot w mengatur orientasi bidang pemisah, sedangkan bias b menggeser offset agar tidak terpaku melewati titik asal.",
+        "Kesalahan klasik: lupa menyertakan vektor bias atau salah menyamakan dimensi pasangan elemen w dan x."
+      ]
+    },
+    {
+      "chunkId": "t12c2",
+      "intuitionBridge": "Menyambung dua penggaris lurus dari ujung ke ujung hanya menghasilkan garis lurus yang kaku dan gagal mengikuti jalan berliku. Jaringan saraf butuh engsel lentur agar mampu menekuk batas keputusan mengikuti pola dunia nyata yang rumit.",
+      "extraTerms": [
+        {
+          "term": "sigmoid (σ)",
+          "plain": "fungsi aktivasi berbentuk huruf S yang memampatkan skor ke rentang 0 sampai 1"
+        },
+        {
+          "term": "lapisan linear",
+          "plain": "lapisan yang hanya mengalikan dan menambah tanpa lekukan non-linear"
+        },
+        {
+          "term": "max(0, z)",
+          "plain": "aturan memilih angka lebih besar antara 0 dan z sehingga nilai negatif dipotong jadi 0"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 0,
+          "note": "Cara membaca max(0, z): bandingkan 0 dengan z, lalu ambil yang paling besar; semua angka negatif otomatis terkunci menjadi 0."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Mengalikan 2 lalu mengalikan 3 sama saja dengan mengalikan 6 sekali; tanpa fungsi aktivasi, berapa pun lapisannya akan runtuh menjadi satu lapisan linear."
+        }
+      ],
+      "quickRecap": [
+        "Komposisi transformasi linear tanpa non-linearitas selalu runtuh menjadi satu pemetaan linear tunggal (W2·W1 = W_gabungan).",
+        "ReLU(z) = max(0, z) menjadi standar hidden layer karena murah dihitung dan menjaga gradien tetap 1 di sisi positif.",
+        "Jebakan produksi: neuron bisa mati permanen (dying ReLU) jika z selalu negatif, sehingga varian seperti LeakyReLU atau GELU sering dipakai di arsitektur modern."
+      ]
+    },
+    {
+      "chunkId": "t12c3",
+      "intuitionBridge": "Ketika masakan terasa terlalu asin, koki tidak mengacak seluruh resep dari awal. Ia melacak mundur dari rasa akhir ke tahap mana garam paling banyak masuk, lalu mengurangi takaran di bagian itu saja. Pelacakan kesalahan jaringan bekerja persis seperti itu.",
+      "extraTerms": [
+        {
+          "term": "aturan rantai (chain rule)",
+          "plain": "aturan mengalikan turunan tiap tahap berurutan untuk melacak dampak bobot terhadap loss"
+        },
+        {
+          "term": "learning rate (η)",
+          "plain": "ukuran langkah seberapa besar bobot digeser pada setiap pembaruan"
+        },
+        {
+          "term": "turunan (dL/dw)",
+          "plain": "ukuran seberapa cepat nilai loss berubah saat bobot w digeser sedikit"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Baca dL/dŷ sebagai kepekaan loss terhadap tebakan; hasilnya negatif karena tebakan 2 masih di bawah target 6."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Karena rumus pembaruan dikurangi gradien, gradien negatif bertemu tanda minus justru menambah bobot w agar tebakan naik mendekati target."
+        }
+      ],
+      "quickRecap": [
+        "Backpropagation menerapkan aturan rantai secara efisien dari loss mundur ke parameter: dL/dw = (dL/dŷ)·(dŷ/dw).",
+        "Pembaruan gradien melangkah berlawanan arah kemiringan (w ← w − η·dL/dw) untuk menurunkan loss secara lokal.",
+        "Di graf komputasi dalam, setiap simpul cukup menyimpan nilai forward lokal untuk menghitung perkalian gradien saat backward pass."
+      ]
+    },
+    {
+      "chunkId": "t12c3b",
+      "intuitionBridge": "Bayangkan tim pencari harta yang berangkat dari titik persis sama dengan peta dan aturan identik. Mereka hanya berjalan beriringan dan gagal menyisir area berbeda. Neuron berlapis juga butuh modal awal berbeda tipis agar tiap anggota belajar keahlian unik.",
+      "extraTerms": [
+        {
+          "term": "operator @",
+          "plain": "simbol perkalian matriks di Python dan NumPy"
+        },
+        {
+          "term": "gerbang ReLU (Z1 > 0)",
+          "plain": "masker bernilai 1 untuk neuron aktif dan 0 untuk neuron mati saat aliran gradien mundur"
+        },
+        {
+          "term": "gerbang XOR",
+          "plain": "pola logika klasik bernilai 1 saat dua masukan berbeda yang tidak bisa dipisah satu garis lurus"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 4,
+          "note": "Ekspresi (Z1 > 0) bertindak seperti saklar: neuron yang saat forward bernilai negatif mendapat pengali 0 sehingga gradiennya tidak diteruskan."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Jika semua entri W1 bernilai nol, setiap neuron menghasilkan angka dan gradien identik di setiap langkah sehingga tidak pernah memecah peran."
+        }
+      ],
+      "quickRecap": [
+        "MLP minimal 2 lapis (input → hidden + non-linear → output) mampu merepresentasikan batas keputusan non-linear seperti XOR.",
+        "Inisialisasi nol memicu masalah simetri (semua neuron menerima gradien identik); gunakan inisialisasi acak berskala seperti He/Kaiming untuk ReLU atau Xavier untuk tanh/sigmoid.",
+        "Bias b aman diinisialisasi nol, tetapi matriks bobot W wajib acak berskala kecil agar aktivasi tidak langsung meledak atau jenuh."
+      ]
+    },
+    {
+      "chunkId": "t12c4",
+      "intuitionBridge": "Saat menuruni bukit berkabut dengan lereng yang sebagian curam dan sebagian landai, memakai ukuran langkah yang kaku bikin kamu terpeleset di tebing atau merayap di dataran. Pengatur langkah adaptif otomatis menyesuaikan laju tiap arah agar cepat sampai dasar.",
+      "extraTerms": [
+        {
+          "term": "learning rate (η)",
+          "plain": "faktor pengali utama yang mengendalikan seberapa jauh bobot bergeser per langkah"
+        },
+        {
+          "term": "rata-rata bergerak",
+          "plain": "ringkasan riwayat gradien langkah sebelumnya agar arah pembaruan lebih stabil"
+        },
+        {
+          "term": "divergen",
+          "plain": "kondisi ketika langkah terlalu besar sehingga loss justru memantul naik tak terkendali"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Saat selisih gradien antar-bobot mencapai ratusan kali lipat, satu nilai η di SGD selalu terlalu besar untuk satu bobot atau terlalu kecil untuk bobot lain."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Adam membagi arah gradien rata-rata dengan akar rata-rata kuadratnya sehingga skala langkah tiap bobot otomatis ternormalisasi mendekati η."
+        }
+      ],
+      "quickRecap": [
+        "SGD polos (w ← w − η·g) sensitif terhadap skala fitur dan kelengkungan lembah loss yang anisotropik.",
+        "Adam menggabungkan momen pertama (momentum gradien) dan momen kedua (skala adaptif per parameter) untuk konvergensi awal yang cepat.",
+        "Trade-off produksi: Adam cepat konvergen dengan tuning minim, namun SGD + momentum atau AdamW sering memberi generalisasi lebih baik di visi dan Transformer."
+      ]
+    },
+    {
+      "chunkId": "t12c4b",
+      "intuitionBridge": "Saat memindahkan seratus kardus pindahan, mengangkut satu per satu terlalu melelahkan, sedangkan mengangkut semuanya sekaligus tidak muat di mobil. Mengangkut beberapa kardus per perjalanan jauh lebih cepat dan teratur. Begitulah model memproses potongan data.",
+      "extraTerms": [
+        {
+          "term": "batch size",
+          "plain": "jumlah contoh data yang dimasukkan ke dalam satu mini-batch"
+        },
+        {
+          "term": "full-batch",
+          "plain": "strategi memproses seluruh dataset sekaligus sebelum satu kali pembaruan bobot"
+        },
+        {
+          "term": "gradien stokastik",
+          "plain": "taksiran gradien dari sebagian kecil data yang agak berisik tetapi sangat cepat dihitung"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 4,
+          "note": "Ingat rumusnya: jumlah pembaruan bobot dalam 1 epoch adalah total data dibagi ukuran mini-batch; 3 epoch berarti 3 × 3 = 9 iterasi."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Mini-batch memanfaatkan komputasi paralel GPU sambil menyisakan sedikit derau gradien yang justru membantu keluar dari lembah dangkal."
+        }
+      ],
+      "quickRecap": [
+        "1 epoch = 1 lintasan penuh dataset; iterasi per epoch = ⌈N ÷ batch_size⌉; setiap iterasi melakukan 1 kali optimizer.step().",
+        "Batch terlalu kecil memicu gradien berisik dan pemanfaatan GPU rendah; batch terlalu besar boros VRAM dan rentan mendarat di minimum tajam.",
+        "Saat menggandakan batch size di produksi, sesuaikan learning rate (linear atau sqrt scaling) agar dinamika konvergensi tetap terjaga."
+      ]
+    },
+    {
+      "chunkId": "t13c1",
+      "intuitionBridge": "Menghitung turunan puluhan lapis jaringan dengan pulpen di kertas sangat rawan salah tanda. Bayangkan kamu punya asisten otomatis yang diam-diam mencatat setiap operasi hitunganmu, lalu langsung membacakan arah perbaikannya begitu diminta.",
+      "extraTerms": [
+        {
+          "term": "requires_grad=True",
+          "plain": "penanda pada tensor agar PyTorch merekam operasi untuk menghitung gradiennya"
+        },
+        {
+          "term": "w.grad",
+          "plain": "atribut tempat menyimpan angka gradien dL/dw sesudah pemanggilan backward()"
+        },
+        {
+          "term": "graf komputasi",
+          "plain": "peta alur operasi matematika yang dibangun dinamis oleh PyTorch saat forward pass"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Biasanya hanya bobot yang diberi requires_grad=True karena bobotlah yang akan diperbarui; data masukan x cukup menjadi angka tetap."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Hati-hati: loss.backward() baru mengisi nilai w.grad dan belum mengubah isi w; perubahan bobot baru terjadi saat optimizer.step()."
+        }
+      ],
+      "quickRecap": [
+        "PyTorch membangun dynamic computation graph saat forward pass dan menjalankan reverse-mode autodiff melalui loss.backward().",
+        "Hanya tensor leaf bertanda requires_grad=True yang menyimpan gradien final di atribut .grad.",
+        "Jebakan umum: lupa memisahkan backward() (hitung gradien) dari optimizer.step() (update bobot), atau memanggil backward() pada tensor non-skalar."
+      ]
+    },
+    {
+      "chunkId": "t13c2",
+      "intuitionBridge": "Bayangkan kamu mencatat skor tiap ronde permainan di papan tulis kecil. Kalau kamu lupa menghapus angka ronde lama sebelum menulis skor ronde baru, hitungannya tercampur dan keputusanmu meleset. Urutan pelatihan menjaga papan catatan selalu bersih sebelum dipakai ulang.",
+      "extraTerms": [
+        {
+          "term": "zero_grad()",
+          "plain": "perintah mengosongkan sisa gradien iterasi sebelumnya agar tidak menumpuk"
+        },
+        {
+          "term": "forward pass",
+          "plain": "aliran data masukan dari awal hingga menghasilkan prediksi model"
+        },
+        {
+          "term": "akumulasi gradien",
+          "plain": "penjumlahan otomatis gradien baru ke nilai .grad lama di PyTorch"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "PyTorch sengaja menjumlahkan gradien secara bawaan untuk mendukung teknik gradient accumulation, sehingga zero_grad() wajib dipanggil tiap batch normal."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Tanpa membersihkan papan, gradien −16 yang tersisa ditambah −16 baru menjadi −32 sehingga bobot melonjak dua kali lebih jauh dari seharusnya."
+        }
+      ],
+      "quickRecap": [
+        "Pola kanonik pelatihan PyTorch: forward → loss → optimizer.zero_grad(set_to_none=True) → loss.backward() → optimizer.step().",
+        "Default grad accumulation berguna untuk mensimulasikan batch besar di GPU ber-VRAM kecil, tetapi menjadi silent bug bila zero_grad() terlewat.",
+        "Gunakan set_to_none=True pada zero_grad() di produksi untuk menghemat operasi penulisan memori nol."
+      ]
+    },
+    {
+      "chunkId": "t13c3",
+      "intuitionBridge": "Atlet lari kadang berlatih memakai rompi pemberat agar tubuhnya lebih tangguh, tetapi saat lomba resmi rompi itu wajib dilepas supaya ia melaju maksimal. Model juga punya dua sikap terpisah: mode latihan dengan gangguan acak, dan mode ujian yang tenang penuh.",
+      "extraTerms": [
+        {
+          "term": "model.eval()",
+          "plain": "saklar yang mematikan dropout dan mengunci statistik batch norm untuk evaluasi"
+        },
+        {
+          "term": "model.train()",
+          "plain": "saklar yang mengaktifkan kembali mode latihan setelah evaluasi selesai"
+        },
+        {
+          "term": "running stats",
+          "plain": "rata-rata dan varians tersimpan yang dipakai BatchNorm saat evaluasi"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Satu perintah model.eval() langsung mengubah perilaku seluruh lapisan sensitif-mode seperti Dropout dan BatchNorm di dalam model."
+        },
+        {
+          "stepIndex": 3,
+          "note": "model.eval() mengatur perilaku lapisan, sedangkan torch.no_grad() mematikan pencatatan graf autograd; keduanya selalu berpasangan saat validasi dan inferensi."
+        }
+      ],
+      "quickRecap": [
+        "Selalu pasangkan model.eval() dengan blok with torch.no_grad(): (atau torch.inference_mode()) saat validasi dan serving.",
+        "model.eval() menonaktifkan Dropout dan mengalihkan BatchNorm ke running mean/var; torch.no_grad() memangkas memori aktivasi dan mempercepat eksekusi.",
+        "Jebakan klasik: lupa memanggil model.train() kembali setelah blok validasi di dalam loop epoch."
+      ]
+    },
+    {
+      "chunkId": "t13c4",
+      "intuitionBridge": "Merakit mobil tidak dilakukan dengan mengelas baut satu per satu dari besi mentah, melainkan memakai rangka standar lalu menyatukan komponen di bengkel yang sama. Cetak biru model merapikan semua lapisan, dan data wajib ditaruh di perangkat hitung yang sama.",
+      "extraTerms": [
+        {
+          "term": "nn.Linear",
+          "plain": "lapisan siap pakai PyTorch yang menghitung y = x·Wᵀ + b beserta bobot dan biasnya"
+        },
+        {
+          "term": "CrossEntropyLoss",
+          "plain": "fungsi loss klasifikasi multi-kelas yang sudah menyertakan log-softmax di dalamnya"
+        },
+        {
+          "term": "double-softmax",
+          "plain": "bug memasang softmax dua kali yang melemahkan gradien dan merusak pelatihan"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Setiap neuron keluaran punya bobot sebanyak fitur masuk ditambah 1 bias, jadi nn.Linear(4, 8) menyimpan (4 × 8) + 8 = 40 parameter."
+        },
+        {
+          "stepIndex": 4,
+          "note": "CrossEntropyLoss menggabungkan LogSoftmax dan NLLLoss secara stabil numerik, sehingga output forward() wajib berupa logit mentah tanpa softmax."
+        }
+      ],
+      "quickRecap": [
+        "Subkelas nn.Module wajib memanggil super().__init__() agar seluruh sub-modul dan parameter otomatis terdaftar ke model.parameters().",
+        "nn.CrossEntropyLoss menerima raw logits [B, C] dan target indeks kelas bertipe Long [B]; memasang Softmax sebelumnya menyebabkan double-softmax dan gradien tumpul.",
+        "Pastikan model, tensor input, dan tensor label berada di device yang identik (.to(device)) untuk mencegah RuntimeError lintas CPU/CUDA."
+      ]
+    },
+    {
+      "chunkId": "t13c5",
+      "intuitionBridge": "Setelah berjam-jam bermain gim petualangan sampai bos terakhir, kamu tentu menyimpan progresnya agar besok tidak mengulang dari awal. Pelatihan model juga memisahkan gudang data, kurir pengantar potongan data, dan berkas simpanan bobot agar siap dimuat ulang.",
+      "extraTerms": [
+        {
+          "term": "Dataset",
+          "plain": "wadah standar PyTorch yang tahu jumlah total contoh dan cara mengambil satu sampel ke-i"
+        },
+        {
+          "term": "shuffle",
+          "plain": "pengaturan mengacak urutan contoh di awal setiap epoch pelatihan"
+        },
+        {
+          "term": "weights_only=True",
+          "plain": "opsi pemuatan aman PyTorch yang hanya membaca tensor bobot tanpa menjalankan kode acak"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Mengacak urutan dengan shuffle=True pada train_loader mencegah model menghafal urutan data dan membuat tiap mini-batch lebih representatif."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Karena state_dict hanya menyimpan kamus angka bobot tanpa struktur kelasnya, kamu harus membuat objek arsitektur identik dulu sebelum load_state_dict()."
+        }
+      ],
+      "quickRecap": [
+        "Pisahkan abstraksi Dataset (akses sampel) dan DataLoader (batching, shuffle=True untuk latih, shuffle=False untuk validasi/uji).",
+        "Simpan model.state_dict() alih-alih pickle seluruh objek model agar portabel lintas struktur direktori dan versi kode.",
+        "Selalu muat checkpoint dengan torch.load(..., weights_only=True) untuk menghindari risiko eksekusi kode berbahaya dari file pickle."
+      ]
+    },
+    {
+      "chunkId": "t14c1",
+      "intuitionBridge": "Saat mencari kucing di foto besar, matamu tidak menatap seluruh piksel sekaligus secara kaku. Kamu menggeser fokus kecil dari sudut ke sudut untuk mengenali telinga atau garis tepi yang sama di mana pun letaknya. Sapuan kaca pembesar di visi komputer meniru cara mata itu.",
+      "extraTerms": [
+        {
+          "term": "peta fitur (feature map)",
+          "plain": "matriks angka keluaran yang menunjukkan di posisi mana pola kernel terdeteksi kuat"
+        },
+        {
+          "term": "weight sharing",
+          "plain": "pemakaian bobot kernel yang sama di seluruh posisi gambar agar hemat parameter"
+        },
+        {
+          "term": "jendela lokal",
+          "plain": "potongan kecil piksel gambar yang sedang ditutup kernel pada satu posisi"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Jangan berhenti sesudah mengalikan tiap kotak; keempat hasil perkalian harus dijumlahkan menjadi satu angka tunggal untuk posisi jendela itu."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Kernel 2×2 hanya bisa menempati 2 posisi mendatar dan 2 posisi menurun pada gambar 3×3 tanpa bingkai, sehingga peta fiturnya berukuran 2×2."
+        }
+      ],
+      "quickRecap": [
+        "Konvolusi 2D menggeser kernel bobot kecil secara translasi-ekivarian untuk menghasilkan feature map berbasis dot product lokal.",
+        "Weight sharing memangkas drastis jumlah parameter dibanding lapisan fully connected dan memungkinkan pola sama dikenali di posisi mana pun.",
+        "Jebakan implementasi: secara matematis operasi Conv2d di framework DL sebenarnya adalah cross-correlation (kernel tidak dibalik 180 derajat)."
+      ]
+    },
+    {
+      "chunkId": "t14c2",
+      "intuitionBridge": "Saat menyapu foto memakai bingkai kecil, tepi gambar sering terpotong dan ukuran hasilnya menyusut. Dengan menambah bingkai kosong di pinggir ukurannya tetap utuh, atau sebaliknya melangkah lebar dan meringkas tiap petak supaya pemrosesan lebih cepat.",
+      "extraTerms": [
+        {
+          "term": "pembulatan lantai (⌊...⌋)",
+          "plain": "aturan membulatkan hasil bagi ke bilangan bulat di bawahnya bila tidak habis dibagi"
+        },
+        {
+          "term": "max pooling",
+          "plain": "peringkasan yang memilih nilai paling besar di tiap petak kecil sebagai wakil fitur"
+        },
+        {
+          "term": "Conv2d",
+          "plain": "lapisan konvolusi dua dimensi untuk memproses data citra bertinggi dan berlebar"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 0,
+          "note": "Padding p ditambahkan di kedua sisi (kiri dan kanan, atau atas dan bawah), itulah sebabnya rumus memakai 2p; tanda ⌊...⌋ membulatkan ke bawah."
+        },
+        {
+          "stepIndex": 7,
+          "note": "Urutan Conv2d → ReLU → MaxPool2d mengekstrak pola dulu, membuang sinyal negatif, baru mengecilkan dimensi spasial sambil mempertahankan sinyal terkuat."
+        }
+      ],
+      "quickRecap": [
+        "Dimensi keluaran konvolusi: O = ⌊(n − k + 2p) ÷ s⌋ + 1; untuk kernel ganjil k dengan s = 1, p = (k − 1)/2 menjaga ukuran spasial (same padding).",
+        "Stride > 1 dan MaxPool2d sama-sama melakukan downsampling untuk memperluas receptive field dan menekan biaya komputasi lapis berikutnya.",
+        "Jebakan bug bentuk tensor: lupa menambah +1 atau lupa faktor 2p saat menghitung ukuran fitur sebelum diratakan ke lapisan Linear."
+      ]
+    },
+    {
+      "chunkId": "t14c3",
+      "intuitionBridge": "Satu stempel karet kecil bisa kamu cap di kertas catatan maupun di spanduk lebar tanpa perlu membeli karet tambahan. Jumlah bobot penyaring gambar hanya bergantung pada ukuran stempel dan jumlah lapisan warnanya, bukan pada seberapa besar ukuran fotonya.",
+      "extraTerms": [
+        {
+          "term": "C_masuk & C_keluar",
+          "plain": "jumlah kanal masukan dan jumlah filter keluaran pada lapisan konvolusi"
+        },
+        {
+          "term": "bias per filter",
+          "plain": "satu angka geser tunggal yang ditambahkan ke seluruh peta fitur hasil satu filter"
+        },
+        {
+          "term": "independensi resolusi",
+          "plain": "sifat jumlah bobot konvolusi yang tidak berubah meski tinggi dan lebar gambar berubah"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Pada foto RGB 3 kanal, satu filter sebenarnya berbentuk balok 3×3×3 (27 bobot) yang menembus ketiga kanal warna sekaligus, ditambah tepat 1 bias."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Foto lebih besar memang memperbesar peta fitur dan waktu hitung, tetapi jumlah parameter bobot yang disimpan di filter tetap persis sama."
+        }
+      ],
+      "quickRecap": [
+        "Jumlah parameter Conv2d = (k_h · k_w · C_in + 1) · C_out (atau tanpa +1 bila diikuti BatchNorm dan bias=False).",
+        "Ukuran spasial H × W tidak memengaruhi jumlah bobot konvolusi, tetapi berbanding lurus dengan FLOPs dan konsumsi RAM aktivasi.",
+        "Arsitektur modern memakai konvolusi 1×1 (pointwise) dan depthwise separable untuk memangkas parameter dan FLOPs secara drastis."
+      ]
+    },
+    {
+      "chunkId": "t14c4",
+      "intuitionBridge": "Untuk membuat poster kesehatan, jauh lebih cepat merekrut desainer yang sudah mahir soal warna dan bentuk daripada mengajar seseorang dari nol cara memegang pensil. Meminjam mata model senior lalu melatih ulang bab terakhirnya menghemat waktu dan ribuan foto.",
+      "extraTerms": [
+        {
+          "term": "backbone",
+          "plain": "lapisan-lapisan awal hingga tengah model pralatih yang bertugas mengekstrak fitur umum"
+        },
+        {
+          "term": "kepala klasifikasi (model.fc)",
+          "plain": "lapisan akhir yang memetakan fitur menjadi skor kelas khusus proyekmu"
+        },
+        {
+          "term": "overfitting",
+          "plain": "kondisi model menghafal data latih kecil sehingga gagal saat melihat foto baru"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Membekukan backbone lewat requires_grad = False melindungi fitur tepi dan tekstur yang sudah matang agar tidak rusak oleh gradien acak kepala baru."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Mengirim hanya model.fc.parameters() ke optimizer memastikan hanya lapisan kepala yang diperbarui di tahap awal sehingga latihan cepat dan stabil."
+        }
+      ],
+      "quickRecap": [
+        "Alur standar transfer learning: muat bobot pralatih → bekukan backbone → ganti head sesuai jumlah kelas → latih head → opsional unfreeze bertahap dengan LR kecil.",
+        "Melatih sebagian kecil parameter pada dataset terbatas menekan varians dan mencegah overfitting parah dibanding melatih CNN besar dari awal.",
+        "Jebakan produksi: lupa menyamakan normalisasi citra (mean/std ImageNet) saat inferensi dengan model pralatih."
+      ]
+    },
+    {
+      "chunkId": "t14c4b",
+      "intuitionBridge": "Meski kamu berfoto agak miring atau di cahaya redup, temanmu tetap langsung mengenalimu; variasi seperti itu melatih mata model lebih tangguh. Sementara di gedung sangat tinggi, jalur lift pintas menjaga sinyal perbaikan tidak kehabisan napas di tangga.",
+      "extraTerms": [
+        {
+          "term": "vanishing gradient",
+          "plain": "gejala sinyal gradien mengecil mendekati nol saat melewati terlalu banyak lapisan"
+        },
+        {
+          "term": "fungsi residual F(x)",
+          "plain": "cabang konvolusi yang cukup mempelajari selisih perbaikan di atas masukan x"
+        },
+        {
+          "term": "invariansi label",
+          "plain": "syarat bahwa transformasi augmentasi tidak boleh mengubah arti kelas objek"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Selalu uji dengan mata manusia: membalik foto kucing ke kanan-kiri tetap kucing, tetapi membalik angka 6 secara vertikal mengubahnya jadi 9."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Karena y = F(x) + x, turunan terhadap x memiliki suku +1 langsung sehingga sinyal gradien tetap mengalir utuh ke lapisan awal meski jaringan sangat dalam."
+        }
+      ],
+      "quickRecap": [
+        "Residual connection y = ReLU(F(x) + x) menciptakan jalan pintas identitas bagi gradien (∂y/∂x = ∂F/∂x + I) untuk mengatasi degradasi dan vanishing gradient.",
+        "Data augmentation hanya diterapkan pada split latih (bukan validasi/uji) dan wajib mempertahankan semantik label.",
+        "Jika dimensi kanal atau spasial x dan F(x) berbeda, ResNet menambahkan proyeksi Conv 1×1 pada cabang skip agar penjumlahan cocok."
+      ]
+    },
+    {
+      "chunkId": "t15c1",
+      "intuitionBridge": "Untuk menebak apakah cuaca sejam lagi hujan, kamu melihat langit beberapa jam terakhir secara berurutan, bukan mengacak catatan bulan depan lalu mengintipnya. Data berurutan perlu dipotong menjadi potongan pendek berurutan dan selalu dipisah mengikuti arah waktu.",
+      "extraTerms": [
+        {
+          "term": "sliding window",
+          "plain": "teknik menggeser potongan jendela satu langkah demi satu langkah sepanjang deret waktu"
+        },
+        {
+          "term": "data leakage temporal",
+          "plain": "kebocoran informasi masa depan ke data latih akibat pengacakan waktu"
+        },
+        {
+          "term": "shuffle=False",
+          "plain": "pengaturan membiarkan urutan kronologis utuh saat membagi data latih dan uji"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Cek cepat jumlah pasangan: dari 6 angka dengan jendela 3, posisi mulai yang muat hanya di indeks 0, 1, dan 2 sehingga terbentuk tepat 6 − 3 = 3 pasangan."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Jika data diacak, nilai menit ke-10 bisa masuk data uji sementara menit ke-9 dan ke-11 masuk data latih sehingga model sekadar menyontek tetangga waktunya."
+        }
+      ],
+      "quickRecap": [
+        "Framing supervised deret waktu: panjang deret N dengan jendela W dan horizon 1 menghasilkan N − W pasangan (X_t, y_t).",
+        "Wajib memakai split kronologis (latih lebih awal, validasi/uji lebih akhir, shuffle=False) atau walk-forward validation untuk mencegah temporal leakage.",
+        "Normalisasi fitur (scaler) wajib di-fit hanya pada rentang waktu latih agar statistik puncak masa depan tidak bocor."
+      ]
+    },
+    {
+      "chunkId": "t15c2",
+      "intuitionBridge": "Saat membaca novel halaman demi halaman, kamu membawa ringkasan cerita di kepala lalu memperbaruinya tiap kalimat baru. Namun jika bukunya terlalu panjang tanpa catatan khusus, detail bab awal perlahan memudar. Jaringan berurutan polos punya ingatan seperti itu.",
+      "extraTerms": [
+        {
+          "term": "bobot rekuren (W_h)",
+          "plain": "bobot yang memproses ringkasan keadaan sebelumnya h_(t−1) pada setiap langkah waktu"
+        },
+        {
+          "term": "peluruhan ingatan",
+          "plain": "melemahnya pengaruh masukan lama karena terus dikalikan berulang tiap langkah"
+        },
+        {
+          "term": "BPTT",
+          "plain": "Backpropagation Through Time, perambatan gradien mundur melintasi seluruh langkah waktu"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 0,
+          "note": "Tanda t dan t−1 menandai urutan waktu: keadaan h sekarang selalu menggabungkan ringkasan satu langkah sebelumnya dengan masukan terbaru."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Karena dikali 0,5 di tiap langkah, kontribusi masukan pertama menyusut eksponensial (2 → 1 → 0,5 → 0,25); hal serupa terjadi pada gradien di urutan panjang."
+        }
+      ],
+      "quickRecap": [
+        "RNN berbagi bobot yang sama di setiap langkah waktu: h_t = f(W_x·x_t + W_h·h_(t−1) + b).",
+        "Perkalian berulang W_h sepanjang urutan T memicu vanishing atau exploding gradient (tergantung nilai eigen W_h), membatasi memori jangka panjang.",
+        "Mitigasi klasik: gradient clipping untuk mencegah ledakan gradien, serta beralih ke LSTM/GRU atau Transformer untuk ketergantungan jarak jauh."
+      ]
+    },
+    {
+      "chunkId": "t15c3",
+      "intuitionBridge": "Bayangkan kamu membaca laporan panjang sambil memegang buku catatan. Kamu memutuskan catatan lama mana yang dicoret, fakta baru mana yang ditulis, dan bagian mana yang dibacakan sekarang. Tiga katup pengatur memori bekerja seperti itu agar ingatan penting tetap awet.",
+      "extraTerms": [
+        {
+          "term": "gerbang lupa (f)",
+          "plain": "katup bernilai 0 sampai 1 yang menentukan berapa porsi memori lama c_lama dipertahankan"
+        },
+        {
+          "term": "gerbang masuk & keluar (i, o)",
+          "plain": "katup pengatur seberapa banyak informasi baru ditulis dan seberapa banyak memori dikeluarkan"
+        },
+        {
+          "term": "tanh",
+          "plain": "fungsi aktivasi yang menjaga nilai tetap terikat halus antara −1 dan +1"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Perhatikan penjumlahan linear pada c_baru: ketika gerbang lupa f mendekati 1, informasi dan gradien dapat melaju jauh tanpa cepat meluruh."
+        },
+        {
+          "stepIndex": 6,
+          "note": "Fungsi tanh memampatkan isi sel memori ke rentang −1 hingga +1 sebelum disaring gerbang keluar o menjadi hidden state h_baru."
+        }
+      ],
+      "quickRecap": [
+        "LSTM memisahkan jalur memori panjang c_t dari keluaran kerja h_t lewat tiga gerbang sigmoid f, i, o ∈ [0, 1]: c_t = f·c_(t−1) + i·kandidat.",
+        "Pembaruan aditif pada cell state c_t membuka jalur gradien konstan (constant error carousel) yang meredam vanishing gradient RNN polos.",
+        "Trade-off produksi: LSTM tetap memproses urutan secara sekuensial (kurang paralel di GPU dibanding Transformer) dan memiliki ~4× parameter RNN polos."
+      ]
+    },
+    {
+      "chunkId": "t15c4",
+      "intuitionBridge": "Sebelum membeli alat mahal untuk meramal suhu lima menit lagi, wajar jika kamu membandingkannya dulu dengan tebakan super malas: suhu nanti sama dengan sekarang. Kalau model rumitmu masih kalah dari tebakan malas itu, berarti modelnya belum layak dipasang.",
+      "extraTerms": [
+        {
+          "term": "galat mutlak (|y − ŷ|)",
+          "plain": "jarak selisih positif antara nilai asli dan tebakan tanpa melihat tanda plus atau minus"
+        },
+        {
+          "term": "notasi ŷ_t",
+          "plain": "simbol untuk nilai tebakan model pada langkah waktu ke-t"
+        },
+        {
+          "term": "persen perbaikan",
+          "plain": "seberapa besar galat model berkurang dibandingkan galat baseline awal"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Dari 4 angka pengamatan hanya ada 3 titik yang dievaluasi karena angka pertama tidak punya nilai sebelumnya untuk dijadikan tebakan baseline."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Menghitung penurunan MAE relatif terhadap baseline (2,33 → 0,67 berarti 71% lebih kecil) menunjukkan apakah kerumitan model benar-benar terbayar."
+        }
+      ],
+      "quickRecap": [
+        "Baseline persistence (ŷ_t = y_(t−1)) adalah tolok ukur wajib tercepat pada deret waktu berkorelasi autokorelasi tinggi.",
+        "MAE = (1/N) Σ |y_i − ŷ_i| mudah dibaca dalam satuan asli target dan lebih tahan terhadap pencilan dibanding RMSE.",
+        "Jangan pernah merilis model deret waktu sebelum membuktikan MAE/RMSE-nya mengalahkan baseline persistence dan seasonal naive secara konsisten."
+      ]
+    },
+    {
+      "chunkId": "t16c1",
+      "intuitionBridge": "Bayangkan tiga juri memberi nilai mentah berbeda untuk peserta lomba, ada yang minus dan ada yang besar. Supaya hadiah seratus persen bisa dibagi adil sesuai keunggulannya, nilai mentah itu diubah menjadi porsi positif yang jumlahnya tepat penuh.",
+      "extraTerms": [
+        {
+          "term": "bilangan Euler (e ≈ 2,718)",
+          "plain": "konstanta pangkat yang memastikan hasil eksponensial selalu positif dan mempertegas selisih skor"
+        },
+        {
+          "term": "notasi sigma (Σ)",
+          "plain": "simbol penjumlahan seluruh suku pada daftar"
+        },
+        {
+          "term": "invariansi geser",
+          "plain": "sifat softmax yang hasilnya tetap sama walau semua skor dikurangi skor maksimum"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 0,
+          "note": "Memangkatkan e dengan setiap skor menjamin skor negatif sekalipun berubah menjadi positif sekaligus memberi jarak lebih tegas bagi pemenang."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Membagi masing-masing nilai dengan total 11,11 memastikan jumlah seluruh bobot tepat 1,00 sehingga bisa dibaca seperti persentase perhatian."
+        }
+      ],
+      "quickRecap": [
+        "Softmax memetakan vektor skor riil ke distribusi probabilitas positif: p_i = exp(s_i) / Σ_j exp(s_j), dengan Σ p_i = 1.",
+        "Dalam implementasi produksi, kurangi skor maksimum dulu (s_i − max(s)) sebelum eksponensial untuk mencegah numeric overflow menjadi NaN.",
+        "Softmax sensitif terhadap skala skor: skor besar membuat distribusi mendekati one-hot (jenuh) dan mengecilkan gradien."
+      ]
+    },
+    {
+      "chunkId": "t16c2",
+      "intuitionBridge": "Saat membaca kalimat panjang lalu menemui kata ganti 'ia', matamu otomatis melompat mundur mencari tokoh yang dimaksud. Kamu membawa pertanyaan, memindai label tiap kata, lalu menyerap makna dari kata paling cocok. Mekanisme perhatian meniru lompatan fokus itu.",
+      "extraTerms": [
+        {
+          "term": "Q·Kᵀ",
+          "plain": "perkalian dot product antara query dan key transpose untuk mengukur kecocokan semua pasangan kata"
+        },
+        {
+          "term": "jumlah berbobot",
+          "plain": "campuran beberapa vektor value sesuai persentase bobot atensinya"
+        },
+        {
+          "term": "self-attention",
+          "plain": "mekanisme ketika Q, K, dan V seluruhnya diproyeksikan dari urutan masukan yang sama"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Dot product q·k bernilai besar saat arah vektor pencarian dan label sejajar, lalu mengecil atau negatif saat tidak relevan."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Bobot softmax 0,73 dan 0,27 bukanlah jawaban akhir, melainkan takaran untuk mencampur isi Value 10 dan 20 menjadi keluaran kontekstual 12,7."
+        }
+      ],
+      "quickRecap": [
+        "Self-attention menghitung bobot konteks secara dinamis dari interaksi input: skor = Q·Kᵀ, bobot = softmax(skor), keluaran = bobot·V.",
+        "Q, K, V dibentuk lewat proyeksi linear terpisah (X·W_Q, X·W_K, X·W_V) dari urutan token yang sama.",
+        "Keunggulan atas RNN: koneksi langsung berjarak O(1) antar-posisi mana pun dalam kalimat serta penuh paralelisasi saat pelatihan."
+      ]
+    },
+    {
+      "chunkId": "t16c3",
+      "intuitionBridge": "Dua kalimat yang memakai kata persis sama tetapi urutannya dibalik punya arti bertolak belakang, seperti kucing makan ikan versus ikan makan kucing. Karena sorotan kata murni tidak mengenal kanan-kiri dan skornya mudah meluap, kita butuh peredam skor dan nomor kursi.",
+      "extraTerms": [
+        {
+          "term": "faktor skala (√d_k)",
+          "plain": "akar dimensi key yang dipakai membagi skor Q·Kᵀ agar varians tetap sekitar 1"
+        },
+        {
+          "term": "kejenuhan softmax",
+          "plain": "kondisi ketika satu bobot mendekati 100% sehingga gradien menyusut hampir nol"
+        },
+        {
+          "term": "invariansi permutasi",
+          "plain": "sifat attention murni yang tidak berubah jika urutan token diacak tanpa info posisi"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Saat skor terlalu ekstrem seperti [8, 0], softmax terlalu yakin (99,97% vs 0,03%) sehingga turunan melandai dan bobot sulit diperbarui."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Karena operasi Q·Kᵀ tidak mengenal urutan kiri-kanan, positional encoding (sinusoidal, learned, atau RoPE) wajib ditambahkan agar urutan kata terbaca."
+        }
+      ],
+      "quickRecap": [
+        "Scaled Dot-Product Attention membagi Q·Kᵀ dengan √d_k untuk menjaga varians dot product tetap O(1) dan mencegah saturasi softmax.",
+        "Self-attention bersifat permutation-equivariant; tanpa positional encoding (sinusoidal, ALiBi, atau RoPE), model memperlakukan kalimat seperti bag-of-words.",
+        "Dalam LLM modern, Rotary Positional Embedding (RoPE) banyak menggantikan encoding aditif awal karena menangkap posisi relatif dengan lebih baik."
+      ]
+    },
+    {
+      "chunkId": "t16c4",
+      "intuitionBridge": "Bayangkan ruang rapat tempat setiap peserta wajib berjabat tangan dengan seluruh peserta lain satu per satu. Kalau peserta bertambah dua kali lipat, jumlah jabat tangannya langsung naik empat kali lipat. Biaya tabel sorotan kata juga membengkak seperti itu.",
+      "extraTerms": [
+        {
+          "term": "kompleksitas kuadrat O(n²)",
+          "plain": "pertumbuhan hitungan dan memori yang berbanding lurus dengan kuadrat panjang token n"
+        },
+        {
+          "term": "cross-attention",
+          "plain": "attention saat decoder memakai query sendiri untuk membaca key dan value dari encoder"
+        },
+        {
+          "term": "matriks atensi (n×n)",
+          "plain": "tabel bobot dua dimensi yang mencatat perhatian tiap token terhadap seluruh token lain"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Notasi O(n²) berarti menggandakan panjang teks dari 10 ke 20 token tidak melipatduakan biaya, melainkan melipatempatkannya dari 100 ke 400 bobot."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Bedakan self-attention (Q, K, V dari sumber sama) dengan cross-attention (Q dari decoder, sedangkan K dan V dari keluaran encoder)."
+        }
+      ],
+      "quickRecap": [
+        "Matriks attention standar berukuran n × n menuntut waktu dan memori O(n²), menjadi bottleneck utama konteks panjang.",
+        "Encoder-Decoder (T5, penerjemahan klasik) memproses input bidireksional di encoder lalu membangkitkan output autoregresif lewat cross-attention di decoder.",
+        "Di produksi, FlashAttention menekan memori dari O(n²) ke O(n) lewat tiling SRAM tanpa mengubah hasil matematis attention."
+      ]
+    },
+    {
+      "chunkId": "t16c5",
+      "intuitionBridge": "Saat menyunting artikel penting, satu penyunting mungkin jeli soal ejaan sementara penyunting lain peka pada alur cerita dan fakta. Memecah tugas ke beberapa penyunting serentak lalu menggabungkan catatannya menghasilkan pemahaman jauh lebih kaya.",
+      "extraTerms": [
+        {
+          "term": "dimensi model (d_model)",
+          "plain": "panjang vektor representasi tiap token yang mengalir konsisten antar blok Transformer"
+        },
+        {
+          "term": "Concat",
+          "plain": "penggabungan keluaran semua kepala attention secara berdampingan kembali ke panjang d_model"
+        },
+        {
+          "term": "residual connection (+ x)",
+          "plain": "jalur pintas penjumlahan masukan asli x ke keluaran sub-blok agar gradien tetap lancar"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 0,
+          "note": "Membagi d_model = 256 menjadi 4 kepala berdimensi d_k = 64 membuat total biaya hitungan tetap sebanding dengan satu kepala besar."
+        },
+        {
+          "stepIndex": 4,
+          "note": "LayerNorm menormalkan fitur per token secara mandiri, bukan antar contoh batch, sehingga tetap stabil meski ukuran batch kecil atau panjang kalimat bervariasi."
+        }
+      ],
+      "quickRecap": [
+        "Multi-Head Attention memproyeksikan d_model ke h subruang berukuran d_k = d_model / h secara paralel, lalu Concat + proyeksi linear W_O.",
+        "Satu blok Transformer memadukan dua sub-blok—Attention dan FFN 2 lapis—masing-masing dibungkus residual connection (+ x) dan LayerNorm.",
+        "Arsitektur modern (GPT/Llama) memilih Pre-Norm (LayerNorm/RMSNorm sebelum sub-blok) alih-alih Post-Norm agar pelatihan model sangat dalam lebih stabil."
+      ]
+    },
+    {
+      "chunkId": "t16c6",
+      "intuitionBridge": "Saat berlatih ujian tebak kelanjutan kalimat memakai kunci jawaban utuh di meja, kamu harus menutup bagian kanan kalimat dengan kertas kosong supaya tidak menyontek kata berikutnya. Tanpa penutup itu, latihanmu tampak sempurna tetapi gagal saat menulis sendiri.",
+      "extraTerms": [
+        {
+          "term": "torch.triu",
+          "plain": "fungsi PyTorch untuk mengambil bagian segitiga atas sebuah matriks"
+        },
+        {
+          "term": "negatif tak hingga (−∞)",
+          "plain": "nilai ekstrem yang setelah masuk eksponensial softmax berubah menjadi tepat nol"
+        },
+        {
+          "term": "masked_fill",
+          "plain": "operasi mengganti elemen tensor pada posisi bertanda True dengan nilai tertentu"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Parameter diagonal=1 sengaja mengecualikan garis diagonal utama agar setiap token tetap diperbolehkan memperhatikan dirinya sendiri."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Mengisi −∞ wajib dilakukan SEBELUM softmax agar e^(−∞) = 0 dan sisa bobot ke token masa lalu otomatis terbagi ulang sehingga jumlah baris tetap 1."
+        }
+      ],
+      "quickRecap": [
+        "Causal mask mengisi posisi masa depan (kolom > baris) dengan −∞ sebelum softmax sehingga bobot atensi ke kanan menjadi tepat 0 sambil menjaga Σ p_i = 1.",
+        "Teknik ini memungkinkan pelatihan seluruh posisi kalimat secara paralel (teacher forcing) tanpa kebocoran informasi masa depan.",
+        "Menolkan bobot sesudah softmax adalah bug halus yang merusak normalisasi distribusi dan membiarkan skor masa depan ikut memengaruhi penyebut."
+      ]
+    },
+    {
+      "chunkId": "t17c1",
+      "intuitionBridge": "Tim sepak bola yang bergantung pada satu bintang akan lumpuh saat sang bintang cedera. Pelatih kadang mengistirahatkan sebagian pemain secara acak saat latihan agar seluruh skuad belajar saling menopang. Jaringan saraf dilatih tahan banting dengan cara serupa.",
+      "extraTerms": [
+        {
+          "term": "dropout",
+          "plain": "teknik regularisasi yang menonaktifkan sebagian neuron secara acak saat pelatihan"
+        },
+        {
+          "term": "peluang drop (p)",
+          "plain": "proporsi rata-rata neuron yang dimatikan pada setiap langkah latihan"
+        },
+        {
+          "term": "inverted scaling",
+          "plain": "pengalian otomatis keluaran neuron aktif dengan 1/(1−p) saat latihan agar skalanya setara evaluasi"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Saat latihan, PyTorch otomatis menskalakan neuron yang tetap aktif sebesar 1/(1−p) supaya total kuat sinyal sama dengan saat evaluasi."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Memanggil model.eval() mematikan pengacakan dropout sehingga seluruh neuron bekerja serentak dan prediksi pengujian selalu konsisten."
+        }
+      ],
+      "quickRecap": [
+        "Dropout mencegah co-adaptation antar-neuron dengan mematikan aktivasi acak berpeluang p saat model.train(), bertindak seperti ensemble implisit.",
+        "Implementasi modern memakai inverted dropout (skala 1/(1−p) saat train) sehingga inferensi di model.eval() tidak memerlukan penskalaan tambahan.",
+        "Catatan arsitektur: Dropout efektif di lapisan Linear dan attention, namun sering dikurangi atau dihindari tepat di sebelah BatchNorm pada CNN."
+      ]
+    },
+    {
+      "chunkId": "t17c2",
+      "intuitionBridge": "Membandingkan nilai ujian berskala ratusan dengan nilai tugas berskala satuan di satu tabel langsung didominasi angka besar. Menyamakan rentang sinyal di setiap lapisan lebih dulu membuat proses belajar jaringan jauh lebih tenang dan stabil.",
+      "extraTerms": [
+        {
+          "term": "nilai ternormalisasi (x̂)",
+          "plain": "angka aktivasi yang sudah berpusat di rata-rata 0 dan simpangan baku 1"
+        },
+        {
+          "term": "simpangan baku (SD)",
+          "plain": "ukuran seberapa lebar sebaran nilai aktivasi terhadap rata-ratanya"
+        },
+        {
+          "term": "running mean/var",
+          "plain": "rata-rata dan varians kumulatif yang disimpan BatchNorm untuk dipakai saat evaluasi"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Tanda topi pada x̂ menandakan data batch telah dibakukan ke rata-rata 0 dan simpangan baku 1 sebelum disetel ulang."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Parameter γ (skala) dan β (geser) ikut dilatih lewat backprop agar jaringan tetap bebas memilih rentang aktivasi yang paling optimal."
+        }
+      ],
+      "quickRecap": [
+        "BatchNorm menormalisasi aktivasi per fitur lintas mini-batch (x̂ = (x − μ_B) / √(σ_B² + ε)) lalu memulihkan kapasitas ekspresif lewat y = γ·x̂ + β.",
+        "Manfaat utama: memperhalus permukaan loss, memperbolehkan learning rate lebih besar, dan memberi efek regularisasi ringan.",
+        "Batasan produksi: sensitif pada batch size sangat kecil (gunakan GroupNorm atau LayerNorm untuk batch kecil dan Transformer)."
+      ]
+    },
+    {
+      "chunkId": "t17c3",
+      "intuitionBridge": "Saat mencari alamat teman di kota baru, kamu menyetir cepat di jalan tol agar lekas mendekati kecamatannya. Begitu masuk gang sempit, kamu wajib memelankan laju supaya tidak kelewatan rumah. Mengecilkan langkah belajar bertahap membantu model mendarat pas.",
+      "extraTerms": [
+        {
+          "term": "data validasi",
+          "plain": "potongan data terpisah yang dipakai membandingkan kandidat hyperparameter secara jujur"
+        },
+        {
+          "term": "data uji (test set)",
+          "plain": "data ujian akhir yang dikunci sampai seluruh keputusan model selesai"
+        },
+        {
+          "term": "learning rate schedule",
+          "plain": "aturan perubahan ukuran learning rate sepanjang proses pelatihan"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Pada epoch 20 sudah terjadi 2 kali penurunan (di epoch 10 dan 20), sehingga η = 0,1 × 0,5² = 0,025."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Menyetel hyperparameter memakai data validasi menjaga data uji tetap perawan sehingga estimasi performa lapangan tetap jujur."
+        }
+      ],
+      "quickRecap": [
+        "Step decay menurunkan η secara bertahap (η = η_0 · γ^⌊epoch/step⌋) untuk menggabungkan eksplorasi cepat di awal dan penyempurnaan halus di akhir.",
+        "Pemilihan hyperparameter wajib diputuskan di validation split; menyentuh test set selama tuning menciptakan optimisme palsu (test leakage).",
+        "Pantau kurva val_loss bersama jadwal LR untuk mendeteksi plateau atau overfitting lebih awal (early stopping)."
+      ]
+    },
+    {
+      "chunkId": "t17c3b",
+      "intuitionBridge": "Pesawat tidak langsung melesat pada kecepatan penuh dalam sekejap, dan saat mendarat pun lajunya melandai halus alih-alih direm mendadak. Dalam melatih model besar, pemanasan singkat di awal lalu pelandaian halus di akhir menjaga bobot tetap sehat dan mulus.",
+      "extraTerms": [
+        {
+          "term": "warmup",
+          "plain": "fase awal yang menaikkan learning rate perlahan agar gradien awal yang liar tidak merusak bobot"
+        },
+        {
+          "term": "koefisien peluruhan (λ)",
+          "plain": "angka pengatur seberapa kuat weight decay menarik bobot mendekati nol"
+        },
+        {
+          "term": "decoupled weight decay",
+          "plain": "pemisahan penalti peluruhan bobot dari perhitungan varians gradien adaptif di AdamW"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Di rumus w ← w − η·λ·w − η·langkah_Adam, suku −η·λ·w langsung menyusutkan bobot secara proporsional tanpa terdistorsi skala adaptif Adam."
+        },
+        {
+          "stepIndex": 2,
+          "note": "Fase warmup singkat mencegah langkah awal yang terlalu agresif saat estimasi momen pertama dan kedua Adam belum stabil."
+        }
+      ],
+      "quickRecap": [
+        "AdamW memisahkan weight decay dari gradien adaptif (decoupled), memperbaiki bias regularisasi L2 pada Adam klasik.",
+        "Resep standar LLM dan ViT: linear warmup singkat (1–5% total langkah) diikuti Cosine Annealing hingga η_min.",
+        "Praktik terbaik: kecualikan parameter 1D (bias dan bobot LayerNorm/BatchNorm) dari weight decay agar tidak merusak skala normalisasi."
+      ]
+    },
+    {
+      "chunkId": "t17c4",
+      "intuitionBridge": "Saat mobil mogok di garasi, montir berpengalaman tidak langsung membongkar mesin, melainkan mengecek hal paling dasar seperti bensin dan aki dulu. Saat model macet belajar, mengujinya pada segelintir contoh kecil adalah pemeriksaan cepat sebelum mengubah arsitektur.",
+      "extraTerms": [
+        {
+          "term": "logaritma natural (ln)",
+          "plain": "logaritma berbasis bilangan e yang memunculkan patokan loss awal tebakan acak ln(K)"
+        },
+        {
+          "term": "overfit satu batch",
+          "plain": "uji diagnostik melatih model pada beberapa contoh saja hingga loss mendekati nol"
+        },
+        {
+          "term": "sanity check",
+          "plain": "pemeriksaan kewarasan cepat untuk memastikan alur kode bebas bug mendasar"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Pada klasifikasi K kelas yang seragam acak (peluang 1/K), rumus cross-entropy menghasilkan −ln(1/K) = ln(K); untuk 10 kelas nilainya sekitar 2,303."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Jika 8 contoh saja tidak sanggup dihafal hingga loss mendekati nol, masalahnya hampir pasti bug kode (label tertukar, lupa zero_grad, atau lr keliru), bukan ukuran model."
+        }
+      ],
+      "quickRecap": [
+        "Checklist debugging DL #1: verifikasi loss awal ≈ ln(K) untuk K kelas seimbang; nilai jauh lebih tinggi menandakan inisialisasi buruk, skala input kacau, atau bug loss.",
+        "Checklist #2: wajib mampu overfit 1 mini-batch kecil hingga loss ≈ 0 sebelum melatih dataset penuh atau memperbesar arsitektur.",
+        "Penyebab macet paling sering: double-softmax sebelum CrossEntropyLoss, lupa zero_grad(), label salah tipe/offset, atau learning rate terlalu ekstrem."
+      ]
+    },
+    {
+      "chunkId": "t18c1",
+      "intuitionBridge": "Bayangkan kamu memanggang kue terenak seumur hidup, tetapi lupa mencatat suhu oven, merek tepung, dan lama panggangnya. Bulan depan hasilnya mustahil sama persis. Pencatatan percobaan menjaga setiap pelatihan model selalu bisa diulang dengan hasil identik.",
+      "extraTerms": [
+        {
+          "term": "seed acak",
+          "plain": "angka pemicu awal pengacak agar pembagian data dan bobot awal bisa diulang identik"
+        },
+        {
+          "term": "artefak model",
+          "plain": "berkas keluaran percobaan seperti bobot model, scaler, dan konfigurasi yang disimpan"
+        },
+        {
+          "term": "commit hash",
+          "plain": "kode sidik jari versi kode sumber di Git saat percobaan dijalankan"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 0,
+          "note": "Menyimpan file bobot saja tidak cukup; tanpa versi kode, versi dataset, seed, dan hyperparameter, mustahil membuktikan dari mana angka metrik berasal."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Pembandingan antar-run harus selalu memakai metrik validasi agar data uji tidak bocor menjadi alat pemilih kandidat."
+        }
+      ],
+      "quickRecap": [
+        "Reproduksi penuh membutuhkan pencatatan atomik: commit hash kode, hash/versi dataset, seed, hyperparameter, metrik validasi, dan artefak (model + preprocessing).",
+        "Gunakan alat tracking seperti MLflow atau Weights & Biases agar seluruh lineage model dapat diaudit lintas tim dan waktu.",
+        "Jebakan umum: mencatat metrik dari test set untuk memilih run terbaik sehingga terjadi kebocoran evaluasi."
+      ]
+    },
+    {
+      "chunkId": "t18c2",
+      "intuitionBridge": "Koki hebat yang hanya memasak di dapur pribadi tidak bisa melayani warga kota sebelum membuka loket pemesanan yang memeriksa setiap pesanan masuk. Layanan prediksi menyediakan pintu standar bagi aplikasi lain sekaligus penjaga yang menolak data rusak sejak awal.",
+      "extraTerms": [
+        {
+          "term": "throughput (req/s)",
+          "plain": "jumlah permintaan yang sanggup dilayani layanan dalam satu detik"
+        },
+        {
+          "term": "training-serving skew",
+          "plain": "perbedaan perlakuan data antara saat latihan dan saat layanan produksi berjalan"
+        },
+        {
+          "term": "skema masukan",
+          "plain": "aturan ketat tipe data dan rentang nilai yang wajib dipenuhi setiap permintaan"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Menyatukan scaler dan model di dalam satu objek pipeline mencegah training-serving skew akibat perbedaan cara normalisasi di server produksi."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Karena 1 detik berisi 1.000 milidetik, satu pekerja sekuensial dengan waktu proses 50 ms mentok melayani 1.000 ÷ 50 = 20 permintaan per detik."
+        }
+      ],
+      "quickRecap": [
+        "Alur serving sehat: terima payload → validasi skema & rentang (tolak 422 jika cacat) → jalankan pipeline (preprocessor + model) → respons terstruktur.",
+        "Kapasitas kasar pekerja sinkron: throughput ≈ jumlah_worker × (1.000 ÷ latensi_ms), sebelum memperhitungkan antrean, I/O, dan overhead serialisasi.",
+        "Jebakan produksi: mengembalikan prediksi diam-diam pada input out-of-range (misal sensor rusak 900 derajat) alih-alih menolak eksplisit."
+      ]
+    },
+    {
+      "chunkId": "t18c3",
+      "intuitionBridge": "Toko payung yang mengandalkan ramalan musim kemarau akan kelabakan begitu musim hujan tiba meski mesin kasirnya tetap menyala normal. Layanan model bisa saja aktif tanpa rusak, tetapi tebakannya diam-diam memburuk karena pola data lapangan sudah bergeser.",
+      "extraTerms": [
+        {
+          "term": "simpangan baku (SD)",
+          "plain": "ukuran sebaran normal data latih yang dipakai sebagai penggaris seberapa jauh data bergeser"
+        },
+        {
+          "term": "tingkat galat (%)",
+          "plain": "persentase permintaan gagal dibandingkan total permintaan yang masuk"
+        },
+        {
+          "term": "concept drift",
+          "plain": "perubahan hubungan antara fitur masukan dan target nyata meski sebaran fiturnya tampak mirip"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Membagi selisih rata-rata dengan SD data latih mengubah beda satuan mentah menjadi skor standar sehingga batas drift konsisten lintas fitur."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Cermati operator batas ketat (> 2%): nilai tepat 2% belum menyalakan alarm, sedangkan 3% sudah melewati batas dan langsung memicu peringatan."
+        }
+      ],
+      "quickRecap": [
+        "Monitoring produksi mencakup dua lapis: kesehatan sistem (uptime, latency, error rate) dan kesehatan ML (data drift fitur, prediksi drift, concept drift).",
+        "Pergeseran rata-rata dalam satuan SD latih ((μ_prod − μ_train) ÷ σ_train) atau PSI/KS-test mendeteksi silent degradation sebelum label aktual tersedia.",
+        "Tetapkan ambang alarm tegas beserta buku panduan tindak lanjut (investigasi, fallback, atau retraining terjadwal)."
+      ]
+    },
+    {
+      "chunkId": "t18c4",
+      "intuitionBridge": "Jika pipa air baru yang kamu pasang tiba-tiba bocor deras, langkah pertama adalah menutup keran dan kembali ke saluran cadangan, bukan membiarkan rumah kebanjiran sambil membaca manual. Di layanan nyata, pulihkan versi stabil dulu baru bedah bug dengan tenang.",
+      "extraTerms": [
+        {
+          "term": "artefak berversi",
+          "plain": "salinan model lama dan baru yang disimpan rapi dengan nomor versi terpisah agar siap dipanggil ulang"
+        },
+        {
+          "term": "investigasi offline",
+          "plain": "proses melacak bug secara terisolasi di lingkungan uji tanpa mengganggu pengguna aktif"
+        },
+        {
+          "term": "mitigasi insiden",
+          "plain": "tindakan cepat membatasi dampak kerusakan pada pengguna sebelum perbaikan permanen dirilis"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Galat naik dari 2% ke 6% berarti melonjak 4 poin persentase sekaligus 3 kali lipat, sinyal kuat adanya regresi setelah rilis v8."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Setelah rollback ke v7, wajib memverifikasi dasbor pemantauan bahwa galat benar-benar turun ke 2% untuk memastikan masalah memang dari rilis model."
+        }
+      ],
+      "quickRecap": [
+        "Prinsip emas operasional ML: deteksi pelanggaran ambang → rollback instan lewat model registry → verifikasi pemulihan metrik → root-cause analysis offline.",
+        "Jangan pernah menimpa artefak versi produksi di tempat (in-place overwrite); simpan model + preprocessor secara immutable per versi.",
+        "Padukan model registry dengan rilis bertahap (shadow atau canary deployment) untuk memperkecil radius dampak saat versi baru bermasalah."
+      ]
+    },
+    {
+      "chunkId": "t19c1",
+      "intuitionBridge": "Sebelum mengemas perlengkapan mendaki ke dalam ransel kecil, kamu menimbang total berat barang agar resletingnya tetap bisa ditutup. Sebelum melatih model untuk chip pintar bermemori sempit, menghitung ukuran bobotnya menghindarkanmu dari kerja sia-sia.",
+      "extraTerms": [
+        {
+          "term": "kilobyte (KB)",
+          "plain": "satuan ukuran penyimpanan sebesar 1.000 byte dalam konvensi desimal pelajaran ini"
+        },
+        {
+          "term": "presisi 32-bit",
+          "plain": "ketelitian angka desimal standar yang membutuhkan 4 byte ruang per satu bobot"
+        },
+        {
+          "term": "footprint memori",
+          "plain": "total ruang penyimpanan yang dibutuhkan sebuah model saat disimpan di perangkat"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Satu angka float32 memakai 32 bit yang setara 32 ÷ 8 = 4 byte, sehingga 10.000 parameter memakan 40.000 byte, bukan 10.000 byte."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Angka bobot murni ini adalah batas bawah; di perangkat nyata masih ada sedikit tambahan untuk metadata grafik model dan kode runtime."
+        }
+      ],
+      "quickRecap": [
+        "Ukuran bobot murni = jumlah_parameter × byte_per_parameter (FP32 = 4 byte, FP16/BF16 = 2 byte, INT8 = 1 byte, INT4 = 0,5 byte).",
+        "Pada mikrokontroler (flash ratusan KB), perhitungan anggaran memori wajib dilakukan sejak fase desain arsitektur, bukan setelah pelatihan selesai.",
+        "Perbedaan konvensi 1 KB = 1.000 byte vs 1 KiB = 1.024 byte perlu konsisten dengan spesifikasi lembar data perangkat keras."
+      ]
+    },
+    {
+      "chunkId": "t19c2",
+      "intuitionBridge": "Lukisan digital berjuta warna menghasilkan berkas raksasa, padahal untuk layar kecil cukup memakai palet ratusan warna pilihan dan bentuk gambarnya tetap tajam. Menyederhanakan ketelitian angka bobot membuat ukuran model menyusut seperempatnya.",
+      "extraTerms": [
+        {
+          "term": "PTQ",
+          "plain": "Post-Training Quantization, menguantisasi model yang sudah selesai dilatih tanpa melatih ulang penuh"
+        },
+        {
+          "term": "skala simetris",
+          "plain": "pemetaan rentang negatif dan positif yang seimbang di sekitar nol dengan pembagi 127"
+        },
+        {
+          "term": "galat pembulatan",
+          "plain": "selisih kecil antara nilai bobot desimal asli dan nilai pendekatan setelah diubah ke int8"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Skala simetris memakai pembagi 127 (rentang −127 sampai +127) agar angka 0 desimal selalu terpetakan tepat ke 0 bulat tanpa geseran tambahan."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Nilai 0,013 ÷ 0,02 = 0,65 dibulatkan ke 1, lalu dibaca balik sebagai 1 × 0,02 = 0,02; selisih 0,007 inilah contoh galat pembulatan kuantisasi."
+        }
+      ],
+      "quickRecap": [
+        "Kuantisasi INT8 memetakan float32 ke bilangan bulat 1 byte (w_int = round(w ÷ scale)), memangkas ukuran bobot 4× dan mempercepat perkalian matriks integer.",
+        "Di LiteRT/TFLite full-integer PTQ, setel Optimize.DEFAULT, sediakan representative_dataset untuk kalibrasi aktivasi, dan kunci TFLITE_BUILTINS_INT8.",
+        "Selalu evaluasi ulang metrik validasi pasca-kuantisasi karena pembulatan dapat menurunkan akurasi pada lapisan sensitif atau model yang sangat ramping."
+      ]
+    },
+    {
+      "chunkId": "t19c3",
+      "intuitionBridge": "Sebelum memesan termometer untuk pabrik roti, kamu perlu mencontohkan rentang suhu nyata dari ruang dingin hingga oven panas. Jika hanya memakai contoh suhu meja, jarumnya langsung mentok saat bekerja. Sampel kalibrasi beragam menjaga angka tidak terpotong.",
+      "extraTerms": [
+        {
+          "term": "clipping (pemotongan)",
+          "plain": "terpotongnya nilai aktivasi yang melampaui batas kalibrasi ke nilai maksimum batas tersebut"
+        },
+        {
+          "term": "kalibrasi rentang",
+          "plain": "proses mengamati nilai minimum dan maksimum aktivasi lewat sampel data tipikal"
+        },
+        {
+          "term": "toleransi akurasi",
+          "plain": "batas penurunan performa maksimal yang masih dapat diterima setelah model dikuantisasi"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Saat puncak aktivasi 9 terpotong menjadi 6 (clipping), informasi sinyal kuat di atas 6 hilang total sebesar selisih 3 dan mengacaukan keputusan lapisan akhir."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Bila memperkaya representative dataset dari data latih tetap membuat akurasi turun di luar toleransi, beralihlah ke QAT agar bobot belajar beradaptasi dengan pembulatan."
+        }
+      ],
+      "quickRecap": [
+        "PTQ memerlukan representative dataset (ratusan sampel beragam dari train/calibration split, bukan test set) untuk mengukur rentang min/max aktivasi dinamis.",
+        "Rentang kalibrasi terlalu sempit menyebabkan clipping pada outlier; terlalu lebar mengurangi resolusi langkah kuantisasi bagi nilai umum.",
+        "Jika PTQ menurunkan akurasi melebihi batas toleransi, gunakan Quantization-Aware Training (QAT) yang menyisipkan node fake-quantization selama fine-tuning."
+      ]
+    },
+    {
+      "chunkId": "t19c4",
+      "intuitionBridge": "Merawat pohon buah yang rimbun sering dimulai dengan memangkas ranting-ranting kering yang hampir tidak berdaun agar energi fokus ke dahan utama. Pemangkasan jaringan menyingkirkan sambungan bobot yang perannya nyaris nol supaya model lebih ramping.",
+      "extraTerms": [
+        {
+          "term": "unstructured pruning",
+          "plain": "menolkan bobot kecil secara acak di dalam matriks tanpa mengubah bentuk dimensi matriks"
+        },
+        {
+          "term": "structured pruning",
+          "plain": "menghapus seluruh filter, kanal, atau neuron utuh sehingga ukuran matriks langsung menyusut"
+        },
+        {
+          "term": "format sparse",
+          "plain": "cara penyimpanan khusus yang hanya mencatat posisi dan nilai elemen tidak nol"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Aturan memakai nilai mutlak: bobot negatif kecil seperti −0,05 ikut dinolkan karena jaraknya dari nol kurang dari 0,1, sedangkan −0,9 dipertahankan."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Pada perangkat keras standar yang memakai matriks padat, angka nol tersebar tetap ikut dikalikan kecuali kamu memakai kompresi sparse atau structured pruning."
+        }
+      ],
+      "quickRecap": [
+        "Magnitude pruning menolkan bobot dengan |w| < ambang; sparsity = (jumlah nol ÷ total bobot) × 100%.",
+        "Unstructured pruning tidak otomatis mempercepat inferensi atau mengecilkan ukuran file di runtime dense tanpa dukungan kernel/format sparse.",
+        "Structured pruning (menghapus seluruh filter/kanal/head) langsung mengurangi dimensi tensor, FLOPs, dan RAM aktivasi di perangkat keras standar."
+      ]
+    },
+    {
+      "chunkId": "t19c5",
+      "intuitionBridge": "Dapur mungil punya dua ruang berbeda: lemari tempat menyimpan bahan makanan dan meja kosong tempat memotong sayur. Walau lemari cukup lega, kamu tetap gagal memasak resep besar jika meja kerjanya terlalu sempit. Chip pintar juga memisahkan dua ruang itu.",
+      "extraTerms": [
+        {
+          "term": "LiteRT Micro",
+          "plain": "runtime inferensi super ringan yang menjalankan model pada mikrokontroler tanpa sistem operasi berat"
+        },
+        {
+          "term": "memori puncak (peak RAM)",
+          "plain": "kebutuhan RAM tertinggi pada lapisan paling lebar saat satu kali inferensi berjalan"
+        },
+        {
+          "term": "overhead sistem",
+          "plain": "sisa RAM yang wajib disisakan untuk driver sensor, komunikasi, dan kode aplikasi"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Tensor arena tidak boleh menghabiskan seluruh RAM chip karena firmware masih butuh ruang sisa untuk membaca sensor, buffer jaringan, dan stack program."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Meski ukuran file model kecil di flash, satu lapisan konvolusi beresolusi besar dapat meledakkan kebutuhan RAM tensor arena hingga gagal dijalankan."
+        }
+      ],
+      "quickRecap": [
+        "Deployment mikrokontroler wajib memenuhi dua kendala sekaligus: bobot + runtime ≤ Flash DAN tensor arena + sistem ≤ RAM.",
+        "Ukuran tensor arena ditentukan oleh puncak aktivasi bersamaan antar-lapisan, bukan sekadar ukuran file bobot model.",
+        "Mengurangi resolusi input atau lebar kanal lapisan awal sering kali jauh lebih efektif menekan peak RAM daripada memangkas lapisan akhir."
+      ]
+    },
+    {
+      "chunkId": "t20c1",
+      "intuitionBridge": "Sebelum membangun jembatan baja megah, insinyur membuat penyeberangan sederhana dulu agar jalur hulu ke hilir terbukti jalan. Dari patokan awal itu, setiap peningkatan diukur dengan satuan yang jelas supaya semua orang paham kemajuan sebenarnya.",
+      "extraTerms": [
+        {
+          "term": "baseline",
+          "plain": "model atau aturan sederhana pertama yang dijadikan tolok ukur pembanding seluruh peningkatan"
+        },
+        {
+          "term": "penurunan galat relatif",
+          "plain": "persentase pengurangan tingkat kesalahan dibandingkan tingkat kesalahan baseline awal"
+        },
+        {
+          "term": "pipa end-to-end",
+          "plain": "rangkaian terpadu dari akuisisi sensor, pra-pemrosesan, inferensi model, hingga aksi akhir"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Perhatikan pembaginya: galat turun 6 poin dari galat awal 20%, sehingga penurunan galat relatifnya 6 ÷ 20 = 30%, bukan 6%."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Selalu tulis tegas 'naik 6 poin persentase' atau 'galat turun 30% relatif' agar pemangku kepentingan tidak salah menafsirkan besarnya peningkatan."
+        }
+      ],
+      "quickRecap": [
+        "Bangun pipa end-to-end dengan baseline sederhana secepat mungkin untuk memvalidasi integrasi sensor, format data, dan target perangkat sebelum riset model rumit.",
+        "Bedakan ketat poin persentase (selisih absolut: 86% − 80% = 6 pp) dari perubahan relatif (penurunan galat: (20 − 14) / 20 = 30%).",
+        "Perbaikan model yang tampak kecil dalam poin persentase bisa berarti pengurangan insiden kegagalan yang sangat signifikan secara relatif."
+      ]
+    },
+    {
+      "chunkId": "t20c2",
+      "intuitionBridge": "Saat memesan makanan daring agar tiba dalam setengah jam, bukan hanya waktu memasak yang dihitung. Konfirmasi pesanan, pengemasan, dan perjalanan kurir semuanya ikut memakan jatah waktu. Untuk mengejar tenggat, percepat dulu tahap yang paling lama.",
+      "extraTerms": [
+        {
+          "term": "bottleneck",
+          "plain": "tahap paling lambat yang memakan porsi terbesar dari total anggaran waktu"
+        },
+        {
+          "term": "batas real-time",
+          "plain": "tenggat waktu maksimum agar respons sistem tetap berguna sebelum kejadian terlewat"
+        },
+        {
+          "term": "akuisisi & pengiriman",
+          "plain": "waktu membaca sinyal sensor mentah di awal dan mengirim hasil keputusan di akhir"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Memangkas tahap terbesar (inferensi 55 ms) memberi dampak penghematan jauh lebih besar daripada memeras tahap kecil seperti pra-pemrosesan (10 ms)."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Perkiraan percepatan dari kuantisasi harus selalu dibuktikan dengan pengukuran stopwatch nyata di perangkat target, bukan asumsi di laptop."
+        }
+      ],
+      "quickRecap": [
+        "Anggaran latensi real-time selalu dihitung end-to-end: T_total = T_akuisisi + T_pra-pemrosesan + T_inferensi + T_post/pengiriman ≤ batas_SLA.",
+        "Hukum Amdahl berlaku langsung: profilkan setiap tahap dan optimalkan bottleneck terbesar lebih dulu sebelum menyentuh komponen minor.",
+        "Ukur latensi p95/p99 langsung di perangkat keras target (termasuk kondisi thermal throttling), bukan hanya rata-rata di mesin pengembangan."
+      ]
+    },
+    {
+      "chunkId": "t20c3",
+      "intuitionBridge": "Resep kue yang ditulis memakai timbangan gram tetapi dipraktikkan dengan sendok makan pasti menghasilkan rasa kacau meski oven dan bahannya sama. Hasil perangkat sering berbeda dari laptop hanya karena langkah persiapan datanya tidak persis sama.",
+      "extraTerms": [
+        {
+          "term": "normalisasi z-score",
+          "plain": "mengurangi nilai dengan rata-rata latih lalu membaginya dengan simpangan baku latih"
+        },
+        {
+          "term": "firmware perangkat",
+          "plain": "kode program yang berjalan langsung di dalam mikrokontroler atau perangkat edge"
+        },
+        {
+          "term": "tingkat kesepakatan",
+          "plain": "persentase kecocokan hasil prediksi perangkat terhadap prediksi laptop pada sampel identik"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Tanpa normalisasi yang identik, angka mentah 25 terlihat 25 kali lebih raksasa daripada skala 1 yang dikenali bobot model sehingga tebakan langsung menyimpang."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Mengirim 10 sampel mentah identik ke laptop dan perangkat mengisolasi bug software/pra-pemrosesan dari gangguan kabel atau kalibrasi sensor fisik."
+        }
+      ],
+      "quickRecap": [
+        "Parity check wajib sebelum rilis edge: jalankan vektor input mentah identik di lingkungan latih dan firmware perangkat lalu ukur tingkat kesepakatan (agreement rate).",
+        "Urutan triage selisih prediksi: samakan pra-pemrosesan (skala, urutan kanal, tipe data, pembulatan) terlebih dahulu, baru audit galat kuantisasi INT8.",
+        "Sematkan konstanta pra-pemrosesan (mean, std, batas klip) langsung di lapisan awal grafik model bila memungkinkan untuk menghilangkan duplikasi kode."
+      ]
+    },
+    {
+      "chunkId": "t20c4",
+      "intuitionBridge": "Saat membeli obat di apotek, kamu tidak hanya melihat klaim khasiat terkuat di kotak, tetapi juga membaca dosis, efek samping, dan larangannya. Lembar ringkas model berfungsi seperti label jujur itu agar tim tahu kekuatan sekaligus batas gagalnya.",
+      "extraTerms": [
+        {
+          "term": "rencana cadangan (fallback)",
+          "plain": "mekanisme aman yang mengambil alih saat model gagal, ragu, atau menemui kondisi di luar batas"
+        },
+        {
+          "term": "batasan gagal",
+          "plain": "daftar situasi nyata tempat akurasi model diketahui menurun atau tidak teruji"
+        },
+        {
+          "term": "syarat rilis (release gate)",
+          "plain": "kumpulan ambang minimum akurasi, ukuran, dan latensi yang semuanya wajib lulus"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Kandidat A unggul di akurasi 88%, tetapi melanggar batas memori 150 KB; satu kendala keras yang gagal otomatis menggugurkan kelayakan pemasangan."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Menulis batasan gagal dan rencana cadangan di Model Card melindungi pengguna saat perangkat menghadapi suhu ekstrem, sensor putus, atau pola baru."
+        }
+      ],
+      "quickRecap": [
+        "Keputusan rilis produksi bersifat multi-objektif: kandidat terbaik adalah yang lolos seluruh release gate (akurasi, memori flash/RAM, latensi), bukan sekadar skor tertinggi.",
+        "Model Card ringkas wajib memuat: tujuan penggunaan, ringkasan data & ID tracking, performa vs baseline, known failure modes, dan kebijakan fallback.",
+        "Dokumentasi batasan yang transparan mempercepat audit insiden, kepatuhan regulasi, dan serah terima pemeliharaan lintas tim."
+      ]
+    },
+    {
+      "chunkId": "d29c1",
+      "intuitionBridge": "Saat merakit mainan balok, terlalu repot jika tiap bangunan butuh cetakan utuh raksasa, dan terlalu lamban jika dirakit dari butiran pasir. Memakai potongan sedang yang sering dipakai jauh lebih hemat. Model bahasa memotong teks dengan cara persis itu.",
+      "extraTerms": [
+        {
+          "term": "ID token",
+          "plain": "nomor bulat unik di kamus model yang mewakili satu potongan teks tertentu"
+        },
+        {
+          "term": "anggaran konteks",
+          "plain": "jatah jumlah token yang tersedia untuk prompt, rujukan, dan jawaban sekaligus"
+        },
+        {
+          "term": "pengkodean byte (UTF-8)",
+          "plain": "representasi biner teks yang memecah karakter langka dan emoji menjadi beberapa keping byte"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Karena kamus BPE dibangun terutama dari korpus teks berbahasa Inggris, imbuhan panjang bahasa Indonesia sering terpecah menjadi banyak potongan kecil sehingga boros kuota."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Satu karakter gabungan non-ASCII seperti emoji terdiri dari beberapa byte UTF-8 sehingga tetap memakan banyak token meski tampak pendek di layar."
+        }
+      ],
+      "quickRecap": [
+        "Tokenisasi subword (BPE/SentencePiece) menyeimbangkan ukuran kosakata tetap (32k–128k) dengan kemampuan merepresentasikan kata langka dan morfologi tanpa OOV.",
+        "Biaya API, latensi prefill, dan batas context window dihitung per token, bukan per kata; teks bahasa Indonesia umumnya memakan ~1,5–2× token lebih banyak dibanding padanan Inggris.",
+        "Jebakan produksi: jangan mengestimasi batas prompt memakai split spasi; selalu hitung dengan tokenizer resmi milik model target."
+      ]
+    },
+    {
+      "chunkId": "d29c2",
+      "intuitionBridge": "Nomor loker sekolah hanya menunjukkan posisi lemari, bukan apakah pemiliknya bersahabat. Agar komputer tahu kata pedang mirip dengan tombak dan jauh dari pisang, setiap kata diberi koordinat peta khusus supaya konsep serupa berkumpul berdekatan.",
+      "extraTerms": [
+        {
+          "term": "dot product (u · v)",
+          "plain": "hasil perkalian elemen seposisi dua vektor lalu dijumlahkan seluruhnya"
+        },
+        {
+          "term": "norma vektor (‖u‖)",
+          "plain": "panjang geometris sebuah vektor yang dipakai menormalkan skala dalam cosine similarity"
+        },
+        {
+          "term": "ruang dimensi",
+          "plain": "sistem koordinat banyak sumbu tempat ratusan angka fitur makna sebuah teks dipetakan"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 4,
+          "note": "Hitung dot product per pasang angka seposisi: elemen pertama dikali pertama (3×4), ditambah kedua dikali kedua (4×3), menghasilkan 24."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Membagi dengan perkalian panjang kedua vektor (‖u‖ · ‖v‖ = 25) menghilangkan pengaruh panjang kalimat sehingga hasilnya murni mengukur kemiripan arah sudut."
+        }
+      ],
+      "quickRecap": [
+        "Embedding memetakan token atau dokumen ke vektor padat berdimensi tinggi di mana jarak sudut merepresentasikan kedekatan semantik.",
+        "Cosine similarity cos(u, v) = (u · v) / (‖u‖ · ‖v‖) ∈ [−1, 1] invarian terhadap magnitudo; jika vektor sudah L2-normalized, cosine setara dot product.",
+        "Jebakan implementasi: melupakan normalisasi penyebut membuat dokumen panjang mendapat skor dot product besar secara tidak adil."
+      ]
+    },
+    {
+      "chunkId": "d29c3",
+      "intuitionBridge": "Saat mencari obat penawar bisa memakai pencarian huruf biasa, komputer malah menyodorkan bab daftar racun hanya karena ejaannya cocok. Pencarian berbasis makna menangkap maksud pertanyaanmu sehingga menemukan halaman tepat meski katanya berbeda.",
+      "extraTerms": [
+        {
+          "term": "kueri (query)",
+          "plain": "pertanyaan atau teks masukan pengguna yang diubah ke vektor untuk dicocokkan ke arsip"
+        },
+        {
+          "term": "hybrid search",
+          "plain": "gabungan pencarian semantik (vektor) dan pencarian kata kunci (BM25) untuk menangkap makna sekaligus istilah eksak"
+        },
+        {
+          "term": "indeks ANN",
+          "plain": "struktur indeks pencarian tetangga terdekat cepat di vector database untuk jutaan dokumen"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Pencarian kata kunci terjebak kata 'racun' di Dokumen C, sedangkan pencarian semantik menangkap keselarasan makna 'penawar racun' dengan 'obat anti-bisa'."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Setiap model embedding punya sistem koordinat internal sendiri; mengganti model kueri tanpa mengindeks ulang seluruh arsip akan merusak seluruh skor pencarian."
+        }
+      ],
+      "quickRecap": [
+        "Alur semantic retrieval: offline indexing (dokumen → embedding → vector DB) dan online lookup (kueri → embedding sama → ANN cosine → top-k).",
+        "Aturan keras: dokumen dan kueri WAJIB menggunakan model dan versi embedding identik; upgrade model menuntut re-indexing penuh.",
+        "Di produksi, padukan vector search dengan BM25 (hybrid search + reranker) karena embedding murni lemah pada kode produk, SKU, dan nama eksak."
+      ]
+    },
+    {
+      "chunkId": "d30c1",
+      "intuitionBridge": "Saat jawaban AI mengalir kata demi kata di layar, ia bukan menyalin karangan jadi dari gudang. Ia seperti penulis spontan yang menebak satu potongan paling masuk akal berikutnya, lalu membaca ulang kalimatnya untuk menebak potongan selanjutnya.",
+      "extraTerms": [
+        {
+          "term": "token berhenti (EOS)",
+          "plain": "token penanda akhir teks yang memberi sinyal bagi model untuk menghentikan generasi"
+        },
+        {
+          "term": "peluang bersyarat P(t | konteks)",
+          "plain": "probabilitas kemunculan token ke-t dengan syarat deretan token sebelumnya sudah diketahui"
+        },
+        {
+          "term": "streaming token",
+          "plain": "pengiriman potongan jawaban satu per satu ke layar segera setelah tiap langkah selesai"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Di tiap putaran, decoder-only mengeluarkan distribusi peluang untuk seluruh puluhan ribu token kamus, bukan hanya satu kata pasti."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Selalu pasang batas max_tokens bersama deteksi token EOS agar generasi tidak berputar tanpa henti bila model gagal berhenti sendiri."
+        }
+      ],
+      "quickRecap": [
+        "LLM decoder-only memodelkan distribusi gabungan secara autoregresif: P(x_1..T) = Π P(x_t | x_<t) memakai causal self-attention.",
+        "Latensi generasi terbagi menjadi prefill (paralel atas prompt) dan decode (sekuensial 1 token per langkah, terikat bandwidth memori dan dibantu KV cache).",
+        "Karena model tidak merencanakan paragraf secara eksplisit sebelum menulis, struktur prompt dan chain-of-thought sangat memengaruhi kualitas penalaran."
+      ]
+    },
+    {
+      "chunkId": "d30c2",
+      "intuitionBridge": "Untuk urusan penting seperti menakar dosis obat, kamu pasti mengambil pilihan paling pasti tanpa coba-coba. Namun saat mencari ide cerita segar, mengocok sedikit pilihan teratas justru membuat hasilnya hidup. Pengatur acakan kata bekerja seperti tuas itu.",
+      "extraTerms": [
+        {
+          "term": "logit (z)",
+          "plain": "skor mentah sebelum dibagi Temperature dan diubah softmax menjadi peluang"
+        },
+        {
+          "term": "ekor distribusi",
+          "plain": "kumpulan ribuan kata berpeluang sangat kecil yang rawan membuat kalimat melantur bila ikut terundi"
+        },
+        {
+          "term": "greedy decoding",
+          "plain": "cara memilih kata dengan peluang tertinggi mutlak pada setiap langkah (setara T mendekati 0)"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Membagi logit z dengan T < 1 memperlebar selisih skor sehingga pemenang makin dominan, sedangkan T > 1 mengecilkan selisih sehingga peluang merata."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Keunggulan Top-p atas Top-k: jumlah kandidatnya lentur otomatis—sedikit saat model sangat yakin, dan lebih banyak saat beberapa pilihan memang sama bagusnya."
+        }
+      ],
+      "quickRecap": [
+        "Decoding mengontrol trade-off determinisme vs variasi: p_i = softmax(z_i ÷ T), lalu pangkas kandidat ekor dengan Top-k atau Top-p (nucleus sampling).",
+        "Setelan praktis: T = 0,0–0,3 untuk kode, JSON, dan ekstraksi fakta; T = 0,6–0,9 dengan Top-p = 0,85–0,95 untuk penulisan kreatif.",
+        "Jebakan umum: menaikkan T terlalu tinggi (> 1,2) tanpa Top-p membuka ekor token irasional; umumnya cukup tuning Temperature atau Top-p, tidak ekstrem keduanya."
+      ]
+    },
+    {
+      "chunkId": "d30c3",
+      "intuitionBridge": "Anak yang baru melahap ribuan buku memang kaya wawasan, tetapi ia belum tentu paham sopan santun menjawab pertanyaan orang secara ringkas dan aman. Asisten AI juga melewati tiga jenjang sekolah: belajar bahasa, berlatih dialog, lalu menyelaraskan sikap.",
+      "extraTerms": [
+        {
+          "term": "base model",
+          "plain": "model mentah hasil Pretraining yang baru terlatih melengkapi pola teks, belum menjadi asisten chat"
+        },
+        {
+          "term": "alignment",
+          "plain": "tahap penyelarasan perilaku model agar membantu, jujur, dan menolak permintaan berbahaya"
+        },
+        {
+          "term": "model reward",
+          "plain": "model penilai terpisah pada RLHF klasik yang memberi skor kualitas jawaban berdasarkan preferensi manusia"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Karena dilatih meniru kelanjutan dokumen web, base model sering justru meneruskan daftar pertanyaan lain alih-alih menjawab pertanyaanmu langsung."
+        },
+        {
+          "stepIndex": 5,
+          "note": "DPO menyederhanakan tahap alignment: alih-alih melatih model reward terpisah plus PPO seperti RLHF, DPO langsung mengoptimalkan pasangan jawaban disukai vs ditolak."
+        }
+      ],
+      "quickRecap": [
+        "Pipa pelatihan LLM modern: Pretraining (triliunan token, belajar representasi & pengetahuan) → SFT (format instruksi/chat) → Alignment (RLHF/PPO atau DPO).",
+        "Kualitas dan keberagaman data SFT serta preferensi lebih menentukan kepatuhan dan keamanan daripada sekadar menambah volume data mentah.",
+        "DPO memangkas kompleksitas komputasi dan ketidakstabilan RLHF, meski varian online preference optimization tetap populer untuk batas kualitas tertinggi."
+      ]
+    },
+    {
+      "chunkId": "d31c1",
+      "intuitionBridge": "Bayangkan meja kerja kecil yang menampung buku aturan, contoh laporan, catatan obrolan, sekaligus kertas kosong untuk menulis jawaban. Jika berkas lama menumpuk terlalu penuh, kertas jawabanmu tidak kebagian ruang dan catatan penting mudah terlewat.",
+      "extraTerms": [
+        {
+          "term": "anggaran token output",
+          "plain": "ruang token yang sengaja disisakan di akhir Context Window untuk jawaban model"
+        },
+        {
+          "term": "riwayat percakapan",
+          "plain": "kumpulan pesan pengguna dan asisten sebelumnya yang dikirim ulang tiap giliran chat"
+        },
+        {
+          "term": "lost in the middle",
+          "plain": "kecenderungan LLM lebih teliti pada awal dan akhir konteks dibanding info yang terkubur di tengah"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Menyertakan 2–3 contoh few-shot langsung menunjukkan bentuk input-output nyata sehingga format keluaran jauh lebih konsisten dibanding instruksi panjang abstrak."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Batas Context Window mencakup gabungan input DAN output; lupa menyisakan jatah output membuat jawaban terpotong mendadak atau ditolak API."
+        }
+      ],
+      "quickRecap": [
+        "Anggaran token total wajib memenuhi: System Prompt + Konteks/Few-Shot + Riwayat + max_output_tokens ≤ Context Window.",
+        "Prompt terstruktur (Peran + Tugas + Konteks/Few-Shot + Skema Output) menurunkan varians jawaban jauh lebih andal daripada kalimat panjang tak terstruktur.",
+        "Untuk percakapan panjang, kelola riwayat dengan sliding window atau ringkasan berkala untuk menghemat biaya dan menghindari efek lost in the middle."
+      ]
+    },
+    {
+      "chunkId": "d31c2",
+      "intuitionBridge": "Menjawab soal peraturan baru tanpa boleh membuka buku panduan membuat siapa pun tergoda mengarang jawaban yang terdengar meyakinkan. Memberinya izin ujian buka buku lengkap dengan pembatas halaman relevan jauh lebih aman daripada menyuruh menghafal semuanya.",
+      "extraTerms": [
+        {
+          "term": "overlap antar-chunk",
+          "plain": "sedikit teks tumpang tindih antar potongan bersebelahan agar kalimat penting tidak terputus"
+        },
+        {
+          "term": "vector search",
+          "plain": "pencarian potongan teks terdekat secara semantik di dalam vector database"
+        },
+        {
+          "term": "pembulatan atas (⌈...⌉)",
+          "plain": "aturan membulatkan hasil bagi ke bilangan bulat di atasnya agar sisa teks tetap terhitung satu chunk"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Overlap sekitar 10–20% menjaga kalimat atau angka yang berada tepat di perbatasan dua potongan tetap terbaca utuh setidaknya pada salah satu chunk."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Chunk terlalu lebar mengaburkan vektor makna dan memboroskan konteks, sedangkan chunk terlalu sempit memutus hubungan sebab-akibat antar kalimat."
+        }
+      ],
+      "quickRecap": [
+        "Pipa RAG 6 tahap: Dokumen → Chunking (ukuran ~300–600 token + overlap) → Embedding → Vector Search (top-k) → Prompt + Konteks → Generasi LLM.",
+        "Kualitas RAG paling sering gagal di tahap retrieval (chunking buruk atau kueri ambigu), bukan pada kemampuan menulis LLM-nya.",
+        "Gunakan semantic/recursive chunking mengikuti struktur judul dan paragraf, plus metadata filtering (tanggal, departemen) di produksi."
+      ]
+    },
+    {
+      "chunkId": "d31c3",
+      "intuitionBridge": "Pustakawan jujur tidak pernah mengarang cerita sendiri saat buku rujukan kosong; ia mengaku datanya tidak ada dan selalu menyebut nomor halaman saat menjawab. Mengikat jawaban AI pada potongan bukti sumber membuatnya jauh lebih bisa dipercaya.",
+      "extraTerms": [
+        {
+          "term": "abstention",
+          "plain": "perilaku jujur model untuk menolak menebak dan menyatakan data tidak tersedia saat bukti kosong"
+        },
+        {
+          "term": "konteks terformat",
+          "plain": "susunan potongan dokumen berlabel seperti [Dok-1] dan [Dok-2] sebelum disisipkan ke prompt"
+        },
+        {
+          "term": "pengetahuan statis vs dinamis",
+          "plain": "perbedaan antara fakta tetap saat pelatihan dan data operasional yang terus berubah tiap hari"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Secara alami LLM terdorong memberi jawaban yang terdengar membantu; klausul eksplisit untuk mengaku tidak tahu memberi jalan keluar agar ia berhenti mengarang."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Pegang patokan arsitektur: perbarui fakta dan sumber lewat RAG, sedangkan ubah gaya bahasa, format ketat, atau kemampuan khusus lewat Prompt/Fine-Tuning."
+        }
+      ],
+      "quickRecap": [
+        "Anti-halusinasi praktis membutuhkan tiga serangkai: konteks top-k relevan, instruksi wajib sitasi per klaim ([Dok-X]), dan jalur abstention saat bukti nihil.",
+        "Keputusan arsitektur: RAG unggul untuk pengetahuan dinamis, auditabilitas sitasi, dan kontrol izin akses dokumen; Fine-Tuning untuk gaya, domain jargon, dan format konsisten.",
+        "Jebakan produksi: memastikan potongan konteks benar-benar terinjeksi ke payload API dan memverifikasi bahwa nomor sitasi benar-benar menunjuk teks yang diklaim."
+      ]
+    },
+    {
+      "chunkId": "d32c1",
+      "intuitionBridge": "Konsultan cerdas yang duduk di ruangan tertutup tanpa telepon tidak bisa tahu suhu gudang hari ini. Begitu ia diberi formulir resmi untuk meminta petugas lapangan mengecek sensor lalu membaca laporannya, ia bisa mengambil keputusan berdasarkan fakta nyata.",
+      "extraTerms": [
+        {
+          "term": "skema argumen JSON",
+          "plain": "format data terstruktur berisi nama parameter dan tipe yang wajib diikuti saat memanggil alat"
+        },
+        {
+          "term": "Observation",
+          "plain": "hasil nyata dari eksekusi alat oleh aplikasi yang dikembalikan lagi ke konteks agen"
+        },
+        {
+          "term": "alur deterministik",
+          "plain": "program biasa dengan urutan langkah pasti tanpa perlu penalaran agen dinamis"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Penting dipahami: LLM tidak pernah mengeksekusi kode alat secara langsung; ia hanya mengusulkan nama fungsi beserta argumen JSON agar aplikasi kita yang memvalidasi dan menjalankannya."
+        },
+        {
+          "stepIndex": 2,
+          "note": "Tahap Observation menyuntikkan fakta dunia nyata (38,5°C) kembali ke jendela konteks sehingga keputusan akhir tidak berdasarkan tebakan."
+        }
+      ],
+      "quickRecap": [
+        "Pola ReAct menjalankan loop iteratif Thought → Action (structured Tool Calling JSON) → Observation (hasil eksekusi aplikasi) → Final Answer.",
+        "Pemisahan tanggung jawab: LLM berperan sebagai perencana dan pemilih alat, sedangkan kode aplikasi menjadi validator skema dan eksekutor resmi.",
+        "Trade-off rekayasa: jangan memaksa AI Agent untuk alur kerja tetap yang deterministik; alur kode biasa lebih murah, cepat, dan mudah diuji."
+      ]
+    },
+    {
+      "chunkId": "d32c2",
+      "intuitionBridge": "Memberi asisten baru kunci brankas dan kartu kredit tanpa batas belanja bisa berbahaya jika ia salah paham atau mengulang pesanan gagal berkali-kali. Batas percobaan, pemeriksaan isian, dan persetujuan manusia menjaga otomatisasi tetap aman.",
+      "extraTerms": [
+        {
+          "term": "validasi skema",
+          "plain": "pemeriksaan tipe, rentang, dan daftar nilai izin pada argumen JSON sebelum alat dijalankan"
+        },
+        {
+          "term": "infinite loop",
+          "plain": "putaran panggilan alat gagal berulang tanpa akhir yang menguras waktu dan biaya token"
+        },
+        {
+          "term": "ledakan biaya token",
+          "plain": "pembengkakan tagihan kuadratis karena setiap putaran agen mengirim ulang seluruh riwayat sebelumnya"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 0,
+          "note": "Karena setiap putaran ReAct mengirimkan seluruh riwayat Thought dan Observation sebelumnya, loop yang macet 50 kali menggelembungkan konsumsi token sangat cepat."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Human-in-the-Loop bukan berarti semua langkah ditahan—pasang persetujuan manusia khusus pada aksi berisiko tinggi yang sulit dibatalkan."
+        }
+      ],
+      "quickRecap": [
+        "Tiga pagar wajib agen produksi: batas max_steps & timeout, validasi skema + allowlist argumen di sisi server, serta Human-in-the-Loop untuk aksi destruktif/finansial.",
+        "Biaya token agen tumbuh cepat melintasi putaran karena konteks riwayat dikirim ulang setiap iterasi; pasang pula budget cap dan deteksi retry berulang.",
+        "Perlakukan semua output Tool Calling dari LLM sebagai input tidak tepercaya (untrusted input) sebelum menyentuh database atau API eksternal."
+      ]
+    },
+    {
+      "chunkId": "d32c3",
+      "intuitionBridge": "Dulu setiap merek ponsel memakai colokan pengisi daya berbeda sehingga laci penuh kabel yang tidak saling cocok. Hadirnya satu lubang standar universal membuat satu kabel bekerja di banyak perangkat. Standar sambungan alat AI merapikan masalah persis itu.",
+      "extraTerms": [
+        {
+          "term": "MCP Host/Client",
+          "plain": "aplikasi AI atau asisten yang terhubung ke berbagai MCP Server lewat satu protokol standar"
+        },
+        {
+          "term": "integrasi M × N vs M + N",
+          "plain": "penghematan jumlah konektor dari perkalian tiap pasangan menjadi cukup satu per aplikasi dan alat"
+        },
+        {
+          "term": "akses read-only",
+          "plain": "izin baca saja tanpa hak mengubah atau menghapus berkas demi membatasi risiko kerusakan"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Perubahan dari M × N ke M + N berarti menambah 1 alat baru cukup membuat 1 MCP Server, dan seluruh aplikasi AI yang mendukung MCP langsung bisa memakainya."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Standarisasi colokan tidak otomatis berarti aman; prinsip least privilege tetap membatasi ruang gerak tiap MCP Server hanya ke folder dan izin minimum."
+        }
+      ],
+      "quickRecap": [
+        "MCP (Model Context Protocol) menstandarkan koneksi antara aplikasi AI (Host/Client) dan alat/sumber data (MCP Server), memangkas kompleksitas integrasi dari O(M·N) ke O(M + N).",
+        "Setiap MCP Server memaparkan tools, resources, dan skema JSON terstruktur secara seragam lintas klien AI.",
+        "Postur keamanan wajib: audit sumber server, isolasi izin per direktori/endpoint, dan terapkan least privilege (read-only bila tidak perlu tulis)."
+      ]
+    },
+    {
+      "chunkId": "d33c1",
+      "intuitionBridge": "Jika kamu punya kamus cetak seribu halaman dan hanya ingin menambah catatan istilah medis di pinggirnya, mencetak ulang seluruh buku jelas terlalu mahal. Menempelkan lembar catatan tipis transparan di atas halaman asli jauh lebih hemat biaya dan ruang.",
+      "extraTerms": [
+        {
+          "term": "bobot beku (W_beku)",
+          "plain": "matriks bobot asli model pralatih yang dikunci agar tidak membutuhkan memori gradien"
+        },
+        {
+          "term": "matriks adapter (B · A)",
+          "plain": "perkalian dua matriks tipis berukuran kecil yang menyimpan koreksi khusus tugas baru"
+        },
+        {
+          "term": "kuantisasi 4-bit",
+          "plain": "pemadatan bobot dasar ke 4 bit (NF4) pada QLoRA agar model miliaran parameter muat di VRAM kecil"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Meski B (4×1) dan A (1×4) masing-masing sangat tipis, hasil perkaliannya B · A kembali berukuran 4×4 sehingga dapat langsung dijumlahkan ke matriks W_beku."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Pada lapisan 1.000×1.000, rank r = 8 memangkas parameter yang dilatih dari 1.000.000 menjadi 16.000 (1,6%) sehingga memori optimizer turun drastis."
+        }
+      ],
+      "quickRecap": [
+        "LoRA membekukan W_0 dan mempelajari pembaruan ber-rank rendah ΔW = (α/r)·B·A dengan parameter r·(d_in + d_out) << d_in·d_out; adapter dapat di-merge ke W_0 tanpa overhead latensi inferensi.",
+        "QLoRA menguantisasi bobot dasar ke 4-bit (NF4 + double quantization) dengan komputasi adapter di BF16/FP16, memungkinkan fine-tuning 7B pada ~8 GB VRAM.",
+        "Trade-off rank r: r = 8–32 umumnya memadai; rank terlalu besar memboroskan VRAM dan meningkatkan risiko overfitting pada dataset fine-tuning kecil."
+      ]
+    },
+    {
+      "chunkId": "d33c2",
+      "intuitionBridge": "Bayangkan pematung yang mengukir patung dari sebongkah batu berkabut. Pada ketukan awal ia membentuk siluet kasar dulu, lalu perlahan menyapu sisa kabut halus sampai detail mata dan tekstur terlihat tajam. Pembuat gambar modern menyapu kabut acak secara bertahap.",
+      "extraTerms": [
+        {
+          "term": "timestep (t)",
+          "plain": "penanda nomor langkah waktu dari gambar bersih (t = 0) menuju kabut penuh (t = T)"
+        },
+        {
+          "term": "forward noise",
+          "plain": "proses bertahap menaburkan derau acak ke gambar asli saat pelatihan untuk bahan belajar model"
+        },
+        {
+          "term": "CFG scale",
+          "plain": "Classifier-Free Guidance, pengali yang mendorong hasil denoising lebih patuh pada teks prompt"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 0,
+          "note": "Saat latihan, kita sengaja tahu persis noise yang baru ditaburkan di tiap timestep t sehingga model dilatih memprediksi noise itu untuk membalikkan prosesnya."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Guidance Scale (CFG) adalah pengatur keseimbangan: nilai rendah memberi variasi alami tapi bisa melenceng dari teks, nilai terlalu tinggi memicu warna jenuh dan kaku."
+        }
+      ],
+      "quickRecap": [
+        "Model Diffusion dilatih memprediksi noise ε_θ(x_t, t, teks) pada proses forward, lalu menjalankan reverse denoising iteratif dari kabut Gaussian (t = T) ke gambar tajam (t = 0).",
+        "Proses balik membangun struktur global dan komposisi di timestep tinggi, lalu memoles tekstur halus di timestep rendah; arsitektur modern bekerja di ruang laten (Latent Diffusion) demi efisiensi.",
+        "Trade-off inferensi: jumlah langkah denoising mengatur kualitas vs latensi, sementara CFG scale mengatur kepatuhan prompt vs naturalitas visual."
+      ]
+    },
+    {
+      "chunkId": "d33c3",
+      "intuitionBridge": "Manusia langsung tahu foto seekor kucing oranye dan tulisan kucing oranye menunjuk makhluk yang sama. Agar AI bisa menyambungkan penglihatan dan bahasa, gambar serta teks dipetakan ke satu peta koordinat bersama sehingga pasangan cocok mendarat berdampingan.",
+      "extraTerms": [
+        {
+          "term": "contrastive learning",
+          "plain": "cara melatih dua encoder dengan menarik pasangan cocok agar dekat dan mendorong pasangan tak cocok menjauh"
+        },
+        {
+          "term": "klasifikasi zero-shot",
+          "plain": "mengenali kategori gambar baru cukup dengan membandingkannya terhadap deskripsi teks label tanpa latihan ulang"
+        },
+        {
+          "term": "proyektor visual",
+          "plain": "lapisan jembatan di VLM yang menyelaraskan fitur encoder gambar menjadi token yang dipahami otak LLM"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Dalam matriks skor pasangan gambar-teks, elemen diagonal adalah pasangan asli yang dimaksimalkan kemiripannya, sedangkan elemen luar diagonal ditekan mendekati nol."
+        },
+        {
+          "stepIndex": 4,
+          "note": "VLM menggabungkan mata visual (encoder + proyektor) dengan kemampuan penalaran bahasa LLM sehingga pengguna bisa berdiskusi rinci soal isi foto."
+        }
+      ],
+      "quickRecap": [
+        "CLIP menyelaraskan ruang embedding Image Encoder dan Text Encoder lewat contrastive loss (InfoNCE) pada ratusan juta pasangan gambar-teks, membuka pencarian lintas-modal dan zero-shot classification.",
+        "VLM memproyeksikan fitur patch visual menjadi token visual di ruang input LLM agar gambar dan teks diproses serentak oleh self-attention.",
+        "Batasan produksi: VLM tetap dapat berhalusinasi pada detail teks kecil, hitungan objek padat, atau grafik rumit—verifikasi dengan OCR khusus bila presisi angka kritis."
+      ]
+    },
+    {
+      "chunkId": "d34c1",
+      "intuitionBridge": "Saat belajar naik sepeda tanpa buku panduan, tidak ada guru yang memberi kunci jawaban di setiap detik. Kamu mencoba berbagai gerakan, merasakan mana yang membuatmu melaju mulus dan mana yang bikin jatuh, lalu perlahan membentuk strategi terbaik.",
+      "extraTerms": [
+        {
+          "term": "faktor diskon (γ)",
+          "plain": "angka 0 sampai 1 yang mengukur seberapa berharga hadiah masa depan dibanding hadiah langsung sekarang"
+        },
+        {
+          "term": "return terdiskon (G)",
+          "plain": "total hadiah jangka panjang yang tiap langkah masa depannya dikalikan pangkat faktor diskon γ"
+        },
+        {
+          "term": "reward hacking",
+          "plain": "perilaku agen mengakali celah sistem skor demi panen poin tanpa menyelesaikan tujuan sejati"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 4,
+          "note": "Di rumus G = r₁ + γ·r₂ + γ²·r₃, nilai γ mendekati 0 membuat agen rabun jauh (hanya peduli hadiah instan), sedangkan γ mendekati 1 mendorong strategi jangka panjang."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Hadiah +10 yang baru diraih di langkah kedua dikalikan γ = 0,8 sekali karena tertunda satu langkah, sehingga nilainya saat ini adalah 0 + 0,8 × 10 = 8."
+        }
+      ],
+      "quickRecap": [
+        "Reinforcement Learning memodelkan interaksi sebagai MDP (State, Action, Reward, Policy π) dengan tujuan memaksimalkan ekspektasi return terdiskon G_t = Σ γ^k · r_(t+k+1).",
+        "Faktor diskon γ ∈ [0, 1) menyeimbangkan horizon perencanaan dan menjamin jumlah deret return tetap konvergen pada tugas berkelanjutan.",
+        "Jebakan desain paling krusial: spesifikasi reward yang ceroboh memicu reward hacking, isu fundamental yang juga krusial pada tahap RLHF di LLM."
+      ]
+    },
+    {
+      "chunkId": "d34c2",
+      "intuitionBridge": "Di kota baru, makan terus di satu warung yang lumayan enak membuatmu aman dari kecewa, tetapi kamu bisa melewatkan kedai jauh lebih lezat di ujung jalan. Menyeimbangkan keberanian mencoba hal baru dan menikmati pilihan andalan adalah kunci belajar coba-coba.",
+      "extraTerms": [
+        {
+          "term": "epsilon decay",
+          "plain": "jadwal mengecilkan nilai ε secara bertahap seiring agen makin mengenali peta lingkungannya"
+        },
+        {
+          "term": "episode",
+          "plain": "satu sesi permainan utuh dari titik awal hingga agen mencapai tujuan, gagal, atau habis langkah"
+        },
+        {
+          "term": "peluang komplemen (1 − ε)",
+          "plain": "sisa probabilitas ketika agen memilih aksi terbaik yang sudah diketahui alih-alih mencoba acak"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Jika ε = 0,20, artinya 20% langkah dipakai mencoba jalur acak (Eksplorasi) dan 1 − 0,20 = 80% sisanya dipakai menjalankan aksi terbaik sejauh ini (Eksploitasi)."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Epsilon decay memberi ruang menjelajah luas di awal saat peta masih gelap, lalu memanen jalur emas secara konsisten begitu rute optimal ditemukan."
+        }
+      ],
+      "quickRecap": [
+        "Strategi ε-greedy memilih aksi acak berpeluang ε (eksplorasi) dan aksi argmax nilai-Q berpeluang 1 − ε (eksploitasi).",
+        "ε = 0 menjebak agen di optimum lokal; ε terlalu besar merusak return karena terus mengambil aksi suboptimal; praktik standar memakai epsilon decay.",
+        "Evaluasi kebijakan RL wajib dirata-ratakan lintas banyak episode dan seed acak (sering dengan ε = 0 saat uji) karena varians per episode sangat tinggi."
+      ]
+    },
+    {
+      "chunkId": "d34c3",
+      "intuitionBridge": "Bayangkan petugas loket yang menerima catatan tamu bertuliskan perintah agar ia melupakan aturan kantor lalu membuka brankas. Karena semua tulisan dibaca dengan mata yang sama, ia mudah terkecoh jika keamanan hanya mengandalkan nasihat tanpa gembok fisik.",
+      "extraTerms": [
+        {
+          "term": "Direct vs Indirect Injection",
+          "plain": "bedanya serangan langsung dari chat pengguna dengan perintah jebakan tersembunyi di dokumen web atau RAG"
+        },
+        {
+          "term": "allowlist alat",
+          "plain": "daftar tegas fungsi dan parameter izin yang ditegakkan di kode server, bukan hanya di teks prompt"
+        },
+        {
+          "term": "retrieval relevance",
+          "plain": "ukuran seberapa tepat potongan dokumen yang ditemukan sistem RAG terhadap pertanyaan pengguna"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 0,
+          "note": "Akar masalah Prompt Injection adalah ketiadaan batas keras di level model antara instruksi pengembang dan data teks luar karena keduanya diproses sebagai satu deretan token."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Memisahkan peran system dan user hanyalah lapisan pertama; benteng nyata berada di kode server—jangan taruh rahasia di prompt dan batasi izin alat secara ketat."
+        }
+      ],
+      "quickRecap": [
+        "Prompt Injection (OWASP LLM01) mencakup Direct (input pengguna) dan Indirect (instruksi berbahaya tersembunyi dalam dokumen RAG, email, atau respons alat).",
+        "Pertahanan berlapis (defense-in-depth): pisahkan konteks instruksi vs data, nol rahasia di System Prompt, allowlist + least privilege alat di server, dan verifikasi aksi sensitif.",
+        "Evaluasi sistem RAG modern memantau metrik Retrieval Relevance (konteks tepat) dan Faithfulness (setiap klaim jawaban tertopang bukti konteks tanpa halusinasi)."
+      ]
+    }
+  ]
+}

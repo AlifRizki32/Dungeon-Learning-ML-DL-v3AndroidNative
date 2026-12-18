@@ -13,12 +13,13 @@ use dungeon_core::{
         tower_relics, CertificateSummaryInput,
     },
 };
-use egui::{Color32, Ui};
+use egui::{Color32, Pos2, Rect, Ui};
 
 use crate::{
     app::{App, Screen},
     audio::SfxKind,
     ui::{
+        motion::{self, BurstKind},
         sprites::{self, UiIcon},
         theme::{self, color, PixelBox},
     },
@@ -38,6 +39,15 @@ pub(crate) fn count_core_bosses_defeated(defeated_bosses: &[String]) -> usize {
     CORE_BOSS_IDS
         .iter()
         .filter(|id| defeated_bosses.iter().any(|b| b == *id))
+        .count()
+}
+
+/// Hitung jumlah ruangan inti Lantai 1–5 (Topik 1–28) yang sudah selesai;
+/// topik Lantai 7 DLC (`topic-29..34`) sengaja dikecualikan dari rasio `/28`.
+pub(crate) fn count_core_rooms_completed(completed_rooms: &[String]) -> usize {
+    dungeon_data::roadmap::all_topics()
+        .iter()
+        .filter(|t| completed_rooms.iter().any(|r| r == &t.id))
         .count()
 }
 
@@ -77,6 +87,7 @@ fn format_issued_date(raw: &str) -> String {
 }
 
 pub fn show_tower(app: &mut App, ui: &mut Ui) {
+    let f = motion::frame_ctx(ui.ctx());
     sprites::icon_pixel_label(ui, UiIcon::Crown, "MENARA MASTER", 16.0, color::GOLD);
     let f6 = dungeon_data::content::floor6_content();
     ui.label(theme::vt_text(&f6.intro, 20.0, color::MUTED));
@@ -122,8 +133,9 @@ pub fn show_tower(app: &mut App, ui: &mut Ui) {
                 color::CREAM,
             ));
             ui.add_space(6.0);
-            theme::colored_bar(
+            theme::colored_bar_with_id(
                 ui,
+                "tower_boss_unlock_bar",
                 bosses_defeated as f32 / 5.0,
                 color::GOLD,
                 &format!("{bosses_defeated}/5 Boss"),
@@ -153,6 +165,48 @@ pub fn show_tower(app: &mut App, ui: &mut Ui) {
             color::MUTED,
         );
         ui.add_space(8.0);
+    } else if total_quests > 0 && completed_count == total_quests {
+        let banner_scope = ui.scope(|ui| {
+            theme::pixel_box(ui, PixelBox::Gold, |ui| {
+                sprites::icon_pixel_label(
+                    ui,
+                    UiIcon::Crown,
+                    "MENARA MASTER DITAKLUKKAN!",
+                    11.0,
+                    color::GOLD,
+                );
+                ui.add_space(4.0);
+                sprites::icon_label(
+                    ui,
+                    UiIcon::Trophy,
+                    &format!(
+                        "Quest selesai: {completed_count}/{total_quests} · Pelajaran Menara: {done_tower_chunks}/{total_tower_chunks}"
+                    ),
+                    20.0,
+                    color::GREEN,
+                );
+                ui.add_space(4.0);
+                theme::colored_bar_with_id(
+                    ui,
+                    "tower_quests_progress_bar",
+                    completed_count as f32 / total_quests.max(1) as f32,
+                    color::GOLD,
+                    &format!("{completed_count}/{total_quests} Quest"),
+                );
+            });
+        });
+        let outer = banner_scope.response.rect;
+        let banner_rect = Rect::from_min_max(
+            outer.min,
+            Pos2::new(
+                (outer.max.x - 3.0).max(outer.min.x),
+                (outer.max.y - 4.0).max(outer.min.y),
+            ),
+        );
+        if ui.is_rect_visible(banner_rect) {
+            motion::paint_celebration_stars(ui.painter(), banner_rect.shrink(3.0), f);
+        }
+        ui.add_space(8.0);
     } else {
         sprites::icon_label(
             ui,
@@ -164,8 +218,9 @@ pub fn show_tower(app: &mut App, ui: &mut Ui) {
             color::GREEN,
         );
         ui.add_space(4.0);
-        theme::colored_bar(
+        theme::colored_bar_with_id(
             ui,
+            "tower_quests_progress_bar",
             completed_count as f32 / total_quests.max(1) as f32,
             color::GOLD,
             &format!("{completed_count}/{total_quests} Quest"),
@@ -466,216 +521,243 @@ pub fn show_tower(app: &mut App, ui: &mut Ui) {
 
     // Piagam kelulusan (wajib Lantai 6 terbuka, semua 7 quest selesai, DAN semua 5 refleksi terjawab).
     let all_reflections_done = are_all_reflections_answered(&app.state.reflections);
+    let piagam_unlocked =
+        unlocked && (app.state.certificate_issued_at.is_some() || (mirror_unlocked && all_reflections_done));
 
-    theme::pixel_box(
-        ui,
-        if unlocked {
-            PixelBox::Gold
-        } else {
-            PixelBox::Normal
-        },
-        |ui| {
-            if !unlocked {
-                sprites::icon_pixel_label(
-                    ui,
-                    UiIcon::Lock,
-                    "PIAGAM PENYELESAI PETA BELAJAR",
-                    11.5,
-                    color::MUTED,
-                );
-                ui.add_space(4.0);
-                sprites::icon_label(
-                    ui,
-                    UiIcon::Lock,
-                    &format!(
-                        "Terkunci — kalahkan seluruh 5 Boss inti ({bosses_defeated}/5), tuntaskan {total_quests} quest Menara Master, dan jawab {total_reflections} refleksi Cermin Puncak."
-                    ),
-                    19.0,
-                    color::MUTED,
-                );
-            } else if let Some(issued_at) = app.state.certificate_issued_at.clone() {
-                let level = get_level_progress(app.state.xp);
-                let total_relics = count_all_relics();
-                let issued_date = format_issued_date(&issued_at);
-                let spec_text = match app.state.specialization.as_deref() {
-                    Some(s) if !s.trim().is_empty() => s.trim(),
-                    _ => "Belum dipilih",
-                };
-                let summary = format_certificate_summary_text(&CertificateSummaryInput {
-                    player_name: app.state.player_name.clone(),
-                    level: level.level,
-                    level_title: level.title.to_string(),
-                    rooms_defeated: app.state.completed_rooms.len(),
-                    total_rooms: 28,
-                    bosses_defeated,
-                    total_bosses: 5,
-                    relics_count: app.state.relics.len(),
-                    total_relics,
-                    tower_quests_completed: app.state.completed_tower_quests.len(),
-                    total_tower_quests: total_quests,
-                    specialization: app.state.specialization.clone(),
-                    issued_date_formatted: issued_date.clone(),
-                });
-
-                sprites::icon_pixel_label(
-                    ui,
-                    UiIcon::GradCap,
-                    "PIAGAM PENYELESAI PETA BELAJAR",
-                    11.5,
-                    color::GOLD,
-                );
-                ui.add_space(4.0);
-                ui.separator();
-                ui.add_space(4.0);
-
-                ui.label(theme::vt_text(
-                    &format!("Nama Petualang: {}", app.state.player_name),
-                    20.0,
-                    color::CREAM,
-                ));
-                ui.label(theme::vt_text(
-                    &format!("Level & Gelar: Level {} — {}", level.level, level.title),
-                    20.0,
-                    color::CREAM,
-                ));
-                ui.label(theme::vt_text(
-                    &format!(
-                        "Ruang/Quest Dikalahkan: {}/28",
-                        app.state.completed_rooms.len()
-                    ),
-                    20.0,
-                    color::CREAM,
-                ));
-                ui.label(theme::vt_text(
-                    &format!("Boss Dikalahkan: {bosses_defeated}/5"),
-                    20.0,
-                    color::CREAM,
-                ));
-                ui.label(theme::vt_text(
-                    &format!("Jumlah Relik: {}/{total_relics}", app.state.relics.len()),
-                    20.0,
-                    color::CREAM,
-                ));
-                ui.label(theme::vt_text(
-                    &format!(
-                        "Quest Menara Selesai: {}/{total_quests}",
-                        app.state.completed_tower_quests.len()
-                    ),
-                    20.0,
-                    color::CREAM,
-                ));
-                ui.label(theme::vt_text(
-                    &format!("Spesialisasi Pilihan: {spec_text}"),
-                    20.0,
-                    color::CREAM,
-                ));
-                ui.label(theme::vt_text(
-                    &format!("Tanggal Terbit: {issued_date}"),
-                    19.5,
-                    color::GOLD,
-                ));
-
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(6.0);
-
-                ui.label(theme::vt_text(
-                    &f6.certificate.honest_note,
-                    19.0,
-                    color::MUTED,
-                ));
-                ui.add_space(4.0);
-                ui.label(theme::vt_text(&f6.certificate.closing, 19.5, color::GOLD));
-                ui.add_space(8.0);
-                if theme::pixel_icon_button_full_width(
-                    ui,
-                    UiIcon::Scroll,
-                    "Salin Ringkasan Piagam",
-                    color::DUNGEON,
-                    color::CYAN,
-                )
-                .clicked()
-                {
-                    app.copy_text_to_clipboard(ui.ctx(), &summary, "Ringkasan piagam disalin!");
-                }
-            } else if mirror_unlocked && all_reflections_done {
-                sprites::icon_pixel_label(
-                    ui,
-                    UiIcon::GradCap,
-                    "PIAGAM PENYELESAI PETA BELAJAR",
-                    11.5,
-                    color::GOLD,
-                );
-                ui.add_space(4.0);
-                ui.label(theme::vt_text(
-                    "Semua 7 quest selesai dan 5/5 refleksi Cermin Puncak terjawab — piagam siap diterbitkan!",
-                    20.0,
-                    color::GREEN,
-                ));
-                ui.add_space(6.0);
-                if theme::pixel_icon_button_full_width(
-                    ui,
-                    UiIcon::GradCap,
-                    "Terbitkan Piagam",
-                    color::GOLD_DARK,
-                    color::CREAM,
-                )
-                .clicked()
-                {
-                    app.apply(Action::IssueCertificate);
-                    app.toast = Some("Piagam Penyelesai Peta Belajar diterbitkan!".to_string());
-                }
-            } else if mirror_unlocked {
-                sprites::icon_pixel_label(
-                    ui,
-                    UiIcon::GradCap,
-                    "PIAGAM PENYELESAI PETA BELAJAR",
-                    11.5,
-                    color::GOLD,
-                );
-                ui.add_space(4.0);
-                sprites::icon_label(
-                    ui,
-                    UiIcon::Lock,
-                    &format!(
-                        "Jawab seluruh refleksi Cermin Puncak dulu untuk membuka Piagam ({answered_reflections}/{total_reflections} refleksi terjawab)."
-                    ),
-                    19.0,
-                    color::GOLD,
-                );
-                ui.add_space(6.0);
-                ui.add_enabled_ui(false, |ui| {
-                    let _ = theme::pixel_icon_button_full_width(
+    let cert_scope = ui.scope(|ui| {
+        theme::pixel_box(
+            ui,
+            if unlocked {
+                PixelBox::Gold
+            } else {
+                PixelBox::Normal
+            },
+            |ui| {
+                if !unlocked {
+                    sprites::icon_pixel_label(
+                        ui,
+                        UiIcon::Lock,
+                        "PIAGAM PENYELESAI PETA BELAJAR",
+                        11.5,
+                        color::MUTED,
+                    );
+                    ui.add_space(4.0);
+                    sprites::icon_label(
                         ui,
                         UiIcon::Lock,
                         &format!(
-                            "Terbitkan Piagam ({answered_reflections}/{total_reflections} refleksi)"
+                            "Terkunci — kalahkan seluruh 5 Boss inti ({bosses_defeated}/5), tuntaskan {total_quests} quest Menara Master, dan jawab {total_reflections} refleksi Cermin Puncak."
                         ),
-                        color::DUNGEON,
+                        19.0,
                         color::MUTED,
                     );
-                });
-            } else {
-                sprites::icon_pixel_label(
-                    ui,
-                    UiIcon::GradCap,
-                    "PIAGAM PENYELESAI PETA BELAJAR",
-                    11.5,
-                    color::GOLD,
-                );
-                ui.add_space(4.0);
-                sprites::icon_label(
-                    ui,
-                    UiIcon::Lock,
-                    &format!(
-                        "Piagam diterbitkan setelah semua {total_quests} quest Menara Master selesai ({completed_count}/{total_quests}) dan {total_reflections} refleksi Cermin Puncak terjawab."
-                    ),
-                    19.0,
-                    color::MUTED,
-                );
-            }
-        },
-    );
+                } else if let Some(issued_at) = app.state.certificate_issued_at.clone() {
+                    let level = get_level_progress(app.state.xp);
+                    let core_rooms_done = count_core_rooms_completed(&app.state.completed_rooms);
+                    let total_relics = count_all_relics();
+                    let issued_date = format_issued_date(&issued_at);
+                    let spec_text = match app.state.specialization.as_deref() {
+                        Some(s) if !s.trim().is_empty() => s.trim(),
+                        _ => "Belum dipilih",
+                    };
+                    let summary = format_certificate_summary_text(&CertificateSummaryInput {
+                        player_name: app.state.player_name.clone(),
+                        level: level.level,
+                        level_title: level.title.to_string(),
+                        rooms_defeated: core_rooms_done,
+                        total_rooms: 28,
+                        bosses_defeated,
+                        total_bosses: 5,
+                        relics_count: app.state.relics.len(),
+                        total_relics,
+                        tower_quests_completed: app.state.completed_tower_quests.len(),
+                        total_tower_quests: total_quests,
+                        specialization: app.state.specialization.clone(),
+                        issued_date_formatted: issued_date.clone(),
+                    });
+
+                    sprites::icon_pixel_label(
+                        ui,
+                        UiIcon::GradCap,
+                        "PIAGAM PENYELESAI PETA BELAJAR",
+                        11.5,
+                        color::GOLD,
+                    );
+                    ui.add_space(4.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+
+                    ui.label(theme::vt_text(
+                        &format!("Nama Petualang: {}", app.state.player_name),
+                        20.0,
+                        color::CREAM,
+                    ));
+                    ui.label(theme::vt_text(
+                        &format!("Level & Gelar: Level {} — {}", level.level, level.title),
+                        20.0,
+                        color::CREAM,
+                    ));
+                    ui.label(theme::vt_text(
+                        &format!("Ruang/Quest Inti Dikalahkan: {core_rooms_done}/28"),
+                        20.0,
+                        color::CREAM,
+                    ));
+                    ui.label(theme::vt_text(
+                        &format!("Boss Inti Dikalahkan: {bosses_defeated}/5"),
+                        20.0,
+                        color::CREAM,
+                    ));
+                    ui.label(theme::vt_text(
+                        &format!(
+                            "Jumlah Relik: {}/{total_relics} Relik",
+                            app.state.relics.len()
+                        ),
+                        20.0,
+                        color::CREAM,
+                    ));
+                    ui.label(theme::vt_text(
+                        &format!(
+                            "Quest Menara Selesai: {}/{total_quests}",
+                            app.state.completed_tower_quests.len()
+                        ),
+                        20.0,
+                        color::CREAM,
+                    ));
+                    ui.label(theme::vt_text(
+                        &format!("Spesialisasi Pilihan: {spec_text}"),
+                        20.0,
+                        color::CREAM,
+                    ));
+                    ui.label(theme::vt_text(
+                        &format!("Tanggal Terbit: {issued_date}"),
+                        19.5,
+                        color::GOLD,
+                    ));
+
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+
+                    ui.label(theme::vt_text(
+                        &f6.certificate.honest_note,
+                        19.0,
+                        color::MUTED,
+                    ));
+                    ui.add_space(4.0);
+                    ui.label(theme::vt_text(&f6.certificate.closing, 19.5, color::GOLD));
+                    ui.add_space(8.0);
+                    if theme::pixel_icon_button_full_width(
+                        ui,
+                        UiIcon::Scroll,
+                        "Salin Ringkasan Piagam",
+                        color::DUNGEON,
+                        color::CYAN,
+                    )
+                    .clicked()
+                    {
+                        app.copy_text_to_clipboard(
+                            ui.ctx(),
+                            &summary,
+                            "Ringkasan piagam disalin!",
+                        );
+                    }
+                } else if mirror_unlocked && all_reflections_done {
+                    sprites::icon_pixel_label(
+                        ui,
+                        UiIcon::GradCap,
+                        "PIAGAM PENYELESAI PETA BELAJAR",
+                        11.5,
+                        color::GOLD,
+                    );
+                    ui.add_space(4.0);
+                    ui.label(theme::vt_text(
+                        "Semua 7 quest selesai dan 5/5 refleksi Cermin Puncak terjawab — piagam siap diterbitkan!",
+                        20.0,
+                        color::GREEN,
+                    ));
+                    ui.add_space(6.0);
+                    if theme::pixel_icon_button_full_width(
+                        ui,
+                        UiIcon::GradCap,
+                        "Terbitkan Piagam",
+                        color::GOLD_DARK,
+                        color::CREAM,
+                    )
+                    .clicked()
+                    {
+                        app.play_sfx(SfxKind::Victory);
+                        app.apply(Action::IssueCertificate);
+                        app.motion.trigger_confetti_shower();
+                        app.motion
+                            .trigger_popup("PIAGAM TERBIT!", color::GOLD, None);
+                        app.toast =
+                            Some("Piagam Penyelesai Peta Belajar diterbitkan!".to_string());
+                    }
+                } else if mirror_unlocked {
+                    sprites::icon_pixel_label(
+                        ui,
+                        UiIcon::GradCap,
+                        "PIAGAM PENYELESAI PETA BELAJAR",
+                        11.5,
+                        color::GOLD,
+                    );
+                    ui.add_space(4.0);
+                    sprites::icon_label(
+                        ui,
+                        UiIcon::Lock,
+                        &format!(
+                            "Jawab seluruh refleksi Cermin Puncak dulu untuk membuka Piagam ({answered_reflections}/{total_reflections} refleksi terjawab)."
+                        ),
+                        19.0,
+                        color::GOLD,
+                    );
+                    ui.add_space(6.0);
+                    ui.add_enabled_ui(false, |ui| {
+                        let _ = theme::pixel_icon_button_full_width(
+                            ui,
+                            UiIcon::Lock,
+                            &format!(
+                                "Terbitkan Piagam ({answered_reflections}/{total_reflections} refleksi)"
+                            ),
+                            color::DUNGEON,
+                            color::MUTED,
+                        );
+                    });
+                } else {
+                    sprites::icon_pixel_label(
+                        ui,
+                        UiIcon::GradCap,
+                        "PIAGAM PENYELESAI PETA BELAJAR",
+                        11.5,
+                        color::GOLD,
+                    );
+                    ui.add_space(4.0);
+                    sprites::icon_label(
+                        ui,
+                        UiIcon::Lock,
+                        &format!(
+                            "Piagam diterbitkan setelah semua {total_quests} quest Menara Master selesai ({completed_count}/{total_quests}) dan {total_reflections} refleksi Cermin Puncak terjawab."
+                        ),
+                        19.0,
+                        color::MUTED,
+                    );
+                }
+            },
+        );
+    });
+    if piagam_unlocked {
+        let outer = cert_scope.response.rect;
+        let cert_rect = Rect::from_min_max(
+            outer.min,
+            Pos2::new(
+                (outer.max.x - 3.0).max(outer.min.x),
+                (outer.max.y - 4.0).max(outer.min.y),
+            ),
+        );
+        if ui.is_rect_visible(cert_rect) {
+            motion::paint_celebration_stars(ui.painter(), cert_rect.shrink(3.0), f);
+        }
+    }
 }
 
 fn is_quest_done(app: &App, quest_id: &str) -> bool {
@@ -854,9 +936,13 @@ fn show_quest_detail(
         )
         .clicked()
         {
+            app.play_sfx(SfxKind::Victory);
             app.apply(Action::CompleteTowerQuest {
                 quest_id: quest.id.clone(),
             });
+            app.motion.trigger_burst(BurstKind::VictoryConfetti, None);
+            app.motion
+                .trigger_popup(format!("+{} XP!", quest.xp), color::GOLD, None);
             app.toast = Some(format!(
                 "Quest selesai! +{} XP & Relik: {}",
                 quest.xp, quest.relic
@@ -890,9 +976,10 @@ fn show_quest_detail(
     }
 }
 
-/// Jumlah seluruh relik: 5 relik boss + 8 relik Aula Guild (Lantai 5) + 7 relik Menara Master = 20.
+/// Jumlah seluruh relik: 5 relik boss inti + 8 relik Aula Guild (Lantai 5)
+/// + 1 relik boss DLC (Lantai 7) + 7 relik Menara Master = 21.
 pub(crate) fn count_all_relics() -> usize {
-    dungeon_data::roadmap::all_relics().len() + tower_relics().len()
+    dungeon_data::roadmap::all_relics_with_dlc().len() + tower_relics().len()
 }
 
 #[cfg(test)]
@@ -901,15 +988,15 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn tower_counts_all_20_relics_and_19_floor6_chunks() {
-        assert_eq!(count_all_relics(), 20);
+    fn tower_counts_all_21_relics_and_20_floor6_chunks() {
+        assert_eq!(count_all_relics(), 21);
         let f6 = dungeon_data::content::floor6_content();
         let total_chunks: usize = f6
             .quests
             .iter()
             .map(|q| get_lesson_chunks_for_quest(&q.id).len())
             .sum();
-        assert_eq!(total_chunks, 19);
+        assert_eq!(total_chunks, 20);
     }
 
     #[test]
@@ -936,7 +1023,7 @@ mod tests {
         ));
 
         // Seluruh 5 boss inti kalah -> Menara Master terbuka, quest boleh diselesaikan,
-        // seluruh 19 chunk Lantai 6 dan 20 relik tersedia.
+        // seluruh 20 chunk Lantai 6 dan 21 relik (inti + DLC + Menara) tersedia.
         let all_bosses: Vec<String> = CORE_BOSS_IDS.iter().map(|s| (*s).to_string()).collect();
         assert!(is_tower_unlocked(&all_bosses));
         assert_eq!(count_core_bosses_defeated(&all_bosses), 5);
@@ -947,13 +1034,13 @@ mod tests {
             &[],
             None,
         ));
-        assert_eq!(count_all_relics(), 20);
+        assert_eq!(count_all_relics(), 21);
         let total_chunks: usize = f6
             .quests
             .iter()
             .map(|q| get_lesson_chunks_for_quest(&q.id).len())
             .sum();
-        assert_eq!(total_chunks, 19);
+        assert_eq!(total_chunks, 20);
     }
 
     #[test]
@@ -962,6 +1049,49 @@ mod tests {
         assert_eq!(format_issued_date("2026-12-18"), "2026-12-18");
         assert_eq!(format_issued_date("  2026-01-05 08:15  "), "2026-01-05");
         assert_eq!(format_issued_date("18 Des 2026"), "18 Des 2026");
+    }
+
+    #[test]
+    fn headless_tower_completion_and_piagam_stars_render_cleanly() {
+        let dir = std::env::temp_dir().join(format!(
+            "dungeon_tower_motion_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::new_with_storage(crate::storage::SaveStorage::new(dir.clone()));
+        app.state.has_started = true;
+        app.screen = Screen::Tower;
+        app.state.defeated_bosses = CORE_BOSS_IDS.iter().map(|s| (*s).to_string()).collect();
+        let f6 = dungeon_data::content::floor6_content();
+        app.state.tower_completed = f6.quests.iter().map(|q| q.id.clone()).collect();
+        app.state.completed_tower_quests = app.state.tower_completed.clone();
+        app.state.certificate_issued_at = Some("2026-12-18T12:00:00Z".to_string());
+
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+        for reduce_motion in [false, true] {
+            app.state.reduce_motion = reduce_motion;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(360.0, 640.0))),
+                time: Some(2.0),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.show(ui));
+            assert!(!out.shapes.is_empty());
+            for clipped in &out.shapes {
+                if let egui::Shape::Text(text) = &clipped.shape {
+                    let r = text.visual_bounding_rect();
+                    assert!(
+                        r.max.x <= 361.0,
+                        "Tower text overflow (max_x={:.1}): '{}'",
+                        r.max.x,
+                        text.galley.text()
+                    );
+                }
+            }
+            out.textures_delta.clear();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

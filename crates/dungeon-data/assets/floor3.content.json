@@ -1,5 +1,5 @@
 {
-  "reviewStatus": "needs-human-review",
+  "reviewStatus": "reviewed",
   "floor": 3,
   "topics": [
     {
@@ -11,29 +11,94 @@
         "formulas": [
           "neuron: z = w·x + b; a = f(z)",
           "ReLU(z) = max(0, z); sigmoid σ(z) = 1 ÷ (1 + e^(−z))",
+          "MLP 2 lapis: bobot awal harus acak kecil (symmetry breaking), bukan nol semua",
           "backpropagation (aturan rantai): ∂L/∂w = ∂L/∂a · ∂a/∂z · ∂z/∂w",
-          "SGD: w ← w − η·g; Adam memakai rata-rata bergerak gradien dan kuadrat gradien"
+          "mini-batch: iterasi per epoch = total data ÷ batch size; SGD: w ← w − η·g; Adam adaptif per bobot"
         ]
       },
       "scroll": {
         "paragraphs": [
-          "Satu neuron menghitung kombinasi berbobot z = w·x + b, lalu melewatkannya ke fungsi aktivasi. Banyak neuron membentuk lapisan, dan banyak lapisan membentuk jaringan.",
-          "Fungsi aktivasi non-linear (ReLU, sigmoid) diperlukan. Tanpanya, tumpukan lapisan linear tetap setara dengan satu lapisan linear.",
-          "Backpropagation menghitung gradien loss terhadap semua bobot memakai aturan rantai, dari keluaran mundur ke masukan. Gradien itu dipakai optimizer untuk memperbarui bobot.",
-          "SGD memperbarui bobot searah negatif gradien. Adam menyesuaikan ukuran langkah tiap parameter memakai rata-rata bergerak gradien dan kuadrat gradien."
+          "Satu neuron menghitung kombinasi berbobot z = w·x + b lalu melewatkannya ke fungsi aktivasi non-linear (ReLU, sigmoid). Tanpa aktivasi non-linear, tumpukan lapisan linear tetap setara satu lapisan linear.",
+          "MLP multi-lapis menumpuk lapisan tersembunyi (hidden layer) agar mampu mempelajari pola melengkung seperti XOR. Bobot awal wajib diinisialisasi acak kecil (symmetry breaking); jika semua nol, seluruh neuron belajar serempak seperti pasukan kembar identik.",
+          "Backpropagation mengalirkan kesalahan mundur memakai aturan rantai dari keluaran ke setiap bobot. Gradien itu dipakai optimizer (SGD atau Adam) untuk memperbarui bobot.",
+          "Data latih dibagi menjadi mini-batch agar pembaruan bobot efisien. Satu kali melewati seluruh mini-batch disebut satu epoch, sedangkan satu pembaruan bobot disebut satu iterasi."
         ],
-        "workedExample": "x = [1, 2], w = [0,5, −1], b = 1. z = 0,5 − 2 + 1 = −0,5. ReLU(−0,5) = 0.",
-        "commonMistake": "Mengira lapisan-lapisan linear yang ditumpuk tanpa aktivasi non-linear menjadi lebih ekspresif."
+        "workedExample": "x = [1, 2], w = [0,5, −1], b = 1. z = 0,5 − 2 + 1 = −0,5. ReLU(−0,5) = 0. Jika 640 data dibagi mini-batch 32, maka 1 epoch = 20 iterasi pembaruan bobot.",
+        "commonMistake": "Menginisialisasi semua bobot MLP dengan 0 (sehingga semua neuron tersembunyi identik), atau mengira lapisan linear tanpa aktivasi bertambah ekspresif."
       },
       "references": [
-        { "label": "Dive into Deep Learning (d2l.ai)", "url": "https://d2l.ai" }
+        {
+          "label": "[Pemula / Visual] TensorFlow Playground — Eksperimen Interaktif Neuron, Hidden Layer & Aktivasi",
+          "url": "https://playground.tensorflow.org/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] 3Blue1Brown — Seri Visual Neural Networks & Backpropagation",
+          "url": "https://www.3blue1brown.com/topics/neural-networks",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] Andrej Karpathy — Neural Networks: Zero to Hero (Micrograd dari Nol)",
+          "url": "https://karpathy.ai/zero-to-hero.html",
+          "level": "pemula"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Dive into Deep Learning (d2l.ai) — Bab Multilayer Perceptrons",
+          "url": "https://d2l.ai",
+          "level": "lanjutan"
+        }
       ],
       "quiz": [
-        { "id": "t12q1", "difficulty": "mudah", "question": "Sebuah neuron punya x = [2, 3], w = [1, −1], b = 0,5 dan aktivasi ReLU. Berapa keluarannya?", "options": ["−0,5", "0", "0,5", "2"], "correctIndex": 1, "explanation": "z = 2 − 3 + 0,5 = −0,5. ReLU(−0,5) = max(0, −0,5) = 0." },
-        { "id": "t12q2", "difficulty": "sedang", "question": "Mengapa jaringan neural membutuhkan fungsi aktivasi non-linear?", "options": ["Agar bobot tidak perlu dilatih", "Agar loss selalu nol", "Agar data tidak perlu dinormalisasi", "Tanpa itu, tumpukan lapisan linear hanya setara satu lapisan linear"], "correctIndex": 3, "explanation": "Komposisi fungsi linear tetap linear, jadi kedalaman tidak menambah kemampuan tanpa non-linearitas." },
-        { "id": "t12q3", "difficulty": "sedang", "question": "Apa yang dilakukan backpropagation?", "options": ["Menghitung gradien loss terhadap semua bobot dengan aturan rantai, dari keluaran ke masukan", "Menjalankan model mundur untuk membuat data baru", "Memilih learning rate terbaik", "Menghapus neuron yang tidak aktif"], "correctIndex": 0, "explanation": "Gradien yang dihasilkan dipakai optimizer untuk memperbarui bobot." },
-        { "id": "t12q4", "difficulty": "mudah", "question": "Bobot w = 0,5, gradien = 2, learning rate 0,1. Berapa w setelah satu langkah SGD?", "options": ["0,7", "−1,5", "0,3", "0,5"], "correctIndex": 2, "explanation": "w baru = 0,5 − 0,1 × 2 = 0,3." },
-        { "id": "t12q5", "difficulty": "sedang", "question": "Apa ciri utama optimizer Adam dibanding SGD biasa?", "options": ["Adam tidak memakai gradien", "Adam menyesuaikan ukuran langkah tiap parameter memakai rata-rata bergerak gradien dan kuadrat gradien", "Adam selalu memakai learning rate nol", "Adam hanya berlaku untuk CNN"], "correctIndex": 1, "explanation": "Rata-rata bergerak gradien dan kuadrat gradien dipakai untuk menyesuaikan langkah tiap parameter." }
+        {
+          "id": "t12q1",
+          "difficulty": "mudah",
+          "question": "Sebuah neuron menerima masukan x = [2, 3], bobot w = [1, −1], bias b = 0,5, dan memakai aktivasi ReLU. Berapa keluarannya?",
+          "options": ["−0,5", "0", "0,5", "2,5"],
+          "correctIndex": 1,
+          "explanation": "z = 2×1 + 3×(−1) + 0,5 = −0,5. Karena z negatif, ReLU(−0,5) = max(0, −0,5) = 0."
+        },
+        {
+          "id": "t12q2",
+          "difficulty": "sedang",
+          "question": "Apa masalah utama jika seluruh bobot W1 di lapisan tersembunyi MLP diinisialisasi tepat sama dengan nol?",
+          "options": [
+            "Aktivasi ReLU langsung berubah menjadi sigmoid kontinu",
+            "Semua neuron menerima gradien sama persis sehingga gagal belajar fitur berbeda",
+            "Ukuran mini-batch pada setiap iterasi pelatihan harus diperkecil hingga tersisa satu contoh saja",
+            "Forward pass langsung memicu pembagian nol pada perkalian dot product"
+          ],
+          "correctIndex": 1,
+          "explanation": "Inisialisasi nol membuat semua neuron tersembunyi simetris (pasukan kembar identik): keluaran dan gradiennya selalu identik. Solusinya inisialisasi acak kecil (symmetry breaking)."
+        },
+        {
+          "id": "t12q3",
+          "difficulty": "sedang",
+          "question": "Dalam satu putaran latihan jaringan neural, apa peran inti dari backpropagation?",
+          "options": [
+            "Menghitung gradien loss tiap bobot secara mundur memakai aturan rantai",
+            "Memilih nilai learning rate paling aman secara otomatis",
+            "Menghapus neuron tersembunyi yang aktivasinya nol saat forward",
+            "Menjalankan model secara terbalik guna membangkitkan sampel data latih sintetis"
+          ],
+          "correctIndex": 0,
+          "explanation": "Backpropagation menghitung turunan parsial loss terhadap setiap bobot dari keluaran mundur ke masukan; hasilnya lalu dipakai optimizer untuk memperbarui bobot."
+        },
+        {
+          "id": "t12q4",
+          "difficulty": "mudah",
+          "question": "Bobot w = 0,5, gradien g = 2, dan learning rate η = 0,1. Berapa nilai w setelah satu langkah SGD?",
+          "options": ["0,70", "−1,50", "0,30", "0,52"],
+          "correctIndex": 2,
+          "explanation": "Pembaruan SGD: w baru = w − η·g = 0,5 − 0,1 × 2 = 0,30."
+        },
+        {
+          "id": "t12q5",
+          "difficulty": "sedang",
+          "question": "Dataset latih berisi 1.200 contoh dan ukuran mini-batch diatur 60. Berapa iterasi pembaruan bobot dalam 2 epoch penuh?",
+          "options": ["20 iterasi", "120 iterasi", "60 iterasi", "40 iterasi"],
+          "correctIndex": 3,
+          "explanation": "Satu epoch membutuhkan 1.200 ÷ 60 = 20 iterasi. Untuk 2 epoch penuh, total pembaruan bobot = 2 × 20 = 40 iterasi."
+        }
       ]
     },
     {
@@ -44,31 +109,99 @@
         "formulas": [
           "w = torch.tensor(..., requires_grad=True) → autograd melacak operasi pada tensor itu",
           "loop pelatihan: forward → loss → optimizer.zero_grad() → loss.backward() → optimizer.step()",
-          ".backward() menambah ke .grad, bukan menggantinya (gradien menumpuk)",
-          "evaluasi: model.eval() dan with torch.no_grad()"
+          "nn.CrossEntropyLoss() menerima logit mentah (JANGAN pasang softmax sebelum loss!)",
+          "simpan/muat bobot: torch.save(model.state_dict(), path) & model.load_state_dict(...)",
+          "evaluasi: model.eval() dan with torch.no_grad(); pastikan model dan data pada .to(device) sama"
         ]
       },
       "scroll": {
         "paragraphs": [
-          "Tensor adalah array multidimensi yang bisa berjalan di GPU. Autograd menghitung gradien otomatis untuk tensor yang requires_grad=True.",
-          "Loop pelatihan selalu lima langkah: forward, hitung loss, reset gradien, backward, update parameter. Model dan optimizer boleh berganti, logika loop tetap sama.",
-          "Gradien menumpuk: .backward() menambah nilai ke .grad. Karena itu gradien harus di-reset di tiap iterasi.",
-          "Untuk evaluasi, gunakan model.eval() dan torch.no_grad() agar dropout dan batch norm berperilaku benar dan gradien tidak dilacak."
+          "Tensor adalah array multidimensi yang bisa berjalan di CPU maupun GPU lewat .to(device). Autograd menghitung gradien otomatis untuk setiap tensor bertanda requires_grad=True.",
+          "Arsitektur model dirakit di dalam subclass nn.Module menggunakan lapisan seperti nn.Linear. Untuk klasifikasi multi-kelas, nn.CrossEntropyLoss() sudah menyertakan log-softmax secara internal sehingga menerima logit mentah — jangan memanggil softmax dua kali.",
+          "Dataset dan DataLoader memasok mini-batch otomatis (dengan shuffle=True pada data latih). Loop pelatihan selalu lima langkah: forward, hitung loss, optimizer.zero_grad(), loss.backward(), lalu optimizer.step().",
+          "Saat evaluasi, gunakan model.eval() dan torch.no_grad(). Untuk menyimpan hasil latihan, simpan kamus bobot lewat model.state_dict() seperti file save game bobot yang portabel."
         ],
         "workedExample": "w = 2,0 (requires_grad), x = 3, target 5. y = w·x = 6, loss = (y − 5)² = 1. Gradien: dL/dw = 2(y − 5)·x = 2 × 1 × 3 = 6, jadi w.grad = 6.",
-        "commonMistake": "Lupa memanggil optimizer.zero_grad(), sehingga gradien iterasi lama ikut terhitung."
+        "commonMistake": "Lupa optimizer.zero_grad(), memasang softmax sebelum nn.CrossEntropyLoss() (double-softmax bug), atau membiarkan model di GPU sementara tensor masukan masih di CPU."
       },
       "references": [
-        { "label": "AssemblyAI: PyTorch crash course (tensors, autograd, training loop)", "url": "https://www.assemblyai.com/blog/pytorch-crash-course" },
-        { "label": "Dive into Deep Learning (d2l.ai)", "url": "https://d2l.ai" },
-        { "label": "PyTorch Tutorials di pytorch.org (cari 'Learn the Basics'; tautan belum diverifikasi)", "url": null }
+        {
+          "label": "[Pemula / Visual] PyTorch Official — Learn the Basics Tutorial (Tensor, Dataset, Autograd, Save/Load)",
+          "url": "https://pytorch.org/tutorials/beginner/basics/intro.html",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] AssemblyAI — PyTorch Crash Course (Tensors, Autograd, Training Loop)",
+          "url": "https://www.assemblyai.com/blog/pytorch-crash-course",
+          "level": "pemula"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Dive into Deep Learning (d2l.ai) — Implementasi PyTorch",
+          "url": "https://d2l.ai",
+          "level": "lanjutan"
+        }
       ],
       "quiz": [
-        { "id": "t13q1", "difficulty": "mudah", "question": "Apa yang dilakukan requires_grad=True pada sebuah tensor?", "options": ["Membekukan tensor agar tidak berubah", "Meminta autograd melacak operasi pada tensor itu agar gradiennya bisa dihitung", "Memindahkan tensor ke GPU", "Mengubah tensor menjadi list"], "correctIndex": 1, "explanation": "Autograd menambahkan tiap operasi ke graf komputasi sehingga gradien bisa dihitung saat backward()." },
-        { "id": "t13q2", "difficulty": "sedang", "question": "Apa akibatnya jika optimizer.zero_grad() tidak dipanggil di tiap iterasi?", "options": ["Gradien iterasi sebelumnya menumpuk (.backward() menambah ke .grad) sehingga update menjadi salah", "Tidak ada efek", "Model otomatis lebih cepat", "Loss selalu nol"], "correctIndex": 0, "explanation": ".backward() menambah, bukan mengganti, nilai .grad." },
-        { "id": "t13q3", "difficulty": "sedang", "question": "Urutan loop pelatihan yang benar?", "options": ["loss.backward() → forward → optimizer.step() → zero_grad()", "optimizer.step() → forward → loss → backward", "forward → loss → optimizer.zero_grad() → loss.backward() → optimizer.step()", "forward → optimizer.step() → loss.backward()"], "correctIndex": 2, "explanation": "Hitung prediksi dan loss, reset gradien, hitung gradien baru, lalu perbarui parameter." },
-        { "id": "t13q4", "difficulty": "sedang", "question": "w = 2,0 (requires_grad), x = 3, target 5, loss = (w·x − 5)². Berapa w.grad setelah loss.backward()?", "options": ["1", "12", "−6", "6"], "correctIndex": 3, "explanation": "y = 6. dL/dw = 2(y − 5)·x = 2 × 1 × 3 = 6." },
-        { "id": "t13q5", "difficulty": "sedang", "question": "Cara yang tepat untuk mengevaluasi model yang berisi dropout?", "options": ["Memanggil model.train() dan menghitung gradien", "Memanggil model.eval() dan menjalankannya di dalam torch.no_grad()", "Mengosongkan dataset", "Menaikkan learning rate"], "correctIndex": 1, "explanation": "eval() menonaktifkan dropout dan membuat batch norm memakai statistik tersimpan. no_grad() menghemat memori." }
+        {
+          "id": "t13q1",
+          "difficulty": "mudah",
+          "question": "Apa efek utama menyetel requires_grad=True saat membuat sebuah tensor bobot di PyTorch?",
+          "options": [
+            "Membekukan tensor agar bobot tidak bisa diubah optimizer",
+            "Meminta autograd melacak operasi tensor itu agar gradiennya terhitung",
+            "Memindahkan tensor otomatis dari memori CPU ke kartu GPU",
+            "Mengubah struktur tensor multidimensi menjadi daftar angka Python biasa yang terurut"
+          ],
+          "correctIndex": 1,
+          "explanation": "requires_grad=True membuat autograd merekam operasi pada graf komputasi sehingga loss.backward() dapat menghitung gradien di .grad."
+        },
+        {
+          "id": "t13q2",
+          "difficulty": "sedang",
+          "question": "Apa yang terjadi jika baris optimizer.zero_grad() terlewat di setiap iterasi loop pelatihan PyTorch?",
+          "options": [
+            "Gradien baru menumpuk di atas .grad iterasi lama sehingga update meleset",
+            "PyTorch langsung menghentikan program dengan galat sintaks",
+            "Learning rate optimizer menyusut ke nol di iterasi kedua",
+            "Nilai bobot model dibekukan persis sama dan tidak pernah berubah lagi selamanya"
+          ],
+          "correctIndex": 0,
+          "explanation": "Di PyTorch, .backward() menambahkan nilai ke .grad, bukan menimpanya. Tanpa zero_grad(), gradien batch lama ikut menumpuk."
+        },
+        {
+          "id": "t13q3",
+          "difficulty": "sedang",
+          "question": "Kamu memakai nn.CrossEntropyLoss() di PyTorch untuk klasifikasi 5 kelas. Keluaran lapisan terakhir model seharusnya berupa...",
+          "options": [
+            "Label kelas hasil argmax berupa bilangan bulat",
+            "Peluang hasil torch.softmax(x, dim=1) agar nilainya sudah berada antara 0 dan 1",
+            "Skor mentah (logit) langsung dari lapisan Linear tanpa softmax tambahan",
+            "Vektor biner one-hot berisi nol dan satu"
+          ],
+          "correctIndex": 2,
+          "explanation": "nn.CrossEntropyLoss() sudah menerapkan LogSoftmax di dalamnya. Menambah softmax sendiri di akhir model menyebabkan bug double-softmax yang melumpuhkan gradien."
+        },
+        {
+          "id": "t13q4",
+          "difficulty": "sedang",
+          "question": "Diketahui w = 2,0 (requires_grad=True), x = 3, target 5, dan loss = (w·x − 5)². Berapa nilai w.grad tepat sesudah loss.backward()?",
+          "options": ["1", "12", "−6", "6"],
+          "correctIndex": 3,
+          "explanation": "y = 2 × 3 = 6. Dengan aturan rantai, dL/dw = 2(y − 5)·x = 2 × (6 − 5) × 3 = 6."
+        },
+        {
+          "id": "t13q5",
+          "difficulty": "sedang",
+          "question": "Setelah melatih model 3 jam, kamu ingin menyimpannya secara aman dan portabel di PyTorch. Cara yang dianjurkan adalah...",
+          "options": [
+            "Menyalin semua angka tensor secara manual ke file CSV",
+            "Menyimpan kamus bobot dengan torch.save(model.state_dict(), 'bobot.pt')",
+            "Memanggil loss.backward() sekali lagi agar bobot tersimpan",
+            "Menjalankan DataLoader dengan shuffle=False agar bobot terkunci di dalam memori RAM"
+          ],
+          "correctIndex": 1,
+          "explanation": "Menyimpan model.state_dict() hanya menyimpan parameter bobot dan bias sehingga aman, ringan, dan tidak rentan rusak saat struktur file kode berubah."
+        }
       ]
     },
     {
@@ -81,27 +214,82 @@
           "ukuran keluaran = ⌊(n − k + 2p) ÷ s⌋ + 1",
           "max pooling: ambil nilai terbesar di tiap jendela",
           "parameter lapisan konvolusi = (k·k·C_masuk + 1) · C_keluar",
-          "transfer learning: pakai model pralatih, ganti kepala klasifikasi, lalu fine-tune"
+          "ResNet skip connection: y = F(x) + x; transfer learning: bekukan backbone, ganti kepala fc, fine-tune"
         ]
       },
       "scroll": {
         "paragraphs": [
-          "CNN memakai kernel kecil yang digeser pada citra dan berbagi bobot di seluruh posisi, sehingga jumlah parameter jauh lebih sedikit daripada lapisan penuh.",
-          "Ukuran keluaran konvolusi bergantung pada ukuran masukan n, kernel k, padding p, dan stride s. Pooling mengecilkan peta fitur.",
-          "Transfer learning memakai model yang sudah dilatih pada data besar, mengganti lapisan klasifikasi akhir, lalu melatih (fine-tune) pada data sendiri. Cara ini efektif untuk dataset kecil."
+          "CNN memakai kernel kecil yang digeser pada citra dan berbagi bobot di seluruh posisi, sehingga jumlah parameter jauh lebih sedikit daripada lapisan penuh dan tidak bergantung pada resolusi gambar.",
+          "Ukuran keluaran konvolusi bergantung pada ukuran masukan n, kernel k, padding p, dan stride s. Pooling (seperti MaxPool2d) mengecilkan peta fitur.",
+          "Agar jaringan sangat dalam tetap bisa dilatih tanpa gradien menghilang, ResNet menambahkan skip connection y = F(x) + x sebagai jalur pintas (teleporter gradien). Data augmentation memperkaya variasi citra latih selama tidak merusak arti label.",
+          "Untuk dataset kecil, transfer learning memakai backbone model pralatih (misalnya ResNet18 di torchvision), membekukan lapisan awal, mengganti lapisan klasifikasi akhir (fc), lalu melakukan fine-tune."
         ],
-        "workedExample": "Masukan 32×32, kernel 3×3, padding 0, stride 1: keluaran (32 − 3) ÷ 1 + 1 = 30. Lapisan konvolusi dengan masukan 3 kanal dan 16 filter 3×3 punya (3·3·3 + 1)·16 = 448 parameter.",
-        "commonMistake": "Lupa menghitung bias saat menghitung jumlah parameter, atau lupa padding saat menghitung ukuran keluaran."
+        "workedExample": "Masukan 32×32, kernel 3×3, padding 0, stride 1: keluaran (32 − 3) ÷ 1 + 1 = 30. Lapisan konvolusi 3 kanal dan 16 filter 3×3 punya (3·3·3 + 1)·16 = 448 parameter.",
+        "commonMistake": "Lupa menghitung bias saat menghitung parameter konvolusi, lupa padding dua sisi (2p), atau memakai flip vertikal pada data angka sehingga '6' berubah menjadi '9'."
       },
       "references": [
-        { "label": "Dive into Deep Learning (d2l.ai), bab Convolutional Neural Networks", "url": "https://d2l.ai" }
+        {
+          "label": "[Pemula / Visual] CNN Explainer (Georgia Tech) — Visualisasi Interaktif Konvolusi, ReLU & Pooling",
+          "url": "https://poloclub.github.io/cnn-explainer/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] Google Teachable Machine — Latih Klasifikasi Gambar Transfer Learning di Browser",
+          "url": "https://teachablemachine.withgoogle.com/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Dive into Deep Learning (d2l.ai) — Bab Convolutional Neural Networks & ResNet",
+          "url": "https://d2l.ai",
+          "level": "lanjutan"
+        }
       ],
       "quiz": [
-        { "id": "t14q1", "difficulty": "mudah", "question": "Masukan 28×28, kernel 5×5, padding 0, stride 1. Berapa ukuran keluaran per sisi?", "options": ["24", "23", "28", "25"], "correctIndex": 0, "explanation": "(28 − 5 + 0) ÷ 1 + 1 = 24." },
-        { "id": "t14q2", "difficulty": "sedang", "question": "Masukan 32×32, kernel 3×3, padding 1, stride 2. Berapa ukuran keluaran per sisi?", "options": ["15", "16", "17", "32"], "correctIndex": 1, "explanation": "⌊(32 − 3 + 2) ÷ 2⌋ + 1 = ⌊15,5⌋ + 1 = 16." },
-        { "id": "t14q3", "difficulty": "sedang", "question": "Max pooling 2×2 stride 2 pada [[1,2,0,1],[3,4,1,0],[0,1,5,2],[2,0,3,6]] menghasilkan?", "options": ["[[10,2],[3,16]]", "[[1,0],[0,2]]", "[[4,6],[2,1]]", "[[4,1],[2,6]]"], "correctIndex": 3, "explanation": "Maksimum tiap jendela: 4, 1, 2, 6. Opsi pertama adalah hasil penjumlahan jendela, bukan maksimum." },
-        { "id": "t14q4", "difficulty": "sedang", "question": "Lapisan konvolusi: masukan 3 kanal, 16 filter berukuran 3×3 (dengan bias). Berapa jumlah parameternya?", "options": ["432", "448", "144", "27"], "correctIndex": 1, "explanation": "Tiap filter punya 3·3·3 = 27 bobot + 1 bias = 28. Dikali 16 filter = 448." },
-        { "id": "t14q5", "difficulty": "mudah", "question": "Dataset gambarmu kecil. Pendekatan transfer learning yang tepat?", "options": ["Melatih dari nol karena model pralatih tidak pernah membantu", "Membekukan seluruh bobot dan tidak melatih apa pun", "Memakai model pralatih, mengganti lapisan klasifikasi akhir, lalu melatih (fine-tune) pada data sendiri", "Menghapus semua lapisan konvolusi"], "correctIndex": 2, "explanation": "Fitur umum yang dipelajari model pralatih bisa dipakai ulang, sehingga data kecil sudah cukup." }
+        {
+          "id": "t14q1",
+          "difficulty": "mudah",
+          "question": "Citra masukan 28×28 diproses kernel 5×5 dengan padding 0 dan stride 1. Berapa ukuran keluaran per sisi?",
+          "options": ["24", "23", "28", "25"],
+          "correctIndex": 0,
+          "explanation": "Ukuran keluaran = ⌊(28 − 5 + 2×0) ÷ 1⌋ + 1 = 23 + 1 = 24."
+        },
+        {
+          "id": "t14q2",
+          "difficulty": "sedang",
+          "question": "Citra masukan 32×32 diproses kernel 3×3 dengan padding 1 dan stride 2. Berapa ukuran keluaran per sisi?",
+          "options": ["15", "16", "17", "32"],
+          "correctIndex": 1,
+          "explanation": "⌊(32 − 3 + 2×1) ÷ 2⌋ + 1 = ⌊31 ÷ 2⌋ + 1 = 15 + 1 = 16."
+        },
+        {
+          "id": "t14q3",
+          "difficulty": "sedang",
+          "question": "Max pooling 2×2 stride 2 pada peta fitur [[1,2,0,1],[3,4,1,0],[0,1,5,2],[2,0,3,6]] menghasilkan?",
+          "options": ["[[10,2],[3,16]]", "[[1,0],[0,2]]", "[[4,6],[2,1]]", "[[4,1],[2,6]]"],
+          "correctIndex": 3,
+          "explanation": "Nilai maksimum tiap jendela 2×2: kiri atas 4, kanan atas 1, kiri bawah 2, kanan bawah 6 → [[4,1],[2,6]]."
+        },
+        {
+          "id": "t14q4",
+          "difficulty": "sedang",
+          "question": "Lapisan Conv2d menerima 3 kanal RGB dan memakai 16 filter berukuran 3×3 (dengan bias). Berapa total parameternya?",
+          "options": ["432", "448", "144", "288"],
+          "correctIndex": 1,
+          "explanation": "Tiap filter punya 3×3×3 = 27 bobot ditambah 1 bias = 28 parameter. Untuk 16 filter: 28 × 16 = 448."
+        },
+        {
+          "id": "t14q5",
+          "difficulty": "sedang",
+          "question": "Apa manfaat utama jalur pintas (skip connection y = F(x) + x) pada arsitektur CNN dalam seperti ResNet?",
+          "options": [
+            "Mengecilkan resolusi piksel citra hingga seperempat",
+            "Membantu gradien mengalir langsung ke lapisan awal tanpa cepat menghilang",
+            "Menghapus fungsi aktivasi ReLU di seluruh lapisan",
+            "Menggandakan jumlah gambar latih otomatis tanpa perlu menyusun pipeline data augmentation"
+          ],
+          "correctIndex": 1,
+          "explanation": "Penjumlahan + x memberi jalan pintas identitas sehingga turunan gradien tetap dapat mengalir mundur menembus puluhan lapisan."
+        }
       ]
     },
     {
@@ -111,31 +299,95 @@
         "name": "Mantra Urutan",
         "formulas": [
           "RNN: h_t = f(W_x·x_t + W_h·h_(t−1) + b)",
-          "LSTM: gerbang lupa, masuk, dan keluar mengatur sel memori",
+          "LSTM: gerbang lupa (f), masuk (i), dan keluar (o) mengatur sel memori c_t",
           "time series: jendela (window), masukan = N nilai terakhir dan target = nilai berikutnya",
-          "split time series menurut waktu: latih lebih awal, uji lebih akhir (jangan diacak)",
+          "split time series menurut waktu: latih lebih awal, uji lebih akhir (shuffle=False!)",
           "baseline persistence: ŷ_t = y_(t−1); MAE = rata-rata |y − ŷ|"
         ]
       },
       "scroll": {
         "paragraphs": [
-          "RNN memproses urutan langkah demi langkah dan membawa ringkasan masa lalu lewat hidden state h. Pada urutan panjang, gradien cenderung menghilang; LSTM memakai gerbang dan sel memori untuk membantu mengatasinya.",
-          "Data sensor time series diubah menjadi pasangan (X, y) dengan jendela: X adalah N nilai terakhir, y adalah nilai berikutnya.",
-          "Split time series harus menurut waktu: data latih lebih awal dan data uji lebih akhir. Mengacak data membocorkan masa depan ke pelatihan.",
-          "Selalu bandingkan dengan baseline sederhana, misalnya memprediksi nilai berikutnya sama dengan nilai terakhir (persistence)."
+          "RNN memproses urutan langkah demi langkah dan membawa ringkasan masa lalu lewat hidden state h. Pada urutan panjang, gradien dan pengaruh langkah awal cenderung menyusut; LSTM menambahkan sel memori c dan tiga gerbang (lupa, masuk, keluar) untuk menjaga ingatan jangka panjang.",
+          "Data sensor time series diubah menjadi pasangan (X, y) memakai jendela geser (sliding window): X berisi N nilai terakhir dan y adalah nilai berikutnya.",
+          "Pembagian data time series wajib kronologis (shuffle=False): data latih di waktu lebih awal dan data uji di waktu lebih akhir. Mengacak data membocorkan informasi masa depan ke pelatihan.",
+          "Selalu uji model urutan terhadap baseline persistence (menebak nilai berikutnya sama dengan nilai terakhir) memakai metrik seperti MAE."
         ],
-        "workedExample": "Deret [1, 2, 3, 4, 5] dengan jendela 3 menghasilkan ([1,2,3] → 4) dan ([2,3,4] → 5).",
-        "commonMistake": "Mengacak data time series sebelum split, sehingga masa depan bocor ke data latih."
+        "workedExample": "Deret [1, 2, 3, 4, 5] dengan jendela 3 menghasilkan ([1,2,3] → 4) dan ([2,3,4] → 5), total 5 − 3 = 2 pasangan.",
+        "commonMistake": "Mengacak data time series dengan train_test_split(..., shuffle=True), sehingga masa depan bocor ke data latih."
       },
       "references": [
-        { "label": "Dive into Deep Learning (d2l.ai), bab Recurrent Neural Networks", "url": "https://d2l.ai" }
+        {
+          "label": "[Pemula / Visual] Christopher Olah — Understanding LSTM Networks (Diagram Gerbang Visual)",
+          "url": "https://colah.github.io/posts/2015-08-Understanding-LSTMs/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Dive into Deep Learning (d2l.ai) — Bab Recurrent Neural Networks & LSTM",
+          "url": "https://d2l.ai",
+          "level": "lanjutan"
+        }
       ],
       "quiz": [
-        { "id": "t15q1", "difficulty": "mudah", "question": "Deret [10, 12, 11, 13, 15] dibentuk menjadi pasangan (X, y) dengan jendela 3. Berapa pasangan yang dihasilkan?", "options": ["2", "3", "5", "1"], "correctIndex": 0, "explanation": "([10,12,11] → 13) dan ([12,11,13] → 15)." },
-        { "id": "t15q2", "difficulty": "sedang", "question": "Mengapa data time series tidak diacak sebelum dibagi menjadi latih dan uji?", "options": ["Agar data lebih kecil", "Agar kelas seimbang", "Agar tidak ada informasi masa depan yang bocor ke pelatihan; data uji harus lebih baru daripada data latih", "Agar LSTM tidak dipakai"], "correctIndex": 2, "explanation": "Pengacakan membuat model 'melihat' masa depan saat dilatih sehingga skor uji terlalu optimistis." },
-        { "id": "t15q3", "difficulty": "mudah", "question": "Apa fungsi hidden state pada RNN?", "options": ["Menyimpan bobot model", "Membawa ringkasan informasi dari langkah-langkah sebelumnya ke langkah berikutnya", "Menyimpan label", "Menghitung loss"], "correctIndex": 1, "explanation": "h_t dihitung dari masukan saat ini dan h_(t−1), sehingga membawa konteks urutan." },
-        { "id": "t15q4", "difficulty": "sedang", "question": "Apa keunggulan LSTM dibanding RNN biasa?", "options": ["LSTM menghapus kebutuhan data", "LSTM hanya untuk gambar", "LSTM menaikkan learning rate otomatis", "Gerbang dan sel memori membantu mengatasi gradien yang menghilang pada urutan panjang"], "correctIndex": 3, "explanation": "Gerbang mengatur informasi yang disimpan, dibuang, dan dikeluarkan." },
-        { "id": "t15q5", "difficulty": "mudah", "question": "Baseline sederhana yang baik untuk prediksi data sensor sebelum memakai LSTM?", "options": ["Memprediksi nilai berikutnya sama dengan nilai terakhir yang teramati (persistence)", "Selalu memprediksi nol", "Mengacak prediksi", "Memakai model sebesar mungkin"], "correctIndex": 0, "explanation": "Jika LSTM tidak mengalahkan baseline persistence, modelnya belum memberi nilai tambah." }
+        {
+          "id": "t15q1",
+          "difficulty": "mudah",
+          "question": "Deret sensor [10, 12, 11, 13, 15] diubah menjadi pasangan (X → y) memakai jendela 3. Berapa pasangan yang terbentuk?",
+          "options": ["2", "3", "5", "4"],
+          "correctIndex": 0,
+          "explanation": "Jumlah pasangan = panjang deret − jendela = 5 − 3 = 2, yaitu ([10,12,11] → 13) dan ([12,11,13] → 15)."
+        },
+        {
+          "id": "t15q2",
+          "difficulty": "sedang",
+          "question": "Mengapa data sensor time series wajib dibagi secara kronologis (latih lebih awal, uji lebih akhir) tanpa diacak?",
+          "options": [
+            "Agar ukuran file dataset latih menyusut setengah",
+            "Agar seluruh kelas label biner menjadi seimbang",
+            "Agar informasi masa depan tidak bocor ke proses latihan model",
+            "Agar arsitektur jaringan dapat menaikkan learning rate otomatis di setiap langkah waktu"
+          ],
+          "correctIndex": 2,
+          "explanation": "Mengacak time series membuat model 'mengintip' data masa depan saat latihan sehingga skor uji menjadi palsu dan terlalu optimistis."
+        },
+        {
+          "id": "t15q3",
+          "difficulty": "mudah",
+          "question": "Pada jaringan RNN, informasi apakah yang dibawa oleh hidden state h_(t−1) ke langkah waktu t?",
+          "options": [
+            "Daftar learning rate dari epoch sebelumnya",
+            "Ringkasan konteks dari langkah-langkah urutan sebelumnya",
+            "Kumpulan bobot tetap yang tak pernah diperbarui",
+            "Skor rata-rata kesalahan absolut seluruh data uji yang sudah dievaluasi"
+          ],
+          "correctIndex": 1,
+          "explanation": "Hidden state h_t menggabungkan masukan x_t dengan h_(t−1) sehingga membawa ringkasan riwayat urutan."
+        },
+        {
+          "id": "t15q4",
+          "difficulty": "sedang",
+          "question": "Bagaimana arsitektur LSTM menjaga informasi penting tetap awet pada urutan panjang dibanding RNN polos?",
+          "options": [
+            "Memotong deret waktu menjadi tiga titik terakhir saja",
+            "Menghapus backpropagation sehingga bobot tetap acak",
+            "Mengubah seluruh deret angka sensor menjadi citra dua dimensi lalu memprosesnya dengan CNN",
+            "Memakai sel memori dan gerbang lupa-masuk-keluar pengatur aliran gradien"
+          ],
+          "correctIndex": 3,
+          "explanation": "Sel memori c_t dan gerbang lupa/masuk/keluar memberi jalur aditif yang membantu gradien bertahan melewati urutan panjang."
+        },
+        {
+          "id": "t15q5",
+          "difficulty": "mudah",
+          "question": "Sebelum melatih LSTM untuk meramal suhu ruang 1 menit ke depan, baseline pembanding paling masuk akal adalah...",
+          "options": [
+            "Menebak nilai menit depan sama dengan nilai terakhir (persistence)",
+            "Selalu menebak angka nol mutlak untuk semua waktu",
+            "Memilih angka acak di antara minimum dan maksimum",
+            "Melatih model Transformer raksasa ratusan juta parameter tanpa melihat data sensornya"
+          ],
+          "correctIndex": 0,
+          "explanation": "Baseline persistence (ŷ_t = y_(t−1)) sangat cepat dihitung. Jika LSTM tidak lebih akurat darinya, model belum memberi nilai tambah."
+        }
       ]
     },
     {
@@ -146,32 +398,110 @@
         "name": "Mantra Atensi",
         "formulas": [
           "Attention(Q, K, V) = softmax(Q·Kᵀ ÷ √d_k) · V",
-          "softmax: p_i = e^(s_i) ÷ Σ e^(s_j)",
-          "self-attention: Q, K, V berasal dari urutan yang sama",
-          "encoder membaca masukan; decoder menghasilkan keluaran token demi token dan memakai cross-attention ke encoder",
-          "positional encoding memberi informasi urutan"
+          "softmax: p_i = e^(s_i) ÷ Σ e^(s_j); jumlah semua bobot = 1",
+          "Multi-Head Attention: bagi d_model menjadi h kepala (d_k = d_model ÷ h) paralel + LayerNorm & Residual FFN",
+          "Causal Masking (Decoder-Only LLM): tutup skor token masa depan dengan −∞ sebelum softmax → bobot 0",
+          "positional encoding memberi informasi urutan; biaya matriks self-attention = n × n"
         ]
       },
       "scroll": {
         "paragraphs": [
-          "Attention memetakan sebuah query dan sekumpulan pasangan key-value menjadi keluaran: dot product query dengan semua key dibagi √d_k, diubah menjadi bobot lewat softmax, lalu dipakai untuk menjumlahkan value secara berbobot.",
-          "Pembagian √d_k mencegah dot product terlalu besar sehingga softmax tidak jenuh.",
-          "Pada self-attention, setiap posisi menghitung bobot relevansi terhadap semua posisi lain dalam urutan yang sama (termasuk dirinya).",
-          "Transformer memproses semua posisi sekaligus, sehingga butuh positional encoding untuk membawa informasi urutan. Arsitektur encoder-decoder: encoder membaca masukan, decoder menghasilkan keluaran."
+          "Self-attention membandingkan Query (apa yang dicari kata) dengan seluruh Key (label kata lain) lewat dot product, membaginya dengan √d_k agar softmax tidak jenuh, lalu menjumlahkan Value secara berbobot.",
+          "Multi-Head Attention memecah dimensi d_model ke beberapa kepala (heads) secara paralel sehingga satu kepala dapat melacak subjek, kepala lain melacak kata kerja atau waktu. Hasilnya digabung lalu masuk Residual (+ x), LayerNorm, dan blok FFN.",
+          "Karena Transformer memproses semua posisi serentak, positional encoding ditambahkan agar urutan kata tetap terbaca. Matriks bobot self-attention berukuran n × n, sehingga biaya naik kuadrat saat teks makin panjang.",
+          "Pada LLM modern bertipe decoder-only (gaya GPT), causal masking mengisi segitiga atas skor token masa depan dengan −∞ sebelum softmax. Karena e^(−∞) = 0, model tidak bisa menyontek kata berikutnya saat latihan."
         ],
-        "workedExample": "Skor [2, 0] → softmax: e² = 7,39 dan e⁰ = 1, sehingga bobot ≈ [0,88; 0,12].",
-        "commonMistake": "Mengira Transformer otomatis tahu urutan kata tanpa positional encoding."
+        "workedExample": "Skor [2, 0] → softmax: e² ≈ 7,39 dan e⁰ = 1, sehingga bobot ≈ [0,88; 0,12]. Dengan d_model = 512 dan 8 kepala, dimensi tiap kepala d_k = 512 ÷ 8 = 64.",
+        "commonMistake": "Mengira Transformer otomatis tahu urutan kata tanpa positional encoding, atau memasang causal mask sesudah softmax sehingga total bobot tiap baris tidak lagi 1."
       },
       "references": [
-        { "label": "Attention Is All You Need (Vaswani dkk., arXiv:1706.03762)", "url": "https://arxiv.org/abs/1706.03762" },
-        { "label": "Dive into Deep Learning (d2l.ai), bab Attention dan Transformers", "url": "https://d2l.ai" }
+        {
+          "label": "[Pemula / Visual] Transformer Explainer (Georgia Tech) — Bedah Attention & Token Interaktif",
+          "url": "https://poloclub.github.io/transformer-explainer/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] LLM Visualization 3D (Brendan Bycroft) — Tur 3D Arsitektur Decoder-Only",
+          "url": "https://bbycroft.net/llm",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] Jay Alammar — The Illustrated Transformer (Penjelasan Bergambar)",
+          "url": "https://jalammar.github.io/illustrated-transformer/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] 3Blue1Brown — Attention in Transformers, Visually Explained",
+          "url": "https://www.3blue1brown.com/lessons/attention",
+          "level": "pemula"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Attention Is All You Need (Vaswani dkk., arXiv:1706.03762)",
+          "url": "https://arxiv.org/abs/1706.03762",
+          "level": "lanjutan"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Dive into Deep Learning (d2l.ai) — Bab Attention & Transformers",
+          "url": "https://d2l.ai",
+          "level": "lanjutan"
+        }
       ],
       "quiz": [
-        { "id": "t16q1", "difficulty": "mudah", "question": "Berapa softmax dari skor [0, 0]?", "options": ["[1, 0]", "[0, 1]", "[0,5; 0,5]", "[0, 0]"], "correctIndex": 2, "explanation": "e⁰ = 1 untuk keduanya, jadi masing-masing 1 ÷ 2 = 0,5." },
-        { "id": "t16q2", "difficulty": "sedang", "question": "Berapa softmax dari skor [2, 0]?", "options": ["[1; 0]", "[0,88; 0,12]", "[0,67; 0,33]", "[0,5; 0,5]"], "correctIndex": 1, "explanation": "e² ≈ 7,39 dan e⁰ = 1. Bobot = 7,39 ÷ 8,39 ≈ 0,88 dan 1 ÷ 8,39 ≈ 0,12." },
-        { "id": "t16q3", "difficulty": "sedang", "question": "Mengapa dot product query-key dibagi √d_k?", "options": ["Agar hasilnya selalu bilangan bulat", "Agar attention tidak dihitung", "Agar urutan kata berubah", "Agar dot product tidak terlalu besar sehingga softmax tidak jenuh dan gradien tetap sehat"], "correctIndex": 3, "explanation": "Dot product yang besar mendorong softmax ke nilai ekstrem dan membuat gradien sangat kecil." },
-        { "id": "t16q4", "difficulty": "sedang", "question": "Mengapa Transformer membutuhkan positional encoding?", "options": ["Karena Transformer memproses semua posisi sekaligus, ia butuh informasi urutan tambahan", "Agar model lebih kecil", "Agar softmax berjumlah 2", "Agar loss berkurang otomatis"], "correctIndex": 0, "explanation": "Tanpa positional encoding, attention tidak membedakan urutan kata." },
-        { "id": "t16q5", "difficulty": "sedang", "question": "Apa arti self-attention?", "options": ["Satu kata hanya melihat kata sebelumnya", "Model melihat dua urutan berbeda tanpa interaksi", "Tiap posisi menghitung bobot relevansi terhadap semua posisi lain dalam urutan yang sama, lalu mengambil jumlah berbobot nilai", "Model menyalin masukan ke keluaran"], "correctIndex": 2, "explanation": "Q, K, dan V berasal dari urutan yang sama, sehingga tiap posisi bisa 'melihat' semua posisi lain." }
+        {
+          "id": "t16q1",
+          "difficulty": "mudah",
+          "question": "Dua kata mendapat skor mentah persis sama [0, 0]. Berapa bobot softmax masing-masing?",
+          "options": ["[1,0; 0,0]", "[0,0; 1,0]", "[0,5; 0,5]", "[0,2; 0,2]"],
+          "correctIndex": 2,
+          "explanation": "e⁰ = 1 untuk keduanya, sehingga bobot masing-masing adalah 1 ÷ (1 + 1) = 0,5."
+        },
+        {
+          "id": "t16q2",
+          "difficulty": "sedang",
+          "question": "Skor mentah dua kata adalah [2, 0] (diketahui e² ≈ 7,39 dan e⁰ = 1). Berapa bobot softmax-nya?",
+          "options": ["[1,00; 0,00]", "[0,88; 0,12]", "[0,67; 0,33]", "[0,50; 0,50]"],
+          "correctIndex": 1,
+          "explanation": "Total = 7,39 + 1 = 8,39. Bobot pertama = 7,39 ÷ 8,39 ≈ 0,88 dan kedua = 1 ÷ 8,39 ≈ 0,12."
+        },
+        {
+          "id": "t16q3",
+          "difficulty": "sedang",
+          "question": "Mengapa skor dot product Q·Kᵀ pada scaled dot-product attention harus dibagi √d_k sebelum masuk softmax?",
+          "options": [
+            "Agar seluruh bobot attention berubah menjadi bilangan bulat",
+            "Agar urutan posisi kata tertukar menjadi kalimat lebih pendek",
+            "Agar jumlah kepala Multi-Head Attention berkurang setengah demi menghemat memori GPU",
+            "Agar skor besar tidak membuat softmax jenuh dan gradien mengecil"
+          ],
+          "correctIndex": 3,
+          "explanation": "Saat d_k besar, varians Q·Kᵀ membengkak. Membagi dengan √d_k menjaga skor di rentang wajar sehingga softmax tidak jenuh mendekati 0/1 dan gradien tetap sehat."
+        },
+        {
+          "id": "t16q4",
+          "difficulty": "sedang",
+          "question": "Mengapa blok Transformer memerlukan positional encoding pada vektor masukan tokennya?",
+          "options": [
+            "Karena attention membaca semua token serentak sehingga butuh info urutan",
+            "Karena ukuran matriks Query dan Key harus diperkecil jadi satu angka",
+            "Karena softmax hanya menerima skor di atas sepuluh",
+            "Karena jumlah total parameter FFN tidak dapat dihitung tanpa menandai indeks akhir kalimat"
+          ],
+          "correctIndex": 0,
+          "explanation": "Tanpa positional encoding, operasi self-attention bersifat invarian terhadap urutan sehingga 'kucing makan ikan' tampak sama dengan 'ikan makan kucing'."
+        },
+        {
+          "id": "t16q5",
+          "difficulty": "sedang",
+          "question": "Pada LLM decoder-only, apa yang dilakukan causal masking dengan mengisi skor token masa depan menjadi −∞ sebelum softmax?",
+          "options": [
+            "Menghapus token masa lalu agar hanya melihat kata terakhir",
+            "Memperbesar bobot kata terakhir kalimat menjadi 100%",
+            "Membuat bobot atensi ke token masa depan tepat nol agar tak menyontek",
+            "Mengubah seluruh lapisan decoder menjadi encoder dua arah tanpa perlu cross-attention"
+          ],
+          "correctIndex": 2,
+          "explanation": "Karena e^(−∞) = 0, mengisi segitiga atas skor dengan −∞ sebelum softmax menjamin bobot ke token masa depan persis 0 dan sisa bobot tetap berjumlah 1."
+        }
       ]
     },
     {
@@ -180,86 +510,307 @@
         "id": "s17",
         "name": "Mantra Latihan",
         "formulas": [
-          "dropout: saat latih sebagian aktivasi dinolkan acak; saat evaluasi dimatikan",
-          "batch norm: normalkan aktivasi per mini-batch, lalu skala dan geser dengan parameter yang dipelajari",
-          "learning rate schedule: turunkan η seiring waktu (step, cosine, warmup)",
-          "model tidak belajar? coba overfit satu batch kecil; periksa label, loss, learning rate, zero_grad, normalisasi input",
-          "tuning hyperparameter memakai data validasi, bukan data uji"
+          "dropout: saat latih sebagian aktivasi dinolkan acak; saat evaluasi dimatikan (model.eval())",
+          "batch norm: normalkan aktivasi per mini-batch, lalu skala γ dan geser β yang dipelajari",
+          "AdamW: memisahkan weight decay (λ) dari gradien adaptif Adam agar regularisasi konsisten",
+          "learning rate schedule: warmup + cosine decay atau step decay untuk konvergensi halus",
+          "debugging: tes overfit 1 batch kecil; loss tebakan acak K kelas ≈ ln(K); setel hyperparameter di data validasi"
         ]
       },
       "scroll": {
         "paragraphs": [
-          "Dropout mengurangi overfitting dengan menonaktifkan neuron secara acak saat pelatihan. Saat evaluasi, dropout dimatikan.",
-          "Batch norm menormalkan aktivasi tiap mini-batch dan menstabilkan pelatihan. Learning rate schedule menurunkan η seiring waktu: langkah besar di awal, langkah kecil untuk konvergensi halus.",
-          "Hyperparameter dituning pada data validasi. Data uji hanya dipakai sekali di akhir.",
-          "Jika model tidak mau belajar, uji dulu apakah ia bisa menghafal satu batch kecil. Jika tidak bisa, hampir pasti ada bug atau pengaturan yang salah."
+          "Dropout menekan overfitting dengan menonaktifkan sebagian neuron secara acak saat latihan dan mematikannya saat evaluasi. Batch normalization menormalkan aktivasi tiap mini-batch lalu memberi ruang fleksibel lewat γ dan β.",
+          "Pada pelatihan modern, AdamW memisahkan peluruhan bobot (weight decay) langsung pada bobot agar tidak terdistorsi oleh skala gradien adaptif Adam. Jadwal Warmup + Cosine LR menaikkan langkah dengan aman di awal lalu melandainya mulus di akhir.",
+          "Hyperparameter (seperti learning rate, dropout, dan weight decay) selalu disetel memakai data validasi. Data uji dikunci sampai evaluasi final.",
+          "Jika model tidak mau belajar dan loss macet di tebakan acak ln(K), uji dulu kemampuan model menghafal satu mini-batch kecil. Jika gagal menghafal 8 contoh, hampir pasti ada bug pada label, loss, zero_grad, atau skala masukan."
         ],
-        "workedExample": "Klasifikasi 10 kelas dengan tebakan acak punya loss awal sekitar ln(10) ≈ 2,30. Jika loss menetap di angka itu, model belum belajar apa pun.",
-        "commonMistake": "Men-tuning hyperparameter memakai data uji."
+        "workedExample": "Klasifikasi 10 kelas dengan tebakan acak punya loss awal sekitar ln(10) ≈ 2,30 (dan untuk 4 kelas: ln(4) = 2×ln(2) ≈ 1,39). Jika loss menetap di angka itu, model belum belajar apa pun.",
+        "commonMistake": "Menyetel hyperparameter memakai data uji, atau memperbesar arsitektur sebelum memverifikasi bahwa model bisa menghafal satu batch kecil."
       },
       "references": [
-        { "label": "Dive into Deep Learning (d2l.ai), bab Optimization dan Regularization", "url": "https://d2l.ai" }
+        {
+          "label": "[Pemula / Visual] Andrej Karpathy — A Recipe for Training Neural Networks (Panduan Debugging)",
+          "url": "https://karpathy.github.io/2019/04/25/recipe/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] TensorFlow Playground — Uji Dropout, Regularisasi & Learning Rate Langsung",
+          "url": "https://playground.tensorflow.org/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Dive into Deep Learning (d2l.ai) — Bab Optimization & Regularization",
+          "url": "https://d2l.ai",
+          "level": "lanjutan"
+        }
       ],
       "quiz": [
-        { "id": "t17q1", "difficulty": "mudah", "question": "Bagaimana dropout berperilaku saat evaluasi?", "options": ["Tetap aktif dengan peluang yang sama", "Dimatikan: semua neuron dipakai (model.eval())", "Aktif 100% lalu dikalikan nol", "Mengubah label"], "correctIndex": 1, "explanation": "Dropout hanya dipakai saat pelatihan sebagai regularisasi." },
-        { "id": "t17q2", "difficulty": "sedang", "question": "Modelmu tidak mau belajar. Langkah debugging yang paling informatif?", "options": ["Menambah jumlah lapisan sebanyak mungkin", "Mengganti dataset", "Menurunkan target akurasi", "Mencoba overfit pada satu batch kecil; jika loss tak bisa turun mendekati nol, ada bug atau pengaturan yang salah"], "correctIndex": 3, "explanation": "Model yang sehat harus mampu menghafal beberapa contoh. Jika tidak, periksa label, loss, learning rate, dan reset gradien." },
-        { "id": "t17q3", "difficulty": "mudah", "question": "Data mana yang dipakai untuk menuning hyperparameter?", "options": ["Data validasi; data uji disimpan untuk penilaian akhir", "Data uji berkali-kali sampai skornya terbaik", "Data latih saja", "Tidak perlu data apa pun"], "correctIndex": 0, "explanation": "Memakai data uji untuk tuning membocorkan informasi uji ke pemilihan model." },
-        { "id": "t17q4", "difficulty": "sedang", "question": "Mengapa learning rate sering diturunkan seiring waktu (schedule)?", "options": ["Agar learning rate naik terus", "Agar model berhenti belajar", "Langkah besar di awal untuk kemajuan cepat, lalu langkah kecil agar konvergen halus", "Agar data lebih bersih"], "correctIndex": 2, "explanation": "Langkah besar mempercepat awal pelatihan, langkah kecil mencegah melompati minimum di akhir." },
-        { "id": "t17q5", "difficulty": "sedang", "question": "Apa yang dilakukan batch normalization?", "options": ["Menghapus fitur yang tidak penting", "Menormalkan aktivasi per mini-batch lalu menskalakan dan menggeser dengan parameter yang dipelajari, sehingga pelatihan lebih stabil", "Menggandakan data latih", "Mengubah label menjadi one-hot"], "correctIndex": 1, "explanation": "Normalisasi aktivasi menstabilkan distribusi masukan tiap lapisan selama pelatihan." }
+        {
+          "id": "t17q1",
+          "difficulty": "mudah",
+          "question": "Saat memanggil model.eval() pada jaringan yang memiliki lapisan dropout p = 0,4, bagaimana perilaku dropout itu?",
+          "options": [
+            "Tetap mematikan 40% neuron acak agar skor uji meniru kebisingan saat latihan",
+            "Dimatikan penuh sehingga seluruh neuron aktif ikut menghitung prediksi",
+            "Menaikkan peluang mematikan neuron menjadi 80%",
+            "Menghapus parameter bias di setiap lapisan tersembunyi"
+          ],
+          "correctIndex": 1,
+          "explanation": "Dropout hanya berfungsi sebagai regularisasi selama pelatihan. Di mode eval(), dropout dimatikan agar prediksi deterministik dan memanfaatkan seluruh neuron."
+        },
+        {
+          "id": "t17q2",
+          "difficulty": "sedang",
+          "question": "Modelmu sudah dilatih 20 epoch namun loss klasifikasi 10 kelas tetap macet di 2,30. Langkah diagnosis paling tepat adalah...",
+          "options": [
+            "Melipatgandakan kedalaman jaringan menjadi lima puluh lapisan konvolusi baru",
+            "Mengganti seluruh data uji dengan sampel latih",
+            "Menurunkan target akurasi agar cocok dengan model",
+            "Uji overfit satu batch kecil dulu guna melacak bug loop atau label"
+          ],
+          "correctIndex": 3,
+          "explanation": "Model yang sehat wajib sanggup menghafal satu mini-batch kecil hingga loss mendekati nol. Jika gagal, fokus periksa bug seperti label, loss, lr, atau zero_grad()."
+        },
+        {
+          "id": "t17q3",
+          "difficulty": "mudah",
+          "question": "Dataset mana yang seharusnya dipakai untuk menyetel hyperparameter seperti learning rate dan weight decay?",
+          "options": [
+            "Data validasi; data uji disimpan bersih untuk penilaian akhir",
+            "Data uji dipakai berulang kali sampai akurasinya tertinggi",
+            "Data latih saja tanpa memisahkan data evaluasi",
+            "Data acak buatan baru yang distribusinya sengaja dibuat berbeda dari masalah asli"
+          ],
+          "correctIndex": 0,
+          "explanation": "Data validasi dipakai untuk memilih hyperparameter. Memakai data uji saat penyetelan membocorkan informasi uji sehingga hasil akhirnya tidak jujur."
+        },
+        {
+          "id": "t17q4",
+          "difficulty": "sedang",
+          "question": "Mengapa jadwal Warmup + Cosine LR banyak dipilih saat melatih jaringan dalam modern?",
+          "options": [
+            "Agar learning rate naik terus sampai epoch terakhir",
+            "Agar semua lapisan awal berhenti memperbarui bobot",
+            "Warmup mencegah lonjakan awal, lalu cosine mengecilkan langkah mulus",
+            "Agar seluruh data masukan tidak lagi memerlukan normalisasi rata-rata maupun skala"
+          ],
+          "correctIndex": 2,
+          "explanation": "Warmup menjaga bobot acak awal tidak meledak oleh gradien besar, lalu peluruhan kosinus memperkecil langkah perlahan agar mendarat mulus di lembah loss."
+        },
+        {
+          "id": "t17q5",
+          "difficulty": "sedang",
+          "question": "Apa perbedaan utama optimizer AdamW dibanding penerapan L2 regularization di dalam Adam standar?",
+          "options": [
+            "AdamW tidak menghitung gradien melainkan mencari bobot acak",
+            "AdamW memisahkan peluruhan bobot langsung dari pembaruan gradien adaptif",
+            "AdamW menonaktifkan fungsi aktivasi ReLU di lapisan tengah saat skor validasi melandai",
+            "AdamW hanya berlaku untuk regresi linear satu lapis"
+          ],
+          "correctIndex": 1,
+          "explanation": "Pada Adam biasa, penalti L2 ikut terbagi skala varians gradien sehingga efeknya tak merata. AdamW menerapkan weight decay terpisah (decoupled) langsung ke bobot."
+        }
       ]
     }
   ],
   "boss": {
-    "name": "Hydra Berkepala Banyak",
+    "name": "Hydra Arsitek Neural",
     "phases": [
       {
-        "phase": 1, "topicId": 12, "spellId": "s12",
+        "phase": 1,
+        "topicId": 12,
+        "spellId": "s12",
         "variants": [
-          { "scenario": "Kepala pertama Hydra adalah sebuah neuron ReLU dengan x = [4, 1], w = [0,5, 2], b = −1. Berapa keluarannya?", "options": ["0", "3", "4", "5"], "correctIndex": 1, "explanation": "z = 0,5×4 + 2×1 − 1 = 3. ReLU(3) = 3." },
-          { "scenario": "Kepala lain adalah neuron sigmoid dengan x = [1, −1], w = [2, 2], b = 0. Berapa keluarannya?", "options": ["0", "1", "0,5", "2"], "correctIndex": 2, "explanation": "z = 2 − 2 + 0 = 0, dan σ(0) = 0,5." }
+          {
+            "scenario": "Kepala pertama Hydra Arsitek Neural adalah neuron ReLU dengan x = [4, 1], w = [0,5, 2], b = −1. Berapa keluarannya?",
+            "options": ["0", "3", "4", "5"],
+            "correctIndex": 1,
+            "explanation": "z = 0,5×4 + 2×1 − 1 = 2 + 2 − 1 = 3. Karena 3 positif, ReLU(3) = 3."
+          },
+          {
+            "scenario": "Kepala lain adalah neuron sigmoid dengan x = [1, −1], w = [2, 2], b = 0. Berapa keluarannya?",
+            "options": ["0", "1", "0,5", "2"],
+            "correctIndex": 2,
+            "explanation": "z = 2×1 + 2×(−1) + 0 = 0, dan sigmoid σ(0) = 1 ÷ (1 + e⁰) = 0,5."
+          }
         ]
       },
       {
-        "phase": 2, "topicId": 13, "spellId": "s13",
+        "phase": 2,
+        "topicId": 13,
+        "spellId": "s13",
         "variants": [
-          { "scenario": "Dalam loop PyTorch: w = 1,0 (requires_grad), x = 2, target 4, loss = (w·x − 4)², learning rate 0,1. Berapa w setelah satu langkah update?", "options": ["1,8", "0,2", "−7", "1,0"], "correctIndex": 0, "explanation": "y = 2, dL/dw = 2(y − 4)·x = 2(−2)(2) = −8. w baru = 1 − 0,1 × (−8) = 1,8." },
-          { "scenario": "Kamu memanggil loss.backward() dua kali tanpa zero_grad. Gradien tiap pemanggilan adalah 6. Berapa w.grad sekarang?", "options": ["6", "12", "0", "36"], "correctIndex": 1, "explanation": ".backward() menambah ke .grad, jadi 6 + 6 = 12." }
+          {
+            "scenario": "Dalam loop PyTorch melawan Hydra: w = 1,0 (requires_grad), x = 2, target 4, loss = (w·x − 4)², learning rate 0,1. Berapa w setelah satu langkah update?",
+            "options": ["1,8", "0,2", "−7,0", "1,0"],
+            "correctIndex": 0,
+            "explanation": "y = 2, dL/dw = 2(y − 4)·x = 2(−2)(2) = −8. w baru = 1 − 0,1 × (−8) = 1,8."
+          },
+          {
+            "scenario": "Jebakan Mimik di mantra PyTorch Hydra! Loop pelatihan ini membiarkan loss membeku dan gradien salah arah. Klik baris bug yang melumpuhkan pembaruan bobot!",
+            "options": [
+              "Baris optimizer.zero_grad() diletakkan setelah loss.backward() sehingga gradien terhapus sebelum step()",
+              "Baris pred = model(xb) seharusnya dipanggil setelah optimizer.step() selesai dijalankan",
+              "Baris loss_fn(pred, yb) dilarang menerima tensor mini-batch dengan ukuran lebih dari satu",
+              "Baris optimizer.step() harus dipanggil dua kali berturut-turut di setiap akhir iterasi"
+            ],
+            "correctIndex": 0,
+            "explanation": "Menaruh optimizer.zero_grad() tepat sesudah loss.backward() menolkan gradien yang baru saja dihitung sebelum optimizer.step() sempat memakainya.",
+            "interactiveChallenge": {
+              "id": "boss3p2ic1",
+              "type": "spotTheBug",
+              "prompt": "Klik baris bug dalam loop PyTorch Hydra yang membuat bobot tak pernah terbarui!",
+              "question": "Temukan baris bug pada loop pelatihan PyTorch ini!",
+              "language": "python",
+              "codeLines": [
+                "for xb, yb in train_loader:",
+                "    pred = model(xb)",
+                "    loss = loss_fn(pred, yb)",
+                "    loss.backward()",
+                "    optimizer.zero_grad()",
+                "    optimizer.step()"
+              ],
+              "bugLineIndex": 4,
+              "fixedLine": "# Pindahkan optimizer.zero_grad() ke SEBELUM loss.backward()!",
+              "hint": "Perhatikan nasib nilai .grad di antara loss.backward() dan optimizer.step().",
+              "why": "optimizer.zero_grad() pada baris 5 langsung menghapus gradien hasil loss.backward() tepat sebelum optimizer.step() memperbarui bobot! Pindahkan zero_grad() sebelum backward()."
+            }
+          }
         ]
       },
       {
-        "phase": 3, "topicId": 14, "spellId": "s14",
+        "phase": 3,
+        "topicId": 14,
+        "spellId": "s14",
         "variants": [
-          { "scenario": "Gerbang konvolusi: masukan 64×64, kernel 5×5, padding 2, stride 1. Berapa ukuran keluaran per sisi?", "options": ["60", "64", "68", "32"], "correctIndex": 1, "explanation": "(64 − 5 + 4) ÷ 1 + 1 = 64." },
-          { "scenario": "Gerbang lain: masukan 32×32, kernel 3×3, padding 0, stride 2. Berapa ukuran keluaran per sisi?", "options": ["15", "16", "30", "14"], "correctIndex": 0, "explanation": "⌊(32 − 3) ÷ 2⌋ + 1 = ⌊14,5⌋ + 1 = 15." }
+          {
+            "scenario": "Gerbang konvolusi Hydra: masukan 64×64, kernel 5×5, padding 2, stride 1. Berapa ukuran keluaran per sisi?",
+            "options": ["60", "64", "68", "32"],
+            "correctIndex": 1,
+            "explanation": "⌊(64 − 5 + 2×2) ÷ 1⌋ + 1 = 63 + 1 = 64."
+          },
+          {
+            "scenario": "Gerbang kedua: masukan 32×32, kernel 3×3, padding 0, stride 2. Berapa ukuran keluaran per sisi?",
+            "options": ["15", "16", "30", "14"],
+            "correctIndex": 0,
+            "explanation": "⌊(32 − 3 + 0) ÷ 2⌋ + 1 = ⌊14,5⌋ + 1 = 15."
+          }
         ]
       },
       {
-        "phase": 4, "topicId": 15, "spellId": "s15",
+        "phase": 4,
+        "topicId": 15,
+        "spellId": "s15",
         "variants": [
-          { "scenario": "Deret sensor Hydra: [5, 7, 6, 8, 9], dibentuk menjadi pasangan (X → y) dengan jendela 2. Manakah pasangan ketiga?", "options": ["[6, 8] → 9", "[8, 9] → 5", "[7, 6] → 8", "[6, 8] → 8"], "correctIndex": 0, "explanation": "Pasangan: [5,7] → 6, [7,6] → 8, [6,8] → 9. Yang ketiga adalah [6,8] → 9." },
-          { "scenario": "Nilai sensor sebenarnya [10, 12, 11]. Baseline persistence memprediksi tiap nilai sama dengan nilai sebelumnya. Berapa MAE-nya untuk dua prediksi yang bisa dibuat?", "options": ["2", "1", "1,5", "0,5"], "correctIndex": 2, "explanation": "Prediksi untuk 12 adalah 10 (galat 2) dan untuk 11 adalah 12 (galat 1). MAE = (2 + 1) ÷ 2 = 1,5." }
+          {
+            "scenario": "Deret sensor Hydra: [5, 7, 6, 8, 9], dibentuk menjadi pasangan (X → y) dengan jendela 2. Manakah pasangan ketiga?",
+            "options": ["[6, 8] → 9", "[8, 9] → 5", "[7, 6] → 8", "[6, 8] → 8"],
+            "correctIndex": 0,
+            "explanation": "Pasangan berurutan: [5,7] → 6, [7,6] → 8, lalu pasangan ketiga [6,8] → 9."
+          },
+          {
+            "scenario": "Nilai sensor sebenarnya [10, 12, 11]. Baseline persistence memprediksi tiap nilai sama dengan nilai sebelumnya. Berapa MAE-nya untuk dua prediksi itu?",
+            "options": ["2,0", "1,0", "1,5", "0,5"],
+            "correctIndex": 2,
+            "explanation": "Prediksi untuk 12 adalah 10 (galat 2) dan untuk 11 adalah 12 (galat 1). MAE = (2 + 1) ÷ 2 = 1,5."
+          }
         ]
       },
       {
-        "phase": 5, "topicId": 16, "spellId": "s16",
+        "phase": 5,
+        "topicId": 16,
+        "spellId": "s16",
         "variants": [
-          { "scenario": "Atensi Hydra memberi bobot [0,75; 0,25] pada dua value, yaitu 4 dan 8. Berapa keluaran atensinya?", "options": ["5", "6", "4", "12"], "correctIndex": 0, "explanation": "0,75×4 + 0,25×8 = 3 + 2 = 5." },
-          { "scenario": "Bobot atensi [0,2; 0,8] pada value 10 dan 20. Berapa keluaran atensinya?", "options": ["15", "12", "18", "30"], "correctIndex": 2, "explanation": "0,2×10 + 0,8×20 = 2 + 16 = 18." }
+          {
+            "scenario": "Mata Prisma Hydra memberi bobot atensi [0,75; 0,25] pada dua value, yaitu 4 dan 8. Berapa keluaran atensinya?",
+            "options": ["5", "6", "4", "12"],
+            "correctIndex": 0,
+            "explanation": "Jumlah berbobot value = 0,75×4 + 0,25×8 = 3 + 2 = 5."
+          },
+          {
+            "scenario": "Ujian Mata Prisma Attention! Kendalikan bobot Softmax Hydra agar perhatian terfokus tajam pada token target sambil menjaga jumlah seluruh bobot tetap tepat 1.",
+            "options": [
+              "Naikkan skor token target dibanding dua token lain hingga bobot softmax-nya dominan (> 70%)",
+              "Samakan ketiga skor menjadi nol agar bobot perhatian terbagi rata menjadi sepertiga",
+              "Ubah skor token target menjadi angka negatif besar agar nilai eksponensialnya paling tinggi",
+              "Hapus pembagian total eksponensial supaya jumlah seluruh bobot atensi melebihi sepuluh"
+            ],
+            "correctIndex": 0,
+            "explanation": "Softmax mengubah skor terbesar menjadi proporsi bobot terbesar sementara semua bobot tetap positif dan berjumlah tepat 1.",
+            "interactiveChallenge": {
+              "id": "boss3p5ic1",
+              "type": "sliderChallenge",
+              "prompt": "Atur skor logit pada Lab Softmax agar token utama mendapat bobot atensi dominan (> 70%)!",
+              "question": "Fokuskan Mata Prisma Softmax pada token utama!",
+              "labId": "softmax",
+              "params": { "targetTopWeight": 0.7 },
+              "targetLabel": "Capai bobot softmax token utama ≥ 70% (total bobot tetap 1,00)",
+              "hint": "Perbesar selisih antara skor token pertama dengan dua skor lainnya agar e^(s_1) mendominasi.",
+              "why": "Karena softmax memakai fungsi eksponensial e^s, memperbesar selisih skor satu token membuat bobot perhatiannya melonjak tajam sementara total seluruh bobot selalu tepat 1,00."
+            }
+          }
         ]
       },
       {
-        "phase": 6, "topicId": 17, "spellId": "s17",
+        "phase": 6,
+        "topicId": 17,
+        "spellId": "s17",
         "variants": [
-          { "scenario": "Hydra tidak mau belajar: pada klasifikasi 10 kelas, loss menetap sekitar 2,30 (setara tebakan acak, ln 10) sejak awal. Langkah pertama yang paling informatif?", "options": ["Menambah lapisan sampai loss turun", "Mencoba overfit pada satu batch kecil untuk mencari bug (label, loss, learning rate, zero_grad)", "Mengganti data uji", "Menyimpulkan bahwa tugasnya mustahil"], "correctIndex": 1, "explanation": "Jika model tidak bisa menghafal satu batch kecil, hampir pasti ada bug atau pengaturan yang salah." },
-          { "scenario": "Skor latih Hydra 99% tetapi skor validasi 80%. Tindakan paling tepat?", "options": ["Menambah regularisasi seperti dropout atau augmentasi data", "Melatih lebih lama tanpa perubahan apa pun", "Memakai data uji untuk tuning", "Menaikkan learning rate sebesar-besarnya"], "correctIndex": 0, "explanation": "Jurang latih–validasi menandakan overfitting; regularisasi atau lebih banyak data membantu." }
+          {
+            "scenario": "Hydra tidak mau belajar: pada klasifikasi 10 kelas, loss menetap di 2,30 (≈ ln 10) sejak awal. Langkah pertama paling informatif?",
+            "options": [
+              "Menambah dua puluh lapisan tersembunyi baru sampai kurva loss mulai turun",
+              "Uji overfit satu batch kecil untuk menemukan bug",
+              "Mengganti seluruh data uji dengan data baru yang lebih banyak kelasnya",
+              "Menyimpulkan bahwa arsitektur neural network tidak cocok untuk klasifikasi 10 kelas"
+            ],
+            "correctIndex": 1,
+            "explanation": "Model sehat pasti bisa menghafal 1 mini-batch kecil. Jika loss tetap macet di ln(10), periksa bug label, loss, learning rate, atau zero_grad."
+          },
+          {
+            "scenario": "Hydra menghafal data latih (99%) tetapi gagal di validasi (78%)! Jinakkan kurva overfitting di lab interaktif dengan regularisasi, Dropout, atau rem Early Stopping!",
+            "options": [
+              "Nyalakan regularisasi/Dropout atau tarik rem Early Stopping saat val loss mulai naik",
+              "Naikkan kompleksitas polinomial ke level maksimum dan matikan semua regularisasi",
+              "Latih dua kali lebih lama tanpa mengubah dropout maupun weight decay sedikit pun",
+              "Gunakan seluruh data validasi sebagai data latih tambahan agar skor latih menjadi 100%"
+            ],
+            "correctIndex": 0,
+            "explanation": "Jurang besar antara train loss dan val loss adalah tanda overfitting; regularisasi, Dropout, dan Early Stopping mengembalikan generalisasi.",
+            "interactiveChallenge": {
+              "id": "boss3p6ic1",
+              "type": "sliderChallenge",
+              "prompt": "Jinakkan serangan Overfitting Hydra di Lab Overfit: turunkan val loss dan rapatkan celah train-vs-val!",
+              "question": "Stabilkan kurva validasi Hydra di Lab Overfit!",
+              "labId": "overfit",
+              "params": { "targetMaxGap": 0.15 },
+              "targetLabel": "Perkecil jurang Train vs Val Loss dengan Dropout, L2, atau Early Stopping",
+              "hint": "Coba kurangi kompleksitas berlebih, aktifkan penalti regularisasi/Dropout, atau tarik rem Early Stopping sebelum kurva validasi menanjak.",
+              "why": "Model terlalu kompleks menghafal derau data latih. Mengendalikan kapasitas dengan regularisasi/Dropout dan berhenti di titik minimum validasi mencegah overfitting."
+            }
+          }
         ]
       },
       {
-        "phase": 7, "topicId": 5, "spellId": "s5",
+        "phase": 7,
+        "topicId": 5,
+        "spellId": "s5",
         "title": "Gema Lantai 1-2",
         "variants": [
-          { "spellId": "s5", "scenario": "Gema dari Lantai 1: sebuah neuron punya L(w) = (w·x)² dengan x = 3. Berapa dL/dw pada w = 1 (aturan rantai)?", "options": ["18", "6", "9", "3"], "correctIndex": 0, "explanation": "dL/dw = 2(w·x)·x = 2 × 3 × 3 = 18." },
-          { "spellId": "s8", "scenario": "Gema dari Lantai 2: sebuah kepala Hydra memprediksi p = 0,5 untuk contoh yang kelas sebenarnya y = 1. Berapa log loss-nya?", "options": ["0,5", "1,0", "0,693", "0,25"], "correctIndex": 2, "explanation": "−ln(0,5) ≈ 0,693." }
+          {
+            "spellId": "s5",
+            "scenario": "Gema dari Lantai 1: sebuah neuron punya L(w) = (w·x)² dengan x = 3. Berapa dL/dw pada w = 1 (aturan rantai)?",
+            "options": ["18", "6", "9", "3"],
+            "correctIndex": 0,
+            "explanation": "dL/dw = 2(w·x)·x = 2 × (1×3) × 3 = 18."
+          },
+          {
+            "spellId": "s8",
+            "scenario": "Gema dari Lantai 2: sebuah kepala Hydra memprediksi p = 0,5 untuk contoh yang kelas sebenarnya y = 1. Berapa log loss-nya?",
+            "options": ["0,500", "1,000", "0,693", "0,250"],
+            "correctIndex": 2,
+            "explanation": "Log loss untuk y = 1 adalah −ln(p) = −ln(0,5) = ln(2) ≈ 0,693."
+          }
         ]
       }
     ]

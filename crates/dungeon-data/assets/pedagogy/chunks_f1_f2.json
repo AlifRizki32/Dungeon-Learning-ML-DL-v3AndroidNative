@@ -1,0 +1,1787 @@
+{
+  "version": 1,
+  "chunks": [
+    {
+      "chunkId": "t1c1",
+      "intuitionBridge": "Bayangkan kamu memotong loyang kue jadi delapan bagian lalu mengambil enam potong, sementara temanmu memotong kue identik jadi empat bagian dan mengambil tiga potong. Porsinya persis sama, hanya bentuk tulisannya yang lebih ringkas agar mudah dibandingkan.",
+      "extraTerms": [
+        {
+          "term": "pecahan senilai",
+          "plain": "dua pecahan berbeda angka yang melambangkan porsi atau nilai yang persis sama, misalnya 6/8 dan 3/4"
+        },
+        {
+          "term": "pembagi bersama (FPB)",
+          "plain": "bilangan terbesar yang bisa membagi habis pembilang sekaligus penyebut tanpa menyisakan pecahan"
+        },
+        {
+          "term": "tanda bagi (÷)",
+          "plain": "simbol pembagian yang maknanya sama dengan garis miring (/) pemisah pembilang dan penyebut"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Membagi habis artinya tidak menyisakan angka koma. Jika ada pembagi lebih besar (seperti 4 pada 12/16), langsung pakai pembagi terbesar agar sekali langkah sudah paling sederhana."
+        },
+        {
+          "stepIndex": 2,
+          "note": "Membagi atas dan bawah dengan angka 2 sama artinya membagi pecahan dengan 2/2 (= 1), sehingga besar porsi aslinya tidak berubah sedikit pun."
+        }
+      ],
+      "quickRecap": [
+        "Reduksi pecahan a/b = (a ÷ k)/(b ÷ k) dengan k = FPB(a, b) mempertahankan rasio karena ekuivalen membagi dengan 1.",
+        "Menjadi dasar membaca probabilitas, precision/recall, dan rasio kelas tanpa terkecoh besar total sampel.",
+        "Jebakan: membagi pembilang saja tanpa penyebut, atau mencoret suku penjumlahan yang bukan faktor pengali."
+      ]
+    },
+    {
+      "chunkId": "t1c2",
+      "intuitionBridge": "Saat harga kopi langganan naik dua ribu rupiah, terasa jauh lebih berat jika harga awalnya sepuluh ribu dibanding seratus ribu. Kita mengukur kenaikan terhadap nilai awal supaya perbandingan perubahan tetap adil di skala apa pun.",
+      "extraTerms": [
+        {
+          "term": "selisih (baru − lama)",
+          "plain": "jarak perubahan mentah; hasilnya positif saat nilai naik dan negatif saat nilai turun"
+        },
+        {
+          "term": "nilai awal (lama)",
+          "plain": "angka dasar pembanding yang selalu ditaruh sebagai penyebut saat menghitung perubahan persen"
+        },
+        {
+          "term": "konversi desimal (× 100)",
+          "plain": "mengubah rasio desimal seperti 0,25 menjadi 25% karena satu persen berarti satu per seratus"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Perhatikan penyebutnya selalu harga LAMA (80), bukan harga baru (100). Angka 0,25 berarti kenaikan 20 koin tepat seperempat dari harga awal."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Mengalikan 0,25 dengan 100 menggeser koma dua langkah ke kanan sambil menempelkan tanda % sebagai penanda skala per seratus."
+        }
+      ],
+      "quickRecap": [
+        "Perubahan relatif = (baru − lama) ÷ lama × 100%; tanda negatif langsung menandakan penurunan.",
+        "Penting di evaluasi A/B test dan metrik ML: bedakan perubahan relatif (+25% lift) vs selisih poin persentase.",
+        "Jebakan asimetri: turun 50% lalu naik 50% tidak kembali ke nilai awal karena dasar pembanding (lama) sudah mengecil."
+      ]
+    },
+    {
+      "chunkId": "t1c3",
+      "intuitionBridge": "Pikirkan tarif ojek daring: ada ongkos buka pintu yang dibayar sekali di awal, lalu bertambah stabil setiap kilometer perjalanan. Pola tarif tetap seperti inilah alasan garis lurus menjadi fondasi paling sederhana untuk memprediksi angka.",
+      "extraTerms": [
+        {
+          "term": "titik awal (c)",
+          "plain": "nilai hasil y saat masukan x = 0; di ML kelak disebut intersep atau bias (b)"
+        },
+        {
+          "term": "variabel masukan (x)",
+          "plain": "angka pemicu yang kita ubah-ubah untuk melihat bagaimana angka hasil y ikut bergeser"
+        },
+        {
+          "term": "titik kali (·)",
+          "plain": "simbol perkalian seperti pada m·x agar tidak tertukar dengan huruf variabel x"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Bayangkan anak tangga: setiap melangkah 1 petak ke kanan (x naik 1), kamu naik 3 anak tangga (y naik 3). Jika m negatif, garisnya justru menurun."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Tanda titik (·) dibaca 'kali', dan perkalian 3·x selalu dihitung lebih dulu sebelum ditambah 2. Di regresi ML, bentuk ini menjadi ŷ = w·x + b."
+        }
+      ],
+      "quickRecap": [
+        "Fungsi linear y = m·x + c memetakan input x ke output y dengan laju perubahan konstan m dan intersep c = y(0).",
+        "Langsung menjadi model regresi linear (ŷ = w·x + b) dan skor logit pada setiap lapisan dense jaringan saraf.",
+        "Jebakan: menukar peran m (tambahan per satuan x) dengan c (nilai awal saat x = 0)."
+      ]
+    },
+    {
+      "chunkId": "t1c4",
+      "intuitionBridge": "Bayangkan kabar gosip yang tiap jam menular berlipat ganda, bukan sekadar bertambah satu orang. Untuk menampung pertumbuhan berlipat sekaligus mengubah skor bebas menjadi peluang positif atau hukuman tajam, kita butuh pangkat khusus dan kebalikannya.",
+      "extraTerms": [
+        {
+          "term": "bilangan Euler (e ≈ 2,718)",
+          "plain": "konstanta alami pertumbuhan kontinu yang istimewa karena laju perubahan e^x sama dengan e^x sendiri"
+        },
+        {
+          "term": "pangkat negatif (e^(−x))",
+          "plain": "berarti 1 dibagi e^x, sehingga nilainya makin kecil mendekati nol tetapi tidak pernah negatif"
+        },
+        {
+          "term": "bit informasi",
+          "plain": "satuan ukuran ketidakpastian berbasis pilihan ya/tidak yang dihitung dengan log₂ pada entropi pohon"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Pangkat minus TIDAK membuat hasil jadi minus: e^(−1) berarti 1 ÷ 2,718 ≈ 0,37. Semakin negatif x, nilainya makin rapat ke 0 namun selalu > 0."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Karena peluang p berada di antara 0 dan 1, nilai ln(p) selalu negatif atau nol; tanda minus di depan −ln(p) membaliknya menjadi angka hukuman positif."
+        }
+      ],
+      "quickRecap": [
+        "e^x > 0 memetakan skor real ke bobot positif (inti Sigmoid & Softmax); ln(e^x) = x dan log₂(2^k) = k.",
+        "−ln(p) adalah fondasi cross-entropy loss (hukuman meroket saat p → 0), sedangkan log₂ mengukur entropi dalam bit.",
+        "Jebakan: mengira e^(−x) < 0, atau lupa memberi clipping/epsilon pada ln(p) saat p mendekati 0 demi stabilitas numerik."
+      ]
+    },
+    {
+      "chunkId": "t2c1",
+      "intuitionBridge": "Bayangkan sembilan pekerja di sebuah kedai kopi sedang makan siang, lalu seorang miliarder masuk duduk di sebelah mereka. Seketika kekayaan rata-rata ruangan melonjak drastis, padahal kondisi mayoritas orang di sana tidak berubah sedikit pun.",
+      "extraTerms": [
+        {
+          "term": "nilai ekstrem",
+          "plain": "angka yang terpaut sangat jauh di atas atau di bawah gerombolan mayoritas data"
+        },
+        {
+          "term": "pengurutan data",
+          "plain": "langkah wajib menyusun seluruh angka dari terkecil ke terbesar sebelum mengambil posisi tengah median"
+        },
+        {
+          "term": "mean",
+          "plain": "istilah umum di statistik dan kode Python (seperti np.mean) untuk menyebut rata-rata hitung"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Selalu urutkan angka lebih dulu sebelum menunjuk tengahnya! Jika banyaknya data genap (misal 4 angka), median adalah rata-rata dari dua angka paling tengah."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Andai angka 200 berubah menjadi 20.000 sekalipun, median tetap bergeming di 7. Sifat kebal terhadap nilai ekstrem ini disebut robust."
+        }
+      ],
+      "quickRecap": [
+        "Mean (Σx ÷ n) peka terhadap outlier; median (persentil ke-50) robust karena hanya bergantung pada urutan peringkat.",
+        "Di preprocessing ML, imputasi nilai kosong pada fitur berekor miring (gaji, harga) lebih aman memakai median daripada mean.",
+        "Jebakan: mengambil angka tengah tanpa mengurutkan data dulu, atau melaporkan mean tunggal pada distribusi heavy-tailed."
+      ]
+    },
+    {
+      "chunkId": "t2c2",
+      "intuitionBridge": "Dua pemanah sama-sama punya rata-rata tepat di pusat papan: yang satu panahnya selalu menancap rapat dekat tengah, yang satu lagi selalu melenceng jauh ke kiri dan kanan. Kita butuh angka khusus untuk mengukur seberapa liar data menyebar.",
+      "extraTerms": [
+        {
+          "term": "sigma (Σ)",
+          "plain": "huruf Yunani besar yang artinya jumlahkan seluruh suku yang ditulis di belakangnya"
+        },
+        {
+          "term": "varians sampel (s²)",
+          "plain": "lambang varians dari cuplikan data dengan pembagi (n − 1) agar tidak meremehkan sebaran asli"
+        },
+        {
+          "term": "koreksi (n − 1)",
+          "plain": "penyebut sampel (koreksi Bessel) untuk mengganti satu derajat kebebasan yang terpakai menghitung rata-rata"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Tanpa dikuadratkan, jarak Tim B (−4 + 0 + 4) berjumlah 0 dan menipu seolah tak ada sebaran. Mengkuadratkan juga menghukum penyimpangan jauh lebih kuat."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Pada rumus s² = Σ(x − rata-rata)² ÷ (n − 1), hitung seluruh kuadrat dan jumlahkan dulu, baru bagi dengan n − 1 (= 3 − 1 = 2)."
+        }
+      ],
+      "quickRecap": [
+        "Varians sampel s² = Σ(x − rata-rata)² ÷ (n − 1) (koreksi Bessel ddof=1 tak bias; populasi membagi n).",
+        "Akar varians menghasilkan simpangan baku (σ); varians juga menjadi dasar PCA dan analisis bias-varians di ML.",
+        "Jebakan implementasi: default np.var memakai ddof=0 (populasi), sedangkan pandas .var() memakai ddof=1 (sampel)."
+      ]
+    },
+    {
+      "chunkId": "t2c3",
+      "intuitionBridge": "Jika kamu melihat langit mendung pekat saat hendak keluar rumah, perkiraanmu soal hujan pasti langsung melonjak dibanding saat tidak melihat langit sama sekali. Informasi baru mempersempit kemungkinan dunia yang perlu kamu perhitungkan.",
+      "extraTerms": [
+        {
+          "term": "P(A|B)",
+          "plain": "notasi peluang terjadinya A dengan syarat kita sudah tahu kejadian B benar-benar terjadi"
+        },
+        {
+          "term": "garis syarat (|)",
+          "plain": "tanda vertikal yang dibaca 'jika diketahui' atau 'dengan syarat'; kelompok di kanannya menjadi penyebut"
+        },
+        {
+          "term": "P(A dan B)",
+          "plain": "peluang kejadian A dan B muncul secara bersamaan pada objek yang sama (irisan dua syarat)"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Begitu syarat 'bertopi' diketahui, sisihkan 12 petualang tanpa topi dari pikiranmu. Dunia baru kita kini hanya berisi 8 orang bertopi sebagai penyebut."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Angka 0,3 dan 0,4 berasal dari 6/20 dan 8/20. Saat dibagi, penyebut 20 saling menghapus sehingga langsung kembali menjadi 6 ÷ 8 = 0,75."
+        }
+      ],
+      "quickRecap": [
+        "P(A|B) = P(A dan B) ÷ P(B) untuk P(B) > 0; syarat B menyempitkan ruang sampel menjadi hanya himpunan B.",
+        "Pondasi seluruh model klasifikasi probabilistik P(y|x), Naive Bayes, serta bahasa model autoregresif P(token | konteks).",
+        "Jebakan: menukar P(A|B) dengan P(B|A) atau lupa mempersempit penyebut hanya ke kelompok syarat B."
+      ]
+    },
+    {
+      "chunkId": "t2c4",
+      "intuitionBridge": "Saat detektor logam di bandara berbunyi nyaring, apakah penumpang di depanmu pasti membawa senjata, atau cuma lupa melepas sabuk logam? Ketika ancaman nyata sangat jarang terjadi, alarm paling sensitif pun sering kalah jumlah oleh kesalahan kecil.",
+      "extraTerms": [
+        {
+          "term": "prior P(A)",
+          "plain": "peluang awal kejadian sebelum ada bukti atau bunyi alarm (misalnya peluang kebakaran dasar 1%)"
+        },
+        {
+          "term": "posterior P(A|B)",
+          "plain": "peluang terbaru setelah kita memperbarui perkiraan awal dengan bukti alarm B berbunyi"
+        },
+        {
+          "term": "sensitivitas P(B|A)",
+          "plain": "peluang alarm benar-benar berbunyi ketika kebakaran sungguhan memang sedang terjadi (90%)"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Di sinilah kunci kejutannya: meski 5% terdengar kecil, 5% dari 1.980 hari aman tetap 99 hari—hampir lima kali lipat dari seluruh hari kebakaran asli!"
+        },
+        {
+          "stepIndex": 5,
+          "note": "Mengubah persentase ke hitungan hari nyata (2.000 hari) adalah cara termudah memahami rumus Bayes P(A|B) = P(B|A)·P(A) ÷ P(B) tanpa pusing desimal."
+        }
+      ],
+      "quickRecap": [
+        "Teorema Bayes: P(A|B) = P(B|A)·P(A) ÷ [P(B|A)·P(A) + P(B|tidak A)·P(tidak A)]; wajib memperhitungkan base rate P(A).",
+        "Menjelaskan mengapa detektor fraud/penyakit langka dengan akurasi 95% tetap bisa punya precision rendah bila prevalensi < 1%.",
+        "Jebakan: base-rate fallacy—mengira sensitivitas P(alarm|api) = 90% sama dengan nilai prediksi positif P(api|alarm)."
+      ]
+    },
+    {
+      "chunkId": "t3c1",
+      "intuitionBridge": "Kalau kamu mengukur tinggi badan ribuan orang dewasa di kota, kebanyakan akan bergerombol di kisaran sedang, sementara yang amat pendek atau sangat jangkung cuma segelintir. Pola menumpuk di tengah inilah yang membantu kita mengenali angka wajar dan angka janggal.",
+      "extraTerms": [
+        {
+          "term": "tanda ± (plus-minus)",
+          "plain": "menandakan jarak dua arah sekaligus: dikurangi ke kiri dan ditambah ke kanan dari nilai rata-rata"
+        },
+        {
+          "term": "aturan 68-95-99,7",
+          "plain": "patokan cepat porsi data distribusi normal yang jatuh di dalam rentang ±1σ, ±2σ, dan ±3σ"
+        },
+        {
+          "term": "ekor distribusi",
+          "plain": "bagian tipis di ujung kiri dan kanan kurva lonceng tempat kejadian yang sangat jarang berada"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Cara membacanya: 170 − 10 = 160 (batas bawah) dan 170 + 10 = 180 (batas atas). Satu σ (sigma kecil) adalah satu satuan jarak sebaran dari rata-rata."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Karena 99,7% data berkumpul di dalam ±3σ, hanya tersisa 0,3% (sekitar 3 dari 1.000 data) di luar batas itu—dasar deteksi anomali cepat."
+        }
+      ],
+      "quickRecap": [
+        "Pada distribusi normal, aturan empiris ±1σ / ±2σ / ±3σ mencakup sekitar 68% / 95% / 99,7% massa data.",
+        "Dasar standarisasi z-score (z = (x − rata-rata) ÷ σ), deteksi outlier cepat (|z| > 3), dan asumsi noise Gaussian.",
+        "Jebakan: memakai aturan 68-95-99,7 pada data miring tajam (skewed) atau berekor berat yang tidak berbentuk lonceng."
+      ]
+    },
+    {
+      "chunkId": "t3c2",
+      "intuitionBridge": "Bayangkan kamu menembak bola basket sepuluh kali dengan peluang masuk yang sama di setiap lemparan. Kita tidak cuma ingin tahu apakah tembakan pertama masuk, melainkan seberapa besar peluang tepat tujuh tembakan berhasil dari urutan mana pun.",
+      "extraTerms": [
+        {
+          "term": "kombinasi C(n, k)",
+          "plain": "banyaknya cara berbeda memilih k posisi sukses dari n percobaan tanpa mempermasalahkan urutannya"
+        },
+        {
+          "term": "peluang tunggal (p)",
+          "plain": "peluang kejadian sukses dalam satu kali percobaan (misalnya p = 0,5 untuk koin adil)"
+        },
+        {
+          "term": "nilai harapan (n·p)",
+          "plain": "rata-rata jumlah sukses yang paling wajar diharapkan bila percobaan diulang sebanyak n kali"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Tiga urutan (GGA, GAG, AGG) inilah yang diringkas oleh simbol C(3, 2) = 3 pada rumus, sehingga peluang satu urutan dikali tiga."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Rumus rata-rata n·p sangat intuitif: jika peluang sukses tiap lemparan 0,5 dan dilakukan 20 kali, wajar mengharapkan 20 × 0,5 = 10 sukses."
+        }
+      ],
+      "quickRecap": [
+        "P(X = k) = C(n, k)·p^k·(1 − p)^(n − k) untuk n percobaan independen dengan peluang p tetap; mean = n·p.",
+        "Memodelkan rasio klik (CTR), jumlah konversi A/B test, dan distribusi kesalahan klasifikasi biner pada sampel uji.",
+        "Jebakan: lupa mengalikan faktor kombinatorial C(n, k), atau memakainya ketika peluang p berubah antar percobaan."
+      ]
+    },
+    {
+      "chunkId": "t3c3",
+      "intuitionBridge": "Bayangkan sidang pengadilan: terdakwa selalu dianggap tidak bersalah dulu sampai buktinya terlalu janggal untuk disebut kebetulan belaka. Uji statistik memakai logika hakim yang sama agar kita tidak gegabah mengklaim temuan baru dari hasil acak.",
+      "extraTerms": [
+        {
+          "term": "gagal menolak H0",
+          "plain": "keputusan saat p-value ≥ α; artinya bukti belum cukup kuat, bukan bukti bahwa H0 pasti benar"
+        },
+        {
+          "term": "signifikan secara statistik",
+          "plain": "kondisi saat p-value < α sehingga hasil dianggap terlalu jarang terjadi karena kebetulan semata"
+        },
+        {
+          "term": "hasil seekstrem teramati",
+          "plain": "seluruh kemungkinan yang sama anehnya atau bahkan lebih aneh dari hasil eksperimenmu (misal 9 atau 10 gambar)"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Mengapa 10 gambar ikut dijumlahkan? Karena p-value selalu menghitung peluang hasil yang sama ekstrem ATAU lebih ekstrem dari data teramati (9 dan 10)."
+        },
+        {
+          "stepIndex": 6,
+          "note": "Ini jebakan paling umum di statistik: p-value = P(data seekstrem ini | H0 benar), BUKAN P(H0 benar | data). Selalu mulai tafsirnya dengan 'jika H0 benar...'."
+        }
+      ],
+      "quickRecap": [
+        "p-value = P(data ≥ seekstrem teramati | H0 benar); tolak H0 bila p-value < α (batas laju False Positive, umum 0,05).",
+        "Tulang punggung validasi eksperimen A/B test dan uji perbandingan model; tetap cek ukuran efek praktis, bukan p-value semata.",
+        "Jebakan: mengartikan p = 0,04 sebagai 'peluang H0 benar 4%', atau melakukan p-hacking dengan mengintip hasil berulang-ulang."
+      ]
+    },
+    {
+      "chunkId": "t3c4",
+      "intuitionBridge": "Menebak berat satu peti harta dengan satu angka pas sangat mudah meleset, tetapi menyebut kisaran aman langsung memberi gambaran batas keraguan kita. Begitu pula saat membandingkan dua desain fitur di aplikasi: kita butuh kisaran selisih agar yakin pemenangnya nyata.",
+      "extraTerms": [
+        {
+          "term": "A/B testing",
+          "plain": "eksperimen acak yang membandingkan versi lama (A) melawan versi baru (B) pada dua kelompok pengguna setara"
+        },
+        {
+          "term": "selisih (B − A)",
+          "plain": "perbedaan performa versi baru dikurangi versi lama; positif berarti B unggul, nol berarti seri"
+        },
+        {
+          "term": "tingkat kepercayaan 95%",
+          "plain": "keandalan metode pembuat rentang jika pengambilan sampel diulang berkali-kali, bukan porsi baris data"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Bayangkan melempar gelang ke patok tetap: 95% adalah akurasi teknik lemparan kita saat diulang 100 kali, bukan berarti 95% individu tinggal di dalam rentang."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Angka 0 melambangkan kondisi seri (B sama dengan A). Karena seluruh kisaran [+2%, +6%] berada di atas 0, bahkan skenario paling pesimis pun B tetap menang."
+        }
+      ],
+      "quickRecap": [
+        "Confidence interval 95% menjamin sekitar 95% rentang dari prosedur berulang memuat parameter populasi sebenarnya.",
+        "Dalam A/B test, CI selisih (B − A) sekaligus memberi bukti signifikansi (tak memuat 0) dan besar dampak bisnis (batas bawah lift).",
+        "Jebakan: mengira CI 95% berarti 95% baris data jatuh di dalam rentang, atau langsung berhenti saat rentang masih melintasi 0."
+      ]
+    },
+    {
+      "chunkId": "t3c5",
+      "intuitionBridge": "Setiap kali penjualan es krim naik di musim kemarau, jumlah orang berenang di pantai juga ikut melonjak—tetapi tentu bukan es krim yang memaksa orang berenang. Membedakan gerak bersama dari hubungan sebab-akibat adalah tameng wajib saat membaca data.",
+      "extraTerms": [
+        {
+          "term": "faktor ketiga (perancu)",
+          "plain": "variabel tersembunyi seperti hujan atau cuaca yang ikut menggerakkan dua hal secara bersamaan"
+        },
+        {
+          "term": "intersep (b0)",
+          "plain": "titik awal garis tren pada sumbu y saat nilai x sama dengan nol"
+        },
+        {
+          "term": "kemiringan tren (b1)",
+          "plain": "perubahan perkiraan y setiap kali x bertambah satu satuan pada garis regresi sederhana"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 0,
+          "note": "Perhatikan kata 'lurus': dua variabel bisa punya pola melengkung kuat (misal bentuk huruf U), tetapi nilai korelasi r tetap bisa dekat dengan 0!"
+        },
+        {
+          "stepIndex": 3,
+          "note": "Rumus y = b0 + b1·x persis sama dengan garis y = m·x + c di Topik 1—hanya urutannya dibalik: b0 adalah titik awal (2) dan b1 adalah kemiringan (3)."
+        }
+      ],
+      "quickRecap": [
+        "Korelasi Pearson r ∈ [−1, 1] hanya mengukur kekuatan dan arah hubungan linear; garis tren y = b0 + b1·x memprediksi y dari x.",
+        "Korelasi tinggi cukup untuk prediksi jangka pendek, tetapi klaim sebab-akibat wajib dibuktikan lewat eksperimen acak (A/B test).",
+        "Jebakan: menyimpulkan kausalitas hanya dari |r| mendekati 1 (bias perancu), atau melewatkan pola non-linear saat r ≈ 0."
+      ]
+    },
+    {
+      "chunkId": "t4c1",
+      "intuitionBridge": "Setiap kali kasir menghitung struk belanjaan—jumlah barang dikali harga satuan masing-masing lalu dijumlahkan jadi satu total—kamu sebenarnya sudah mempraktikkan operasi paling sering dijalankan oleh seluruh jaringan saraf modern.",
+      "extraTerms": [
+        {
+          "term": "ukuran matriks (m×n)",
+          "plain": "dimensi tabel angka yang selalu dibaca berurutan: jumlah baris (m) kali jumlah kolom (n)"
+        },
+        {
+          "term": "dimensi dalam",
+          "plain": "angka kolom matriks kiri dan baris matriks kanan (n pada m×n dan n×p) yang wajib sama persis"
+        },
+        {
+          "term": "skalar",
+          "plain": "satu angka tunggal hasil akhir dot product dua vektor, misalnya total belanja 28 koin"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Hasil dot product bukan daftar angka baru, melainkan satu angka tunggal (skalar) yang merangkum seluruh pasangan perkalian sejajar."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Trik mengecek (m×n)·(n×p): lihat dua angka tengah (n dan n)—jika kembar maka perkalian sah, lalu ukuran hasilnya tinggal mengambil dua angka luar (m×p)."
+        }
+      ],
+      "quickRecap": [
+        "Dot product a·b = Σ aᵢ·bᵢ menghasilkan skalar; perkalian matriks (m×n)·(n×p) → (m×p) mensyaratkan dimensi dalam n sama.",
+        "Operasi inti neuron linear (w·x + b), kemiripan kosinus embedding, dan skor kecocokan Query-Key pada Transformer.",
+        "Jebakan: error shape mismatch di NumPy/PyTorch akibat lupa aturan dimensi dalam atau salah urutan transpose."
+      ]
+    },
+    {
+      "chunkId": "t4c2",
+      "intuitionBridge": "Jika menghitung satu struk belanja butuh satu kali dot product, bagaimana jika kamu harus memproses ratusan keranjang sekaligus melawan daftar harga di beberapa toko? Perkalian matriks menumpuk semua perhitungan itu ke dalam satu gerakan rapi.",
+      "extraTerms": [
+        {
+          "term": "indeks C[i][j]",
+          "plain": "alamat kotak hasil pada baris ke-i dan kolom ke-j di matriks keluaran C"
+        },
+        {
+          "term": "tak komutatif (A·B ≠ B·A)",
+          "plain": "sifat perkalian matriks di mana menukar urutan kiri-kanan umumnya memberi tabel hasil yang berbeda"
+        },
+        {
+          "term": "lapisan neuron (W·x)",
+          "plain": "perkalian matriks bobot W dengan vektor fitur x untuk menghitung keluaran banyak neuron sekaligus"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 0,
+          "note": "Hafalkan aturan 'BARIS kiri, KOLOM kanan': untuk mengisi kotak baris 2 kolom 1, jari kirimu menyusuri baris 2 dari A dan jari kananmu menuruni kolom 1 dari B."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Pasangkan urutannya: elemen pertama baris [2, 1] dikali elemen pertama kolom [3, 0] → 2×3 = 6, lalu ditambah 1×0 = 0, sehingga hasilnya 6."
+        }
+      ],
+      "quickRecap": [
+        "C[i][j] = dot(baris i dari A, kolom j dari B); umumnya non-komutatif (A·B ≠ B·A) dan berbiaya O(m·n·p).",
+        "Satu forward pass batch X @ W + b di jaringan saraf memproses seluruh sampel dan neuron paralel di GPU/CPU.",
+        "Jebakan: tertukar mengambil kolom kiri dan baris kanan, atau berasumsi A·B = B·A seperti perkalian bilangan biasa."
+      ]
+    },
+    {
+      "chunkId": "t4c3",
+      "intuitionBridge": "Bayangkan kamu menarik selembar kain karet bergambar banyak panah ke arah berbeda: hampir semua panah akan ikut miring dan berbelok, kecuali panah-panah istimewa yang tetap menunjuk arah semula dan hanya memanjang atau memendek.",
+      "extraTerms": [
+        {
+          "term": "lambda (λ)",
+          "plain": "huruf Yunani kecil yang dipakai sebagai lambang angka faktor skala eigenvalue"
+        },
+        {
+          "term": "syarat v ≠ 0",
+          "plain": "eigenvector tidak boleh berupa vektor nol karena vektor nol tidak punya arah dan selalu menghasilkan nol"
+        },
+        {
+          "term": "matriks diagonal",
+          "plain": "matriks yang hanya memiliki angka tak nol di garis miring tengah (seperti [[2,0],[0,3]])"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Cara cepat mengecek sejajar: seluruh komponen vektor harus dikali satu angka λ yang SAMA (1×2 = 2 dan 0×2 = 0). Jika pengalinya beda tiap sumbu, arahnya berbelok."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Bacalah A·v = λ·v seperti kalimat biasa: 'mengenakan matriks A pada vektor v efeknya persis sama dengan cuma mengalikan v oleh satu angka λ'."
+        }
+      ],
+      "quickRecap": [
+        "A·v = λ·v (v ≠ 0): eigenvector v mempertahankan arah di bawah transformasi matriks A, diskalakan sebesar eigenvalue λ.",
+        "Eigendecomposition matriks kovarians adalah jantung PCA: eigenvector dengan λ terbesar menunjukkan sumbu varians utama data.",
+        "Jebakan: mengira semua vektor tetap searah sesudah dikali matriks, atau lupa bahwa hanya matriks persegi yang punya eigenvalue."
+      ]
+    },
+    {
+      "chunkId": "t4c3b",
+      "intuitionBridge": "Saat memotret pemandangan untuk dikirim lewat pesan singkat, kita tidak perlu menyimpan tiap butir debu halus agar gambarnya tetap tajam. Cukup simpan kerangka pola dan warna terbesar lalu pangkas detail samar yang boros memori.",
+      "extraTerms": [
+        {
+          "term": "transpose (ᵀ)",
+          "plain": "membalik baris menjadi kolom pada matriks; Vᵀ dibaca 'V transpos'"
+        },
+        {
+          "term": "matriks m×n",
+          "plain": "matriks persegi panjang ukuran sembarang (baris m dan kolom n boleh berbeda) yang tetap bisa diurai SVD"
+        },
+        {
+          "term": "energi gambar",
+          "plain": "persentase informasi utama matriks yang dipertahankan oleh k nilai singular teratas"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 0,
+          "note": "Keunggulan SVD dibanding eigendecomposition: bekerja pada matriks ukuran apa pun! U menyimpan pola baris, Σ menyimpan bobot kekuatan, dan Vᵀ menyimpan pola kolom."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Asal rumus k × (m + n + 1): tiap satu lapisan menyimpan 1 vektor kolom U (panjang m), 1 vektor baris Vᵀ (panjang n), dan 1 angka bobot singular (+1)."
+        }
+      ],
+      "quickRecap": [
+        "SVD mengurai matriks sembarang A = U·Σ·Vᵀ; kompresi rank-k optimal (Eckart-Young) hanya menyimpan k × (m + n + 1) angka.",
+        "Mesin di balik PCA numerik stabil, denoising, rekomendasi matriks (collaborative filtering), dan inspirasi LoRA di LLM.",
+        "Jebakan: mengira SVD hanya untuk matriks persegi, atau memilih k terlalu besar hingga k·(m + n + 1) ≥ m·n (justru lebih boros)."
+      ]
+    },
+    {
+      "chunkId": "t5c1",
+      "intuitionBridge": "Saat mengayuh sepeda menanjak bukit, kamu tidak perlu peta seluruh gunung untuk tahu seberapa berat kayuhanmu sekarang—cukup rasakan kecuraman aspal tepat di bawah banmu detik ini. Angka kecuraman sesaat itulah inti dari turunan.",
+      "extraTerms": [
+        {
+          "term": "notasi f'(x)",
+          "plain": "dibaca 'f aksen x', lambang turunan pertama fungsi f terhadap variabel x"
+        },
+        {
+          "term": "aturan pangkat",
+          "plain": "rumus pintas (xⁿ)' = n·xⁿ⁻¹: turunkan pangkat ke depan jadi pengali lalu kurangi pangkat dengan 1"
+        },
+        {
+          "term": "garis singgung",
+          "plain": "garis lurus yang menempel di satu titik kurva; kemiringannya tepat sama dengan nilai turunan di titik itu"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Perhatikan polanya: saat geseran mengecil (0,1 → 0,01), kemiringan menyempit (6,1 → 6,01 → 6). Turunan adalah nilai batas saat geseran diperkecil mendekati nol."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Membaca (xⁿ)' = n·xⁿ⁻¹ pada x²: angka pangkat 2 melompat ke depan jadi pengali, pangkat baru menjadi 2 − 1 = 1, sehingga tersisa 2·x¹ = 2x."
+        }
+      ],
+      "quickRecap": [
+        "Turunan f'(x) adalah kemiringan garis singgung sesaat; aturan pangkat (c·xⁿ)' = c·n·xⁿ⁻¹, dan f'(x) = 0 menandai titik stasioner.",
+        "Memberi sinyal seberapa cepat dan ke arah mana fungsi loss berubah ketika parameter digeser sedikit.",
+        "Jebakan: lupa mengurangi pangkat dengan 1, atau mengira f'(x) = 0 pasti titik minimum (bisa juga maksimum atau titik pelana)."
+      ]
+    },
+    {
+      "chunkId": "t5c2",
+      "intuitionBridge": "Bayangkan kamu berdiri di lereng gunung terbuka: melangkah ke timur jalannya agak landai, tetapi melangkah ke utara tebingnya sangat curam. Ketika hasil dipengaruhi lebih dari satu tombol pengatur, kita ukur kecuraman tiap arah terpisah lalu menyusunnya jadi kompas.",
+      "extraTerms": [
+        {
+          "term": "simbol ∂ (parsial)",
+          "plain": "huruf d melengkung penanda turunan terhadap satu variabel saja sementara variabel lain dianggap tetap"
+        },
+        {
+          "term": "simbol ∇ (nabla)",
+          "plain": "segitiga terbalik lambang vektor gradien yang mengumpulkan semua turunan parsial menjadi satu daftar arah"
+        },
+        {
+          "term": "variabel dibekukan",
+          "plain": "perlakuan menganggap variabel lain (misalnya y saat menghitung ∂f/∂x) seperti angka biasa yang tidak berubah"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Agar tidak bingung, bayangkan sementara y diganti angka tetap 3 sehingga x·y² menjadi 9x—turunannya terhadap x tentu 9, yang tidak lain adalah y²!"
+        },
+        {
+          "stepIndex": 4,
+          "note": "Tanda ∇f dibaca 'gradien f'. Ia bukan angka tunggal, melainkan vektor kompas yang selalu menunjuk arah tanjakan paling curam pada bukit."
+        }
+      ],
+      "quickRecap": [
+        "Gradien ∇f = (∂f/∂x₁, …, ∂f/∂xₙ) selalu menunjuk arah kenaikan tercepat (steepest ascent); arah turun tercepat adalah −∇f.",
+        "Pada model ML berparameter banyak θ, tiap komponen ∇L(θ) mengukur sensitivitas loss terhadap satu bobot spesifik.",
+        "Jebakan: ikut menurunkan variabel yang seharusnya dibekukan, atau lupa bahwa suku tanpa x (seperti 3y) turunannya 0 terhadap x."
+      ]
+    },
+    {
+      "chunkId": "t5c3",
+      "intuitionBridge": "Bayangkan kamu tersesat di gunung berkabut pekat dan ingin turun ke desa di dasar lembah tanpa peta. Cara paling aman adalah merasakan kemiringan tanah di telapak kaki lalu melangkah perlahan ke arah menurun, diulang terus sampai tanah terasa datar.",
+      "extraTerms": [
+        {
+          "term": "parameter (θ)",
+          "plain": "huruf Yunani teta (dibaca 'te-ta') yang mewakili angka bobot/setelan model yang terus diperbarui"
+        },
+        {
+          "term": "osilasi / divergen",
+          "plain": "kondisi posisi melompat bolak-balik melewati lembah atau menjauh tak terkendali karena η terlalu besar"
+        },
+        {
+          "term": "dasar lembah (minimum)",
+          "plain": "titik tempat nilai loss paling rendah dan kemiringan (gradien) mencapai nol"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Hati-hati pada tanda minus ganda: 1 − 0,1×(−8) menjadi 1 + 0,8 = 1,8! Itulah sebabnya gradien negatif otomatis mendorong x melangkah ke kanan."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Makin dekat ke dasar lembah (x = 5), besar kemiringan makin mengecil sehingga ukuran langkah otomatis melambat halus sebelum berhenti."
+        }
+      ],
+      "quickRecap": [
+        "Aturan pembaruan θ_baru = θ − η·∇L(θ) bergerak melawan gradien menuju minimum loss.",
+        "Fondasi seluruh optimizer ML/DL (SGD, Mini-batch GD, Adam); penyetelan η (dan schedule-nya) paling menentukan kestabilan konvergensi.",
+        "Jebakan: salah tanda menjadi '+' (mendaki bukit), η terlalu besar (osilasi/divergen), atau η terlalu kecil (konvergensi macet)."
+      ]
+    },
+    {
+      "chunkId": "t5c4",
+      "intuitionBridge": "Bayangkan tiga roda gigi sepeda yang saling terkait: satu putaran pedal memutar gir tengah tiga kali, dan tiap putaran gir tengah memutar roda belakang delapan kali. Untuk tahu kecepatan roda belakang, kamu cukup mengalikan rasio tiap sambungannya.",
+      "extraTerms": [
+        {
+          "term": "backpropagation",
+          "plain": "algoritma pelatihan jaringan saraf yang mengalirkan gradien mundur dari loss ke bobot awal memakai aturan rantai"
+        },
+        {
+          "term": "notasi dy/dx",
+          "plain": "penulisan turunan berbentuk pecahan (dy/du × du/dx) yang memperjelas sambungan perubahan antar lapisan"
+        },
+        {
+          "term": "variabel dalam (u)",
+          "plain": "nama pengganti sementara untuk lapisan dalam g(x) agar fungsi berlapis mudah dipecah jadi dua langkah"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Turunkan dulu y = u² menjadi 2u sebelum memasukkan angka! Baru setelah diturunkan, ganti u dengan 3(1) + 1 = 4 sehingga diperoleh 2×4 = 8."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Rumus (f(g(x)))' = f'(g(x))·g'(x) artinya 'turunan lapis luar dikali turunan lapis dalam'. Jangan berhenti di 2u tanpa mengalikannya dengan 3."
+        }
+      ],
+      "quickRecap": [
+        "Chain rule: dy/dx = (dy/du)·(du/dx) atau (f(g(x)))' = f'(g(x))·g'(x), dapat dirangkai melewati banyak lapisan sekaligus.",
+        "Mesin matematis di balik automatic differentiation & backpropagation pada framework Deep Learning seperti PyTorch.",
+        "Jebakan: lupa mengalikan turunan dalam g'(x); di jaringan dalam, perkalian berulang turunan < 1 memicu vanishing gradient."
+      ]
+    },
+    {
+      "chunkId": "t6c0a",
+      "intuitionBridge": "Saat merapikan meja belajar, kamu butuh kotak berlabel untuk satu barang, rak bernomor urut untuk koleksi buku, dan map arsip berindeks nama untuk berkas penting. Python menyediakan tiga wadah persis seperti itu agar datamu rapi sebelum diolah.",
+      "extraTerms": [
+        {
+          "term": "indeks mulai 0",
+          "plain": "aturan Python di mana elemen pertama list selalu berada di posisi 0, bukan 1"
+        },
+        {
+          "term": "slicing [awal:akhir]",
+          "plain": "mengambil potongan list dari indeks awal hingga tepat satu langkah sebelum indeks akhir"
+        },
+        {
+          "term": "IndexError",
+          "plain": "pesan galat Python ketika kamu mencoba mengakses nomor indeks di luar panjang list"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Untuk list berisi 4 item, indeks sahnya hanya 0, 1, 2, dan 3 (bukan 1 sampai 4). Kamu juga bisa menulis ransel[-1] untuk langsung mengambil item terakhir."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Cara cepat membaca ransel[1:3]: jumlah item yang diambil selalu sama dengan akhir − awal (3 − 1 = 2 item, yaitu indeks 1 dan 2)."
+        }
+      ],
+      "quickRecap": [
+        "list (urutan mutable, 0-indexed, slice [a:b) eksklusif di b) vs dict (hash map key: value dengan lookup O(1)).",
+        "Struktur inti Python untuk menyimpan konfigurasi hyperparameter (dict), batch sampel (list), dan indeksasi array.",
+        "Jebakan: off-by-one IndexError karena mengira indeks mulai dari 1, atau mengira batas akhir slicing ikut terambil."
+      ]
+    },
+    {
+      "chunkId": "t6c0b",
+      "intuitionBridge": "Kalau setiap pagi kamu menyeduh kopi dengan urutan yang persis sama, jauh lebih praktis menuliskan satu resep baku lalu memanggilnya kapan saja dibutuhkan, daripada mengulang penjelasan langkah demi langkah setiap hari.",
+      "extraTerms": [
+        {
+          "term": "indentasi",
+          "plain": "spasi menjorok ke dalam (umumnya 4 spasi) yang menandai baris mana saja yang masuk blok def atau for"
+        },
+        {
+          "term": "return",
+          "plain": "perintah untuk mengirim hasil akhir keluar dari fungsi dan langsung menghentikan jalannya fungsi"
+        },
+        {
+          "term": "len()",
+          "plain": "fungsi bawaan Python untuk menghitung jumlah total item di dalam sebuah list"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Perhatikan baris total = total + nilai menjorok lebih dalam di bawah for: hanya baris menjorok itulah yang dijalankan berulang untuk tiap angka."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Lihat letak return yang sejajar vertikal dengan for (di luar loop)! Bila tergeser masuk ke dalam for, fungsi langsung berhenti di item pertama."
+        }
+      ],
+      "quickRecap": [
+        "def membungkus logika reusable, for mengiterasi setiap item, dan indentasi (4 spasi) menentukan batas blok kode Python.",
+        "Pola akumulator (inisialisasi di luar loop, pembaruan di dalam loop, return setelah selesai) identik dengan loop epoch pelatihan.",
+        "Jebakan: return salah indentasi masuk ke dalam for (early exit), atau mengubah list asli saat bermaksud mengiris salinannya."
+      ]
+    },
+    {
+      "chunkId": "t6c1",
+      "intuitionBridge": "Bayangkan kamu harus menstempel seribu amplop surat: menstempel satu per satu makan waktu berjam-jam, sedangkan mesin cetak massal menyelesaikan seluruh tumpukan sekaligus dalam sekejap. Itulah bedanya loop biasa dengan kekuatan NumPy.",
+      "extraTerms": [
+        {
+          "term": "vektorisasi",
+          "plain": "menjalankan hitungan ke seluruh elemen array sekaligus tanpa menulis perulangan for manual"
+        },
+        {
+          "term": "shape",
+          "plain": "tuple ukuran dimensi array NumPy dengan urutan tetap (jumlah baris, jumlah kolom)"
+        },
+        {
+          "term": "operator @ vs *",
+          "plain": "@ melakukan perkalian matriks sejati (baris × kolom), sedangkan * hanya mengalikan elemen sejajar"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Biasakan selalu mencetak .shape saat menulis kode ML! Hampir semua bug dimensi langsung ketahuan begitu kamu melihat ukuran (baris, kolom)-nya."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Bandingkan sel kiri atas: M * M menghitung 1×1 = 1, sedangkan M @ M menghitung dot product baris 1 dan kolom 1 yaitu 1×1 + 2×3 = 7."
+        }
+      ],
+      "quickRecap": [
+        "Vektorisasi NumPy mengeksekusi operasi array di level C jauh lebih cepat dari for loop Python; verifikasi ukuran lewat .shape.",
+        "Membedakan * (element-wise/Hadamard) vs @ (matrix multiplication) wajib dikuasai untuk implementasi model dan layer neural.",
+        "Jebakan: memakai * saat bermaksud mengalikan matriks persegi (kode tetap jalan tanpa error, memicu bug matematis senyap!)."
+      ]
+    },
+    {
+      "chunkId": "t6c2",
+      "intuitionBridge": "Sebelum mulai memasak di dapur, koki selalu memeriksa isi kulkas dulu: bahan apa saja yang tersedia, mana yang kosong atau rusak, dan berapa stok tiap jenisnya. pandas adalah meja periksa utama agar kita mengenal tabiat dataset sebelum melatih model.",
+      "extraTerms": [
+        {
+          "term": "nilai kosong (isna)",
+          "plain": "sel tak terisi (NaN) di dalam tabel yang wajib dideteksi sebelum masuk ke pelatihan model"
+        },
+        {
+          "term": "filtering baris",
+          "plain": "menyaring sebagian baris DataFrame berdasarkan syarat benar/salah seperti df[df['harga'] > 10]"
+        },
+        {
+          "term": "groupby",
+          "plain": "mengelompokkan baris berdasarkan kategori tertentu lalu menghitung ringkasan (misal rata-rata) tiap kelompok"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Baca dari kiri ke kanan: df.isna() menandai sel kosong sebagai True (= 1) dan sel terisi False (= 0), lalu .sum() menjumlahkan total kosong di tiap kolom."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Pecah perintahnya menjadi 3 langkah: (1) kelompokkan menurut kolom 'kota', (2) pilih kolom 'harga', (3) hitung .mean() di masing-masing kota."
+        }
+      ],
+      "quickRecap": [
+        "Rutinitas EDA pandas: head() intip isi, isna().sum() cek bolong, describe() ringkas statistik, df[cond] saring, groupby() agregasi.",
+        "Pemeriksaan dini mengungkap missing values, outlier, serta perbedaan distribusi antar kelompok sebelum tahap preprocessing.",
+        "Jebakan: langsung melatih model dengan nilai NaN tersisa, atau menyaring kondisi batas ketat '>' vs '>=' secara keliru."
+      ]
+    },
+    {
+      "chunkId": "t6c3",
+      "intuitionBridge": "Menatap ribuan baris angka mentah di tabel hampir mustahil menampakkan pola tersembunyi, sama seperti mencoba membayangkan bentuk kota hanya dari daftar alamat jalan. Begitu digambar menjadi grafik, keanehan dan tren langsung terlihat seketika.",
+      "extraTerms": [
+        {
+          "term": "bins",
+          "plain": "jumlah kotak rentang nilai pada sumbu mendatar histogram untuk menghitung frekuensi kemunculan data"
+        },
+        {
+          "term": "sebaran (distribusi)",
+          "plain": "bentuk pola kemunculan satu kolom angka, apakah simetris seperti lonceng, miring, atau punya outlier"
+        },
+        {
+          "term": "xlabel / ylabel",
+          "plain": "perintah matplotlib untuk memberi nama jelas pada sumbu mendatar (x) dan sumbu tegak (y)"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Parameter bins=10 membagi rentang harga menjadi 10 kotak sama lebar; terlalu sedikit bins menyembunyikan pola, terlalu banyak membuat batang bergerigi."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Aturan cepat memilih grafik: hitung berapa kolom numerik yang sedang kamu periksa—1 kolom berarti plt.hist, 2 kolom berarti plt.scatter."
+        }
+      ],
+      "quickRecap": [
+        "Univariate numerik → plt.hist(x, bins=...) (cek distribusi, skew, outlier); bivariate numerik → plt.scatter(x, y) (cek tren & korelasi).",
+        "Visualisasi EDA wajib mendahului pemodelan karena statistik ringkas bisa menipu pada pola non-linear dan klaster terpisah.",
+        "Jebakan: memakai scatter untuk satu kolom tunggal atau histogram untuk hubungan dua variabel, serta lupa melabeli sumbu."
+      ]
+    },
+    {
+      "chunkId": "t7c1",
+      "intuitionBridge": "Bayangkan kamu bersiap menghadapi ujian nasional: ada latihan harian untuk belajar, tes uji coba untuk memperbaiki strategi, dan lembar ujian resmi yang disegel rapat. Tanpa pemisahan tiga peran itu, nilai bagus bisa jadi cuma hasil menghafal soal.",
+      "extraTerms": [
+        {
+          "term": "stratify",
+          "plain": "opsi pembagian data agar persentase kelas langka tetap seragam di Train, Validation, dan Test"
+        },
+        {
+          "term": "hyperparameter",
+          "plain": "setelan luar model yang kamu pilih sebelum pelatihan (misalnya learning rate atau jumlah lipatan)"
+        },
+        {
+          "term": "random_state",
+          "plain": "angka benih acak tetap (seperti 42) agar hasil pembagian data dapat diulang persis sama"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Validation adalah ruang percobaanmu: pakai sesering mungkin untuk membandingkan model, sementara Test tetap disegel sampai pilihan model benar-benar final."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Tanpa stratify=y, pembagian acak pada kelas langka berisiko membuat set Test kebetulan sangat sedikit atau bahkan kosong dari kelas target tersebut."
+        }
+      ],
+      "quickRecap": [
+        "3-way split: Train (belajar parameter), Validation (seleksi model & hyperparameter), Test (evaluasi generalisasi tak bias sekali di akhir).",
+        "Wajib gunakan stratify=y pada klasifikasi tak seimbang, dan split kronologis (bukan acak) untuk data deret waktu.",
+        "Jebakan: menyetel hyperparameter berulang memakai Test diam-diam membocorkan informasi Test ke keputusan model."
+      ]
+    },
+    {
+      "chunkId": "t7c2",
+      "intuitionBridge": "Jika panitia tidak sengaja menyelipkan rata-rata kunci jawaban ujian ke catatan belajar siswa, nilai latihan tampak gemilang tetapi siswa tetap kelabakan saat ujian sungguhan. Kesalahan urutan satu langkah saja bisa merusak kejujuran seluruh model.",
+      "extraTerms": [
+        {
+          "term": "fit vs transform",
+          "plain": "fit mempelajari statistik (rata-rata/σ) dari data; transform menerapkan rumus memakai statistik yang sudah dipelajari"
+        },
+        {
+          "term": "StandardScaler",
+          "plain": "alat preprocessing scikit-learn untuk menstandarkan fitur memakai rata-rata dan simpangan baku"
+        },
+        {
+          "term": "Pipeline",
+          "plain": "pembungkus alur preprocessing + model agar fit hanya berjalan pada data latih secara otomatis"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Angka 26,5 berasal dari (20 + 22 + 24 + 40) ÷ 4. Terlihat sepele, tetapi nilai 40 milik masa depan (Test) diam-diam sudah menggeser pengisian data latih!"
+        },
+        {
+          "stepIndex": 5,
+          "note": "Cermati perbedaan kode: scaler.fit(X_latih), lalu scaler.transform(X_uji). JANGAN PERNAH memanggil fit() atau fit_transform() pada Validation atau Test."
+        }
+      ],
+      "quickRecap": [
+        "Urutan wajib anti-leakage: Split dulu → fit imputer/scaler/encoder HANYA di Train → transform Train, Validation, dan Test.",
+        "Bungkus preprocessing dan estimator dalam sklearn.pipeline.Pipeline agar aman otomatis saat menjalankan cross-validation.",
+        "Jebakan: memanggil fit_transform(X) pada seluruh dataset sebelum train_test_split, atau memakai fitur pasca-kejadian (target leakage)."
+      ]
+    },
+    {
+      "chunkId": "t7c3",
+      "intuitionBridge": "Bayangkan kamu menilai kedekatan dua orang dari selisih umur dalam tahun dan selisih tabungan dalam rupiah: beda lima tahun terasa tenggelam di samping beda seratus ribu rupiah, padahal keduanya penting. Menyamakan satuan membuat tiap informasi bersuara setara.",
+      "extraTerms": [
+        {
+          "term": "min-max scaling (x')",
+          "plain": "memetakan angka fitur ke rentang 0 sampai 1 memakai rumus (x − min) ÷ (max − min)"
+        },
+        {
+          "term": "standarisasi (z-score)",
+          "plain": "menggeser fitur agar berpusat di 0 bersimpangan baku 1 dengan rumus (x − rata-rata) ÷ σ"
+        },
+        {
+          "term": "rentang (max − min)",
+          "plain": "lebar jarak antara nilai terbesar dan terkecil fitur pada data latih yang menjadi penyebut min-max"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Tanda x' dibaca 'x aksen' (nilai hasil skala). Jika data uji punya angka di atas max latih (misal 60), hasilnya sah > 1 (1,2)—jangan hitung ulang max dari Test!"
+        },
+        {
+          "stepIndex": 4,
+          "note": "Nilai z = 2 berarti x = 9 berada tepat 2 simpangan baku di atas rata-rata. Standarisasi umumnya lebih tahan terhadap outlier dibanding min-max."
+        }
+      ],
+      "quickRecap": [
+        "Min-max x' = (x − min) ÷ (max − min) (peka outlier); standarisasi z = (x − μ) ÷ σ (berpusat 0, varians 1).",
+        "Wajib bagi model berbasis jarak/gradien (k-NN, SVM, PCA, regresi ber-regularisasi, NN); tidak wajib untuk pohon keputusan.",
+        "Jebakan: menghitung ulang min/max/rata-rata dari data uji (leakage) atau memotong paksa nilai uji yang sah melebihi 1."
+      ]
+    },
+    {
+      "chunkId": "t7c4",
+      "intuitionBridge": "Komputer tidak mengerti kata merah atau biru, tetapi memberi nomor urut sembarangan malah membuatnya menyangka biru lebih besar dari merah. Memasak bahan mentah menjadi kolom jujur dan bersih sering lebih menentukan rasa daripada sekadar mengganti panci.",
+      "extraTerms": [
+        {
+          "term": "kategori tanpa urutan",
+          "plain": "label nominal (seperti warna atau nama kota) yang tidak punya tingkatan besar-kecil alami"
+        },
+        {
+          "term": "kolom biner (0/1)",
+          "plain": "kolom sakelar hasil one-hot yang bernilai 1 jika kategori cocok dan 0 jika tidak"
+        },
+        {
+          "term": "konsistensi label",
+          "plain": "ketepatan dan keseragaman jawaban target di dataset agar model tidak belajar dari contoh bertentangan"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Istilah 'one-hot' datang dari sakelar listrik: dari deret kolom warna [1, 0, 0], tepat SATU sakelar menyala panas (1) sementara sisanya padam (0)."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Model linear tidak bisa mengalikan dua kolom sendiri; merakit fitur gabungan seperti luas = panjang × lebar langsung membuka pola yang sebelumnya tersembunyi."
+        }
+      ],
+      "quickRecap": [
+        "One-hot encoding memetakan k kategori nominal ke vektor biner ortogonal tanpa menyisipkan urutan atau jarak palsu.",
+        "Feature engineering berbasis domain dan pola pikir Data-Centric AI (audit label, bersihkan outlier) sering memberi lompatan lebih besar dari ganti model.",
+        "Jebakan: memberi kode ordinal 1, 2, 3 pada kategori nominal untuk model linear/jarak, atau ledakan dimensi saat kardinalitas kategori tinggi."
+      ]
+    },
+    {
+      "chunkId": "t8c1",
+      "intuitionBridge": "Saat latihan memanah, melenceng lima sentimeter ke kiri dan lima sentimeter ke kanan tidak boleh saling menghapus jadi seolah tepat di tengah. Kita butuh ukuran kesalahan yang adil agar setiap meleset tetap tercatat jelas.",
+      "extraTerms": [
+        {
+          "term": "regresi linear",
+          "plain": "model yang mencari garis lurus terbaik untuk memprediksi angka kontinu dari fitur masukan"
+        },
+        {
+          "term": "kuadrat galat ((y − ŷ)²)",
+          "plain": "selisih meleset yang dipangkatkan dua agar selalu positif dan menghukum kesalahan besar lebih berat"
+        },
+        {
+          "term": "kemiringan (w) & bias (b)",
+          "plain": "dua angka pengatur garis prediksi ŷ = w·x + b yang dicari model agar MSE sekecil mungkin"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Simbol ŷ dibaca 'y topi' untuk membedakan tebakan model dari jawaban asli y. Tanda minus pada −1 sekadar berarti tebakan meleset ketinggian 1 satuan."
+        },
+        {
+          "stepIndex": 2,
+          "note": "Lihat tebakan ke-3: galatnya hanya 2 kali lebih besar dari tebakan ke-1, tetapi kuadrat galatnya melonjak 4 kali lipat—itulah mengapa MSE peka outlier."
+        }
+      ],
+      "quickRecap": [
+        "MSE = rata-rata (y − ŷ)² dengan ŷ = w·x + b; fungsi loss konveks dan mulus terdiferensiasi untuk optimasi linear.",
+        "Penalti kuadrat menghukum galat besar jauh lebih berat dibanding MAE, membuat solusi sensitif terhadap outlier ekstrem.",
+        "Jebakan: merata-ratakan galat mentah (y − ŷ) tanpa mengkuadratkan sehingga error positif dan negatif saling meniadakan."
+      ]
+    },
+    {
+      "chunkId": "t8c2",
+      "intuitionBridge": "Menyetel suhu air mandi tidak dilakukan dengan memutar keran penuh lalu pasrah, melainkan merasakannya, mengecek terlalu panas atau dingin, lalu memutar sedikit berlawanan arah hingga pas. Begitulah loop latihan memperbaiki bobot secara bertahap.",
+      "extraTerms": [
+        {
+          "term": "bias (b)",
+          "plain": "angka geser konstan pada skor linear z = X @ w + b agar garis tidak terpaksa lewat titik nol"
+        },
+        {
+          "term": "transpose (X.T)",
+          "plain": "membalik baris dan kolom matriks X di NumPy agar ukurannya selaras dikalikan dengan vektor galat"
+        },
+        {
+          "term": "gradien loss (∂L/∂w)",
+          "plain": "laju perubahan kesalahan model terhadap bobot w; tanda minus di depan mengarahkan langkah turun lembah"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Operator @ di z = X @ w + b langsung menghitung dot product seluruh baris sampel X melawan vektor bobot w dalam satu langkah vektorisasi."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Di baris kode w -= lr * (X.T @ galat) / len(y), bagian (X.T @ galat) / len(y) adalah rata-rata gradien loss terhadap w, dan -= menggeser bobot turun."
+        }
+      ],
+      "quickRecap": [
+        "Loop inti regresi logistik NumPy: z = X@w + b → p = σ(z) → galat = p − y → w -= lr·(Xᵀ@galat)/n, b -= lr·mean(galat).",
+        "Secara matematis, turunan log loss terhadap skor z menyederhana bersih menjadi (p − y), seragam dengan gradien MSE linear.",
+        "Jebakan: salah tanda '+=' (loss meledak), lupa membagi n (gradien membengkak mengikuti jumlah data), atau mismatch bentuk X.T."
+      ]
+    },
+    {
+      "chunkId": "t8c3",
+      "intuitionBridge": "Bayangkan alat ukur yang menghasilkan skor bebas dari minus seratus sampai plus lima ratus, tetapi kamu hanya ingin menerjemahkannya jadi lampu peluang hujan dari nol sampai seratus persen. Kita butuh corong berbentuk huruf S yang memeras angka apa pun ke rentang peluang.",
+      "extraTerms": [
+        {
+          "term": "skor linear (z)",
+          "plain": "nilai mentah w·x + b sebelum melewati sigmoid; z = 0 tepat menghasilkan peluang 0,5 (50%)"
+        },
+        {
+          "term": "notasi σ(z)",
+          "plain": "huruf Yunani sigma kecil yang pada regresi logistik dipakai sebagai lambang fungsi sigmoid"
+        },
+        {
+          "term": "klasifikasi biner",
+          "plain": "tugas memprediksi salah satu dari tepat dua kelas (ya/tidak atau positif/negatif)"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Baca bagian bawah pecahan dulu: karena e^(−z) selalu positif (> 0), penyebut 1 + e^(−z) selalu lebih besar dari 1. Maka 1 dibagi angka > 1 pasti jatuh di (0, 1)."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Titik z = 0 adalah pusat timbangan sigmoid: setiap z positif otomatis menghasilkan peluang > 0,5, dan setiap z negatif menghasilkan peluang < 0,5."
+        }
+      ],
+      "quickRecap": [
+        "Regresi logistik memetakan skor linear z = w·x + b lewat σ(z) = 1 ÷ (1 + e^(−z)) ∈ (0, 1), lalu memutus kelas dengan ambang.",
+        "Turunan sigmoid σ'(z) = σ(z)(1 − σ(z)) efisien secara analitik, namun menjenuh mendekati 0 ketika |z| sangat besar.",
+        "Jebakan: mengira output sigmoid adalah kepastian mutlak, atau lupa menyesuaikan ambang keputusan dari 0,5 saat biaya FP/FN timpang."
+      ]
+    },
+    {
+      "chunkId": "t8c4",
+      "intuitionBridge": "Jika dua teman memberi petunjuk jalan yang sama-sama salah, pasti kamu jauh lebih kesal pada teman yang bersumpah seratus persen yakin dibanding teman yang jujur bilang masih ragu. Model klasifikasi butuh sistem hukuman yang menindak keras kepercayaan diri yang keliru.",
+      "extraTerms": [
+        {
+          "term": "binary cross-entropy",
+          "plain": "nama lain log loss untuk klasifikasi dua kelas yang mengukur selisih distribusi tebakan vs label asli"
+        },
+        {
+          "term": "peluang kelas nol (1 − p)",
+          "plain": "peluang yang diberikan model untuk kelas y = 0 karena total peluang dua kelas selalu sama dengan 1"
+        },
+        {
+          "term": "overconfident error",
+          "plain": "kesalahan fatal ketika model memberi peluang sangat kecil pada jawaban benar sehingga −ln(p) meledak"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 4,
+          "note": "Bandingkan lompatannya: turun dari p = 0,9 ke 0,25 hanya menambah loss 1,28, tetapi dari 0,1 ke 0,01 melonjak 2,3 poin lagi—semakin dekat 0 hukumannya makin curam!"
+        },
+        {
+          "stepIndex": 5,
+          "note": "Aturan tunggal anti-tertukar: selalu masukkan peluang yang ditebak model bagi JAWABAN YANG BENAR ke dalam −ln(...), jadi p untuk y = 1 dan (1 − p) untuk y = 0."
+        }
+      ],
+      "quickRecap": [
+        "Binary Cross-Entropy: L = −[y·ln(p) + (1 − y)·ln(1 − p)]; proper scoring rule yang mendorong estimasi probabilitas terkalibrasi.",
+        "Hukuman asimetris menuju tak hingga saat yakin tapi salah memberi gradien kuat untuk mengoreksi bobot model.",
+        "Jebakan: lupa memakai (1 − p) saat y = 0, atau gagal melakukan clipping p ∈ [ε, 1 − ε] sehingga ln(0) memicu NaN."
+      ]
+    },
+    {
+      "chunkId": "t8c5",
+      "intuitionBridge": "Di prakiraan cuaca, peluang hujan tujuh puluh lima persen juga bisa diucapkan sebagai tiga banding satu: tiga kali lebih mungkin hujan daripada cerah. Mengenal bahasa rasio ini membuat angka bobot di regresi logistik langsung bisa dibaca maknanya.",
+      "extraTerms": [
+        {
+          "term": "log-odds",
+          "plain": "nilai ln(odds), yakni skala linear tempat koefisien regresi logistik bertambah secara langsung"
+        },
+        {
+          "term": "odds ratio (e^b)",
+          "plain": "faktor pengali terhadap odds setiap kali sebuah fitur naik 1 satuan sementara fitur lain tetap"
+        },
+        {
+          "term": "fitur lain tetap",
+          "plain": "syarat penting saat menafsirkan koefisien satu fitur agar efeknya tidak tercampur perubahan fitur lain"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Baca odds = 3 sebagai '3 berbanding 1': dari 4 kejadian, rata-rata 3 terjadi dan 1 tidak. Karena itu rumus baliknya p = 3 ÷ (1 + 3) = 0,75."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Bedakan efeknya: di regresi linear b MENAMBAH y, sedangkan di logistik e^b MENGALIKAN odds! Saat b = 0, e^0 = 1 sehingga fitur tidak mengubah peluang."
+        }
+      ],
+      "quickRecap": [
+        "Linear: x naik 1 → y naik +b; Logistik: x naik 1 → log-odds naik +b, sehingga odds dikali faktor e^b (odds ratio).",
+        "Konversi dua arah: odds = p ÷ (1 − p) dan p = odds ÷ (1 + odds); b = 0 berarti e^0 = 1 (fitur netral).",
+        "Jebakan: membaca koefisien logistik sebagai tambahan peluang langsung, atau membandingkan koefisien fitur yang belum distandarkan."
+      ]
+    },
+    {
+      "chunkId": "t8c5b",
+      "intuitionBridge": "Bayangkan tiga juri memberi nilai mentah berbeda untuk tiga finalis lomba, lalu panitia ingin mengubahnya menjadi porsi suara yang tepat berjumlah seratus persen. Jika satu finalis makin dominan, porsi dua finalis lainnya otomatis ikut menyusut.",
+      "extraTerms": [
+        {
+          "term": "kelas saling eksklusif",
+          "plain": "kondisi saat satu contoh hanya boleh memilih tepat satu label benar dari beberapa kelas sekaligus"
+        },
+        {
+          "term": "normalisasi (÷ Σ e^(z_j))",
+          "plain": "membagi bobot eksponensial tiap kelas dengan jumlah seluruh kelas agar total peluang selalu tepat 1"
+        },
+        {
+          "term": "klasifikasi multi-kelas",
+          "plain": "tugas menebak satu dari tiga atau lebih pilihan kategori yang bersaing memperebutkan 100% peluang"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Mengapa logit tidak langsung dibagi totalnya? Karena logit bisa negatif, sedangkan e^z menjamin seluruh bobot positif sekaligus mempertegas selisih pemenang."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Walau rumus −ln(p_benar) hanya menyebut kelas benar, kelas salah tetap terkoreksi karena mendorong p_benar naik otomatis menekan peluang kelas lain."
+        }
+      ],
+      "quickRecap": [
+        "Softmax P(k) = e^(z_k) ÷ Σ e^(z_j) menghasilkan distribusi valid (> 0, berjumlah 1); loss Categorical Cross-Entropy = −ln(p_benar).",
+        "Dipakai pada lapisan akhir klasifikasi multi-kelas, pemilihan token LLM, serta bobot skor attention Transformer.",
+        "Jebakan: memakai Sigmoid terpisah pada kelas saling eksklusif (total ≠ 1), atau lupa trik stabilitas numerik z − max(z) sebelum exp."
+      ]
+    },
+    {
+      "chunkId": "t9c1",
+      "intuitionBridge": "Saat penjaga gerbang memeriksa pengunjung, ada dua kesalahan yang akibatnya bertolak belakang: salah menuduh warga biasa sebagai penyusup, atau justru kecolongan membiarkan penyusup lolos. Tabel empat kotak memisahkan keduanya agar langsung terlihat.",
+      "extraTerms": [
+        {
+          "term": "confusion matrix",
+          "plain": "tabel 2×2 yang menyilangkan label kenyataan (baris) melawan label tebakan model (kolom)"
+        },
+        {
+          "term": "salah tuduh (FP)",
+          "plain": "alarm palsu atau kesalahan tipe I ketika contoh negatif keliru ditebak sebagai positif"
+        },
+        {
+          "term": "kecolongan (FN)",
+          "plain": "bahaya terlewat atau kesalahan tipe II ketika contoh positif asli gagal terdeteksi oleh model"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Trik anti-tertukar: huruf KEDUA (P/N) adalah tebakan model, huruf PERTAMA (T/F) berarti benar atau salah. Jadi FN berarti 'ditebak Negatif, tapi salah (False)'."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Diagonal utama (TP + TN = 85) adalah seluruh tebakan benar, sedangkan diagonal lainnya (FP + FN = 15) adalah total kesalahan model."
+        }
+      ],
+      "quickRecap": [
+        "Tabel 2×2 memetakan (Aktual × Prediksi) menjadi TP, FN, FP, TN dengan total N; huruf ke-2 = prediksi, huruf ke-1 = kebenaran.",
+        "Menjadi sumber tunggal perhitungan akurasi, precision, recall, F1, TPR, dan FPR pada satu ambang tertentu.",
+        "Jebakan: tertukar FP vs FN, atau keliru orientasi baris/kolom (di scikit-learn: baris = aktual, kolom = prediksi)."
+      ]
+    },
+    {
+      "chunkId": "t9c2",
+      "intuitionBridge": "Bayangkan jaring nelayan untuk menangkap ikan langka: jaring super lebar menangkap hampir semua ikan tetapi banyak sampah ikut terbawa, sedangkan jaring super ketat bebas sampah tetapi banyak ikan lolos. Dua ukuran ini menangkap tarik-ulur persis tersebut.",
+      "extraTerms": [
+        {
+          "term": "tebakan positif (TP + FP)",
+          "plain": "seluruh kasus yang dipicu alarm model (tangkapan tepat ditambah alarm palsu), penyebut precision"
+        },
+        {
+          "term": "positif asli (TP + FN)",
+          "plain": "seluruh kasus yang memang benar-benar positif (tertangkap ditambah lolos), penyebut recall"
+        },
+        {
+          "term": "biaya kesalahan asimetris",
+          "plain": "kondisi dunia nyata saat dampak alarm palsu (FP) dan bahaya lolos (FN) tidak sama beratnya"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Tanya ke diri sendiri: 'Dari semua yang DITEBAK positif, berapa porsi yang benar?' Fokus pada tebakan positif membuat penyebutnya selalu TP + FP."
+        },
+        {
+          "stepIndex": 2,
+          "note": "Tanya ke diri sendiri: 'Dari semua yang ASLINYA positif, berapa porsi yang tertangkap?' Fokus pada kenyataan positif membuat penyebutnya selalu TP + FN."
+        }
+      ],
+      "quickRecap": [
+        "Precision = TP ÷ (TP + FP) (tekan alarm palsu FP); Recall = TP ÷ (TP + FN) (tekan bahaya lolos FN).",
+        "Prioritas ditentukan risiko domain: hapus spam/blokir akun → Precision; skrining medis/deteksi ancaman → Recall.",
+        "Jebakan: tertukar penyebut (TP + FP) vs (TP + FN), atau mengejar Recall 100% secara curang dengan menebak semua positif."
+      ]
+    },
+    {
+      "chunkId": "t9c2b",
+      "intuitionBridge": "Detektor logam di pintu masuk punya tombol pengatur kepekaan: bila diputar terlalu sensitif, hampir semua ancaman tertangkap tetapi koin receh pun terus memicu alarm. Menggeser batas keputusan menyelaraskan kepekaan model dengan biaya risiko nyata.",
+      "extraTerms": [
+        {
+          "term": "TPR (Recall)",
+          "plain": "True Positive Rate = TP ÷ (TP + FN), menjadi sumbu tegak pada kurva ROC"
+        },
+        {
+          "term": "FPR",
+          "plain": "False Positive Rate = FP ÷ (FP + TN), porsi contoh negatif yang salah dicap positif pada sumbu mendatar ROC"
+        },
+        {
+          "term": "kelas positif langka",
+          "plain": "dataset dengan prevalensi target sangat kecil (misal 1%) sehingga ribuan TN bisa membuat ROC tampak manis semu"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 0,
+          "note": "Menurunkan threshold ke 0,3 berarti skor serendah 30% sudah cukup memicu label positif—tangkapan (Recall) melonjak, namun alarm palsu ikut bertambah."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Karena FPR = FP ÷ (FP + TN), ribuan TN menenggelamkan lonjakan FP di kurva ROC. PR-AUC tidak memakai TN sama sekali sehingga jauh lebih jujur!"
+        }
+      ],
+      "quickRecap": [
+        "Threshold adalah tombol tukar-menukar: menurunkan threshold menaikkan Recall tetapi cenderung menurunkan Precision.",
+        "Gunakan ROC-AUC untuk kelas relatif seimbang, dan prioritaskan PR-AUC ketika kelas positif sangat langka (imbalanced ekstrem).",
+        "Jebakan: membiarkan threshold terkunci di 0,5 secara otomatis, atau menyetel threshold memakai set Test (wajib di Validation)."
+      ]
+    },
+    {
+      "chunkId": "t9c3",
+      "intuitionBridge": "Jika sembilan puluh sembilan dari seratus penumpang tidak membawa barang terlarang, petugas keamanan pemalas yang selalu bilang aman tanpa memeriksa tetap benar sembilan puluh sembilan persen waktu—meski ia gagal total menjalankan tugas utamanya.",
+      "extraTerms": [
+        {
+          "term": "data tidak seimbang",
+          "plain": "dataset ketika satu kelas jauh mendominasi (misal 98% vs 2%) sehingga akurasi mudah menipu"
+        },
+        {
+          "term": "rata-rata harmonik",
+          "plain": "cara merata-ratakan 2·P·R ÷ (P + R) yang langsung terseret rendah jika salah satu angkanya kecil"
+        },
+        {
+          "term": "baseline malas",
+          "plain": "model bodoh yang selalu menebak kelas terbanyak, berguna sebagai batas bawah pembanding akurasi"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 4,
+          "note": "Perhatikan perkalian P·R di pembilang: begitu P atau R bernilai 0, hasil kalinya langsung 0 sehingga F1 jatuh ke 0—tidak bisa disamarkan seperti rata-rata biasa!"
+        },
+        {
+          "stepIndex": 5,
+          "note": "Bandingkan dengan rata-rata biasa: (0,75 + 0,6) ÷ 2 = 0,675, sedangkan F1 ≈ 0,67. F1 selalu ditarik ke nilai yang lebih rendah agar model wajib seimbang."
+        }
+      ],
+      "quickRecap": [
+        "Akurasi = (TP + TN) ÷ total menipu pada data imbalanced; F1 = 2·P·R ÷ (P + R) menghukum ketimpangan ekstrem antara P dan R.",
+        "Bila biaya Recall dan Precision tidak setara, perluas menjadi F_beta (beta > 1 utamakan Recall; beta < 1 utamakan Precision).",
+        "Jebakan: merasa puas pada akurasi 98% tanpa mengecek baseline mayoritas, recall kelas minoritas, dan skor F1."
+      ]
+    },
+    {
+      "chunkId": "t9c4",
+      "intuitionBridge": "Menilai kepandaian seorang murid hanya dari satu kuis acak bisa meleset bila kebetulan yang keluar cuma bab favoritnya. Menguji lewat beberapa paket soal bergiliran lalu merata-ratakan hasilnya memberi gambaran kemampuan yang jauh lebih adil dan mantap.",
+      "extraTerms": [
+        {
+          "term": "k-fold cross-validation",
+          "plain": "membagi data latih menjadi k lipatan sama besar lalu memutar tiap lipatan sekali sebagai validasi"
+        },
+        {
+          "term": "stabilitas evaluasi",
+          "plain": "tingkat konsistensi skor lintas putaran agar keputusan memilih model tidak bergantung satu split beruntung"
+        },
+        {
+          "term": "Stratified K-Fold",
+          "plain": "varian k-fold untuk klasifikasi yang menjaga proporsi kelas tetap seragam di setiap lipatan"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Di tiap putaran, model benar-benar dilatih ulang dari nol pada 4 lipatan (80 data) lalu dinilai pada 1 lipatan (20 data) yang belum disentuhnya."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Cross-validation hanya memutar data Train+Val! Preprocessing seperti StandardScaler juga wajib di-fit ulang di dalam tiap lipatan via Pipeline."
+        }
+      ],
+      "quickRecap": [
+        "k-fold CV (umum k = 5 atau 10) melatih k model terpisah dan melaporkan rata-rata serta sebaran skor validasi lintas fold.",
+        "Pasangkan dengan Pipeline agar bebas data leakage; pakai StratifiedKFold untuk klasifikasi dan TimeSeriesSplit untuk deret waktu.",
+        "Jebakan: memasukkan set Test ke dalam cross-validation, atau melakukan scaling/seleksi fitur di luar loop CV."
+      ]
+    },
+    {
+      "chunkId": "t9c5",
+      "intuitionBridge": "Ada dua tipe siswa yang gagal ujian: yang pertama kurang belajar sehingga soal latihan pun tidak bisa, sedangkan yang kedua cuma menghafal posisi jawaban buku latihan kata demi kata sehingga langsung gugup saat soalnya sedikit diubah.",
+      "extraTerms": [
+        {
+          "term": "bias tinggi",
+          "plain": "kesalahan karena model terlalu kaku atau sederhana menangkap pola data (gejala underfitting)"
+        },
+        {
+          "term": "kompleksitas model",
+          "plain": "tingkat kelenturan model (seperti derajat kurva atau kedalaman pohon) untuk mengikuti lekukan data"
+        },
+        {
+          "term": "generalisasi",
+          "plain": "kemampuan model mempertahankan kinerja bagus pada data baru di luar data latih"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Ciri underfitting bukan sekadar nilai kecil, melainkan skor latih (66%) dan validasi (64%) sama-sama rendah dengan celah rapat—model belum cukup lentur."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Waspadai bentuk gunting yang menganga: skor latih naik terus ke 98% sementara skor validasi berbelok turun ke 62%—tanda pasti menghafal noise."
+        }
+      ],
+      "quickRecap": [
+        "Underfitting (bias tinggi): skor Train & Val sama-sama rendah; Overfitting (varians tinggi): Train tinggi sementara Val turun melebar.",
+        "Obat underfit: tambah kapasitas/fitur; obat overfit: tambah data, sederhanakan model, Early Stopping, atau regularisasi L1/L2.",
+        "Jebakan: memilih model paling kompleks semata-mata karena skor Train tertinggi tanpa memantau puncak kurva Validation."
+      ]
+    },
+    {
+      "chunkId": "t9c5b",
+      "intuitionBridge": "Jika koki terlalu berlebihan mencampur dua puluh bumbu aneh sekaligus, masakannya justru rusak dan tak stabil. Memasang aturan biaya tambahan bagi setiap bumbu berlebih memaksa resep tetap sederhana dan hanya menyisakan bahan yang sungguh penting.",
+      "extraTerms": [
+        {
+          "term": "kekuatan penalti (λ)",
+          "plain": "angka pengatur seberapa berat pajak bobot; λ = 0 tanpa regularisasi, λ terlalu besar memicu underfitting"
+        },
+        {
+          "term": "nilai mutlak (|w|)",
+          "plain": "besar angka bobot tanpa tanda plus/minus; penalti tajamnya di nol membuat L1 mampu mematikan bobot noise"
+        },
+        {
+          "term": "seleksi fitur otomatis",
+          "plain": "kemampuan L1 (Lasso) menolkan bobot fitur tak berguna sehingga hanya fitur bermakna yang tersisa"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Dengan Total Loss = Loss Data + λ·Penalti, model kini ditarik dua arah: memperkecil galat prediksi sekaligus menjaga bobot tetap ramping agar pajak murah."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Mengapa L1 bisa tepat 0 sedangkan L2 hanya mengecil halus? Karena kuadrat angka kecil (0,1² = 0,01) melemah drastis, sementara |w| tetap menarik kuat ke 0."
+        }
+      ],
+      "quickRecap": [
+        "Total Loss = Loss Data + λ·Penalti; L1 (λ·Σ|w|) mendorong bobot sparse (= 0, seleksi fitur), L2 (λ·Σw²) menyusutkan bobot halus.",
+        "Early Stopping berfungsi sebagai regularisasi implisit dalam pelatihan iteratif dengan menyimpan checkpoint loss validasi terbaik.",
+        "Jebakan: lupa menstandarkan fitur sebelum L1/L2 (pajak bobot tidak adil antar skala), atau memasang λ terlalu besar hingga underfit."
+      ]
+    },
+    {
+      "chunkId": "t9c6",
+      "intuitionBridge": "Sebelum menentukan nilai batas kelulusan ujian, kita bisa menguji ketajaman penguji lewat satu pertanyaan mudah: jika kamu memilih acak satu peserta ahli dan satu pemula, seberapa sering si ahli meraih nilai lebih tinggi dibanding si pemula?",
+      "extraTerms": [
+        {
+          "term": "pasangan tandingan",
+          "plain": "seluruh kombinasi 1 contoh positif melawan 1 contoh negatif (jumlah positif × jumlah negatif pasangan)"
+        },
+        {
+          "term": "urutan skor (ranking)",
+          "plain": "kualitas pengurutan skor peluang dari tertinggi ke terendah tanpa bergantung satu angka ambang"
+        },
+        {
+          "term": "tebakan acak (0,5)",
+          "plain": "nilai AUC setara lempar koin yang menunjukkan model gagal membedakan kelas positif dari negatif"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Tafsir duel pasangan ini cara termudah memahami AUC tanpa integral kurva: cukup hitung berapa pecahan duel saat skor positif menang atas skor negatif!"
+        },
+        {
+          "stepIndex": 4,
+          "note": "Jika suatu pasangan nilainya persis seri, pasangan itu dihitung setengah benar (0,5). Skor 8 ÷ 9 ≈ 0,89 berarti urutan peluang model sudah sangat tajam."
+        }
+      ],
+      "quickRecap": [
+        "AUC = P(skor positif acak > skor negatif acak): 0,5 = acak, 1,0 = pemisahan sempurna, < 0,5 = prediksi terbalik.",
+        "Bebas threshold dan invarian terhadap transformasi monotonik skor karena hanya menilai kualitas ranking relatif.",
+        "Jebakan: menyamakan AUC dengan akurasi di ambang 0,5, atau mengira AUC tinggi otomatis berarti peluang terkalibrasi baik."
+      ]
+    },
+    {
+      "chunkId": "t9c7",
+      "intuitionBridge": "Saat kurir melaporkan ketepatan pengiriman, apakah lebih adil memakai rata-rata menit meleset biasa atau menghukum ekstra keras satu paket yang telat berjam-jam? Pilihan meteran galat menentukan kesalahan mana yang paling ingin kita tekan.",
+      "extraTerms": [
+        {
+          "term": "rata-rata target (ȳ)",
+          "plain": "dibaca 'y bar', yakni nilai rata-rata seluruh target asli yang menjadi tebakan baseline malas pada R²"
+        },
+        {
+          "term": "nilai mutlak (|y − ŷ|)",
+          "plain": "jarak meleset yang selalu dibuat positif tanpa mengkuadratkannya, dasar perhitungan MAE"
+        },
+        {
+          "term": "akar kuadrat (√)",
+          "plain": "operasi kebalikan kuadrat pada RMSE = √MSE agar satuan galat kembali sama dengan satuan target asli"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Lihat dampak satu outlier 9: begitu dikuadratkan jadi 81, RMSE melesat ke 4,58 jauh di atas MAE (3,0). Pakai MAE jika outlier tidak boleh mendominasi."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Pada rumus R² = 1 − (Σ(y − ŷ)² ÷ Σ(y − ȳ)²), jika galat model lebih parah dari sekadar menebak rata-rata ȳ, pecahannya > 1 sehingga R² menjadi negatif!"
+        }
+      ],
+      "quickRecap": [
+        "MAE = rata-rata |y − ŷ| (tahan outlier); RMSE = √MSE (satuan asli target, hukum galat besar lebih berat).",
+        "R² = 1 − (Σ(y − ŷ)² ÷ Σ(y − ȳ)²) menilai keunggulan atas baseline rata-rata ȳ (1 = sempurna, 0 = setara ȳ, < 0 = lebih buruk).",
+        "Jebakan: mengira R² mustahil negatif di data uji, atau memakai MSE mentah saat menyajikan laporan karena satuannya kuadrat."
+      ]
+    },
+    {
+      "chunkId": "t10c1",
+      "intuitionBridge": "Bayangkan permainan tebak tokoh memakai pertanyaan ya atau tidak: pertanyaan terbaik adalah yang paling rapi memisahkan keranjang campur aduk menjadi kotak-kotak seragam. Kita butuh skor ketidakmurnian agar pohon bisa menilai kotak mana yang paling bersih.",
+      "extraTerms": [
+        {
+          "term": "proporsi kelas (pₖ)",
+          "plain": "pecahan atau peluang kelas ke-k di dalam satu node (misalnya 7 merah dari 10 bola berarti p = 0,7)"
+        },
+        {
+          "term": "node daun (leaf)",
+          "plain": "ujung bawah pohon keputusan tempat data berhenti dibelah dan tebakan kelas akhir ditentukan"
+        },
+        {
+          "term": "kuadrat peluang (Σ pₖ²)",
+          "plain": "jumlah kuadrat proporsi setiap kelas di dalam node yang kemudian dikurangkan dari angka 1"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 1,
+          "note": "Intuisi Gini = 1 − Σ pₖ²: itulah peluang salah menebak bila kamu mengambil satu bola acak lalu menebaknya mengikuti proporsi warna di kotak itu."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Ingat arahnya: Gini = 0 adalah kondisi ideal (murni satu kelas), sedangkan Gini = 0,5 untuk 2 kelas adalah kondisi paling bercampur rata."
+        }
+      ],
+      "quickRecap": [
+        "Gini = 1 − Σ pₖ² berada di rentang [0, 1 − 1/C] (0 = murni sempurna; 0,5 = paling tak murni untuk 2 kelas).",
+        "Kriteria default algoritma CART (DecisionTreeClassifier scikit-learn); lebih ringan dari Entropi karena tanpa logaritma.",
+        "Jebakan: lupa mengurangkan dari 1 (melaporkan Σ pₖ²), atau mengira batas atas Gini tetap 0,5 saat jumlah kelas > 2."
+      ]
+    },
+    {
+      "chunkId": "t10c1b",
+      "intuitionBridge": "Jika sebuah kotak hanya berisi permen cokelat, kamu butuh nol pertanyaan untuk menebak rasanya saat mengambil acak. Jika isinya separuh cokelat dan separuh stroberi, rasa penasarannya paling tinggi—itulah gagasan mengukur keruwetan dalam satuan pertanyaan ya-tidak.",
+      "extraTerms": [
+        {
+          "term": "log₂(pₖ)",
+          "plain": "logaritma berbasis 2 yang mengubah peluang kelas menjadi satuan bit ketidakpastian (log₂(0,5) = −1)"
+        },
+        {
+          "term": "induk vs anak",
+          "plain": "node sebelum dibelah (induk) dibandingkan terhadap node-node hasil belahan di bawahnya (anak)"
+        },
+        {
+          "term": "entropi berbobot",
+          "plain": "rata-rata entropi seluruh peti anak yang dikalikan porsi jumlah data tiap peti terhadap induknya"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Kenapa ada tanda minus di depan −Σ pₖ·log₂(pₖ)? Karena p ≤ 1 membuat log₂(p) bernilai negatif; tanda minus membaliknya jadi skor keruwetan positif."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Jangan tertukar arah optimasinya: Entropi dicari yang TERKECIL (0 bit = murni), sedangkan Information Gain (H_induk − H_anak) dicari yang TERBESAR!"
+        }
+      ],
+      "quickRecap": [
+        "Entropi H = −Σ pₖ·log₂(pₖ) (bit; 2 kelas ∈ [0, 1]); Information Gain = H_induk − H_anak_berbobot dimaksimalkan saat memilih split.",
+        "Hasil pohon berbasis Entropi dan Gini umumnya sangat mirip, namun Entropi sedikit lebih peka pada perubahan proporsi multi-kelas.",
+        "Jebakan: memilih Information Gain terkecil (terbalik dengan Gini), atau gagal memperlakukan 0·log₂(0) = 0."
+      ]
+    },
+    {
+      "chunkId": "t10c2",
+      "intuitionBridge": "Bayangkan kamu membagi sepuluh bola ke dua kotak: kotak kecil berisi satu bola sudah seragam rapi, sedangkan kotak besar berisi sembilan bola masih berantakan. Menilai hasil belahan tentu harus memberi bobot jauh lebih besar pada kotak yang isinya banyak.",
+      "extraTerms": [
+        {
+          "term": "porsi cabang (n_kiri ÷ n)",
+          "plain": "pecahan jumlah data yang masuk ke satu peti anak dibanding total seluruh data di peti induk"
+        },
+        {
+          "term": "max_depth",
+          "plain": "hyperparameter pembatas tingkat kedalaman pohon agar cabang tidak terus membelah hingga menghafal noise"
+        },
+        {
+          "term": "belahan greedy",
+          "plain": "cara pohon menguji seluruh fitur dan ambang di satu node lalu memilih penurunan Gini terbesar seketika"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Jangan asal merata-ratakan (0 + 0,28) ÷ 2 = 0,14! Karena peti kanan menampung 60% bola (6/10) dan peti kiri hanya 40% (4/10), Gini kanan lebih berat pengaruhnya."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Tanpa batas max_depth atau min_samples_leaf, pohon akan terus membelah hingga tiap daun berisi 1 baris data (Gini latih = 0, tetapi skor validasi jatuh)."
+        }
+      ],
+      "quickRecap": [
+        "Gini berbobot = (n_kiri ÷ n)·Gini_kiri + (n_kanan ÷ n)·Gini_kanan; pohon greedy memilih belahan dengan nilai terkecil.",
+        "Cegah overfitting pohon tunggal memakai max_depth, min_samples_leaf, min_samples_split, atau cost-complexity pruning.",
+        "Jebakan: memakai rata-rata tak berbobot pada Gini anak, atau membiarkan pohon tumbuh tanpa batas kedalaman."
+      ]
+    },
+    {
+      "chunkId": "t10c3",
+      "intuitionBridge": "Meminta pertimbangan dari satu orang ahli saja rawan meleset karena sudut pandang pribadi. Jauh lebih ampuh memakai salah satu dari dua kerja tim: mengumpulkan suara banyak juri bebas sekaligus, atau bekerja estafet saling menambal kekeliruan rekan sebelumnya.",
+      "extraTerms": [
+        {
+          "term": "bagging (Random Forest)",
+          "plain": "ensemble paralel yang melatih banyak pohon independen lewat sampel bootstrap + acak fitur lalu voting/rata-rata"
+        },
+        {
+          "term": "Gradient Boosting",
+          "plain": "ensemble berurutan di mana tiap pohon baru khusus dilatih untuk memperbaiki sisa kesalahan pohon sebelumnya"
+        },
+        {
+          "term": "sisa kesalahan (residual)",
+          "plain": "selisih target asli dikurangi prediksi gabungan sementara yang menjadi sasaran tambalan pohon berikutnya"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 0,
+          "note": "Selain mengacak baris (bootstrap), Random Forest juga mengacak sebagian fitur di tiap belahan—keragaman inilah yang membuat kekeliruan acak saling meniadakan."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Di Gradient Boosting, Pohon 2 TIDAK menebak 10 dari awal, melainkan khusus menebak sisa selisih (+3) agar saat dijumlahkan dengan Pohon 1 hasilnya makin dekat."
+        }
+      ],
+      "quickRecap": [
+        "Random Forest (bagging paralel): menurunkan varians dengan voting pohon independen; Gradient Boosting (estafet sekuensial): menurunkan bias lewat tambalan residual.",
+        "Gradient Boosting (XGBoost/LightGBM/CatBoost) dominan di data tabular, tetapi butuh penyetelan learning_rate, kedalaman, dan early stopping.",
+        "Jebakan: menyamakan alur paralel vs berurutan, atau mengira menambah pohon di boosting bebas overfitting seperti Random Forest."
+      ]
+    },
+    {
+      "chunkId": "t10c4",
+      "intuitionBridge": "Kalau kamu baru pindah ke perumahan asing dan ingin menebak apakah lingkungan itu ramai atau tenang, cara tercepat adalah menengok beberapa rumah terdekat di sekitarmu. Bertanya ke satu rumah saja bisa menipu, sedangkan bertanya ke seluruh kota terlalu kabur.",
+      "extraTerms": [
+        {
+          "term": "jarak ruang fitur",
+          "plain": "ukuran kedekatan antar dua data (umumnya jarak Euclidean garis lurus) yang menentukan siapa tetangga terdekat"
+        },
+        {
+          "term": "hyperparameter k",
+          "plain": "jumlah tetangga terdekat yang ikut memberi suara; sering dipilih ganjil di 2 kelas agar tidak seri"
+        },
+        {
+          "term": "voting mayoritas",
+          "plain": "cara k-NN memutuskan kelas prediksi dengan memilih label yang paling sering muncul di antara k tetangga"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Perhatikan bagaimana mengganti satu angka k (dari 3 ke 5) langsung membalik prediksi dari A ke B! Karena itu k wajib disetel di data Validation."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Tanpa standarisasi fitur, satu kolom berskala besar (seperti gaji) akan menguasai rumus jarak sendirian dan menenggelamkan semua fitur berskala kecil."
+        }
+      ],
+      "quickRecap": [
+        "Alur k-NN: standarisasi fitur → hitung jarak ke data latih → voting mayoritas (atau rata-rata) dari k tetangga terdekat.",
+        "k terlalu kecil (misal k = 1) memicu varians tinggi/overfit; k terlalu besar memicu batas kabur/underfit.",
+        "Jebakan: lupa scaling fitur sebelum k-NN, atau memakainya pada data berdimensi sangat tinggi (curse of dimensionality) dan jutaan baris."
+      ]
+    },
+    {
+      "chunkId": "t10c4b",
+      "intuitionBridge": "Jika kamu menggambar garis pemisah antara dua deretan rumah yang berseberangan, garis yang terlalu mepet tembok salah satu kubu gampang salah saat rumah baru berdiri. Batas terbaik justru membelah tepat di tengah jalan paling lebar agar ruang amannya maksimal.",
+      "extraTerms": [
+        {
+          "term": "hyperplane",
+          "plain": "batas datar pemisah antar kelas (berupa garis lurus di 2D atau bidang datar di dimensi lebih tinggi)"
+        },
+        {
+          "term": "parameter C",
+          "plain": "pengatur ketegasan batas SVM: C besar menghukum salah sangat keras (margin sempit), C kecil memberi margin lebih lebar"
+        },
+        {
+          "term": "kernel RBF",
+          "plain": "fungsi kernel populer yang memungkinkan SVM membentuk batas melengkung atau melingkar tanpa fitur manual"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 3,
+          "note": "Bayangkan support vectors sebagai tiang pagar jalan tol: selama titik paling pinggir tidak berubah, memindahkan titik jauh di belakang tak menggeser garis SVM."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Anggap C sebagai besaran denda salah kubu: denda C terlalu besar memaksa garis meliuk sempit mengejar satu outlier hingga berisiko overfitting."
+        }
+      ],
+      "quickRecap": [
+        "SVM memaksimalkan lebar margin yang hanya ditopang support vectors; parameter C menyeimbangkan lebar margin melawan toleransi pelanggaran.",
+        "Trik kernel (RBF, polinomial) memetakan data secara implisit ke dimensi lebih tinggi untuk memisahkan pola non-linear.",
+        "Jebakan: menjalankan SVM tanpa StandardScaler (mendistorsi margin & kernel), atau melatih kernel SVM pada dataset sangat masif."
+      ]
+    },
+    {
+      "chunkId": "t11c1",
+      "intuitionBridge": "Bayangkan kamu menancapkan dua bendera posko acak di lapangan penuh tenda kemah: tiap tenda bergabung ke bendera terdekat, lalu tiap bendera digeser ke titik tengah kelompok tendanya. Ulangi tarian dua langkah ini sampai tak ada tenda yang pindah kubu.",
+      "extraTerms": [
+        {
+          "term": "unsupervised learning",
+          "plain": "pembelajaran mesin tanpa label jawaban untuk menemukan pengelompokan alami di dalam data"
+        },
+        {
+          "term": "iterasi konvergen",
+          "plain": "kondisi stabil saat tidak ada lagi titik yang berpindah klaster dan posisi centroid berhenti berubah"
+        },
+        {
+          "term": "assignment klaster",
+          "plain": "langkah pertama di tiap putaran k-means untuk memasangkan setiap titik ke centroid terdekat"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Kata 'means' pada k-means merujuk tepat pada langkah ini: (1 + 2 + 3) ÷ 3 = 2 dan (10 + 11 + 12) ÷ 3 = 11. Centroid selalu bergeser ke rata-rata anggotanya."
+        },
+        {
+          "stepIndex": 3,
+          "note": "Pada dataset nyata, k-means butuh banyak putaran hingga stabil, dan posisi awal acak dapat memengaruhi hasil—sebab itu dipakai k-means++ dan beberapa ulangan."
+        }
+      ],
+      "quickRecap": [
+        "Tarian 2 langkah k-means: (1) pasangkan titik ke centroid terdekat, (2) geser centroid ke rata-rata anggota; ulang hingga stabil.",
+        "Gunakan inisialisasi k-means++ dan beberapa restart (n_init) agar terhindar dari minimum lokal yang buruk.",
+        "Jebakan: berhenti setelah 1 iterasi, lupa standarisasi fitur sebelum menghitung jarak, atau mengira centroid selalu titik data asli."
+      ]
+    },
+    {
+      "chunkId": "t11c2",
+      "intuitionBridge": "Jika kamu memasang satu tiang lampu di taman luas, banyak sudut masih gelap; tambah jadi dua atau tiga tiang, taman langsung terang; tetapi memasang seratus tiang sudah mubazir. Kita mencari titik tekuk ketika tambahan kelompok tak lagi banyak membantu.",
+      "extraTerms": [
+        {
+          "term": "metode siku (elbow)",
+          "plain": "cara memilih jumlah klaster k tepat pada titik tekuk saat laju penurunan inertia mulai melandai"
+        },
+        {
+          "term": "klaster semu",
+          "plain": "pengelompokan paksa yang tetap dihasilkan k-means walaupun data aslinya tersebar acak tanpa kelompok nyata"
+        },
+        {
+          "term": "asumsi bentuk bulat",
+          "plain": "keterbatasan k-means yang bekerja baik pada gumpalan bulat setara, namun gagal pada pola cincin atau sabit"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Jangan terpaku pada angka inertia terkecil! Fokus pada BESAR SELISIH penurunannya: turun tajam 70 (k=1→2) lalu mendadak cuma turun 5 menandai siku jelas di k = 2."
+        },
+        {
+          "stepIndex": 4,
+          "note": "Karena clustering tidak punya kunci jawaban seperti klasifikasi, selalu kombinasikan metode siku dengan Silhouette Score dan pemeriksaan makna domain."
+        }
+      ],
+      "quickRecap": [
+        "Inertia = Σ jarak² titik ke centroid selalu turun monoton saat k bertambah (0 saat k = n); pilih k di titik siku (elbow).",
+        "k-means mengasumsikan klaster bulat dan peka skala; untuk bentuk non-bulat atau banyak outlier pertimbangkan DBSCAN.",
+        "Jebakan: memilih k terbesar karena inertia paling kecil, atau langsung memercayai klaster semu pada data seragam acak."
+      ]
+    },
+    {
+      "chunkId": "t11c3",
+      "intuitionBridge": "Saat kamu memotret seekor kuda dari arah depan persis, panjang badannya tersembunyi sehingga tampak seperti kotak sempit; memotret dari samping langsung menampakkan siluet utuhnya. Begitulah cara merangkum banyak kolom fitur ke sedikit sudut pandang paling kaya informasi.",
+      "extraTerms": [
+        {
+          "term": "komponen utama (PC)",
+          "plain": "sumbu baru saling tegak lurus hasil gabungan fitur asli, diurutkan dari penangkap variasi terbesar ke terkecil"
+        },
+        {
+          "term": "proporsi variasi (λᵢ ÷ Σλ)",
+          "plain": "bagian informasi total dataset yang berhasil dipertahankan oleh satu komponen utama PCA"
+        },
+        {
+          "term": "reduksi dimensi",
+          "plain": "memadatkan banyak kolom fitur menjadi lebih sedikit komponen agar ringan, bebas noise, dan mudah divisualisasi"
+        }
+      ],
+      "stepNotes": [
+        {
+          "stepIndex": 2,
+          "note": "Cara memakai λᵢ ÷ Σλ: jumlahkan dulu seluruh eigenvalue (8 + 1,5 + 0,5 = 10) sebagai total 100% variasi, lalu bagi tiap eigenvalue dengan total tersebut."
+        },
+        {
+          "stepIndex": 5,
+          "note": "Karena PCA mencari arah dengan varians terbesar, satu fitur berskala jutaan akan menyedot hampir seluruh komponen 1 jika tidak distandarisasi dulu!"
+        }
+      ],
+      "quickRecap": [
+        "PCA memproyeksikan data terstandar ke sumbu ortogonal bervarians terbesar; variasi dijelaskan komponen i = λᵢ ÷ Σλ.",
+        "Efektif untuk kompresi fitur, visualisasi 2D/3D, dan mengatasi multikolinearitas, tetapi bersifat unsupervised (mengabaikan label y).",
+        "Jebakan: menjalankan PCA tanpa StandardScaler, mem-fit PCA sebelum split data (leakage), atau mengira PC mudah ditafsirkan seperti fitur mentah."
+      ]
+    }
+  ]
+}

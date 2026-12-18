@@ -1,13 +1,17 @@
-//! Lesson engine — port `src/game/lessonEngine.ts` v2.
+//! Lesson engine — paritas penuh `src/game/lessonEngine.ts` v2.1.0.
 //!
-//! Pelajaran bertahap (chunk), latihan 4 jenis, tokenizer glosarium, dan
-//! penjadwal review terjadwal ("Ulasan Harian"). Data chunk berasal dari
-//! `dungeon-data` (JSON v2 apa adanya); engine di sini murni.
+//! Pelajaran bertahap (166 chunk Lantai 1–6 + Ekspansi Lantai 7 DLC), latihan
+//! 9 format, tokenizer glosarium, penjadwal review terjadwal ("Ulasan Harian"
+//! 206 kartu Leitner + gamifikasi XP & Ramuan Ingatan), serta snapshot
+//! 3 Daily Micro-Quests.
 
 use crate::dates;
 use crate::rng::Rng;
-use dungeon_data::lessons::{LessonChunk, LessonTerm, MatchPair};
+use crate::spellbook::{get_active_relic_effects, get_avatar_perk};
+use crate::state::{DailyQuestId, GameState};
 pub use dungeon_data::lessons::LessonReviewItem;
+use dungeon_data::lessons::{LessonChunk, LessonTerm, MatchPair};
+use dungeon_data::roadmap::normalize_tower_quest_id;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -62,9 +66,8 @@ pub struct EnrichedReviewItem {
     pub due: String,
 }
 
-/// Katalog chunk yang digabung dari semua file pelajaran — cerminan peta
-/// `CHUNKS_BY_TOPIC_ID` / `CHUNKS_BY_QUEST_ID` / `CHUNKS_BY_ID` /
-/// `REVIEW_ITEMS_BY_ID` di v2 (dibangun sekali saat modul dimuat).
+/// Katalog chunk yang digabung dari semua file pelajaran (Lantai 1–6 inti +
+/// Lantai 7 DLC: 166 chunk, 206 kartu review Leitner) — dibangun sekali.
 pub struct LessonCatalog {
     pub chunks_by_topic: BTreeMap<u32, Vec<&'static LessonChunk>>,
     pub chunks_by_quest: BTreeMap<String, Vec<&'static LessonChunk>>,
@@ -79,7 +82,7 @@ fn build_catalog() -> LessonCatalog {
         chunks_by_id: BTreeMap::new(),
         review_items_by_id: BTreeMap::new(),
     };
-    for file in dungeon_data::lessons::all_lesson_files() {
+    for file in dungeon_data::lessons::all_lesson_files_with_dlc() {
         for t in &file.topics {
             let entry = catalog.chunks_by_topic.entry(t.topic_id).or_default();
             for chunk in &t.chunks {
@@ -129,12 +132,12 @@ fn build_catalog() -> LessonCatalog {
 
 static CATALOG: OnceLock<LessonCatalog> = OnceLock::new();
 
-/// Katalog chunk global (dibangun sekali).
+/// Katalog chunk global (dibangun sekali, 166 chunk & 206 kartu Leitner).
 pub fn catalog() -> &'static LessonCatalog {
     CATALOG.get_or_init(build_catalog)
 }
 
-/// Mengurai id topik numerik: menerima angka, `"12"`, atau `"topic-12"`.
+/// Mengurai id topik numerik: menerima angka, `"12"`, atau `"topic-12"` (1–34).
 /// `None` untuk bentuk lain (mis. `"m1"` — itu quest, bukan topik).
 pub fn parse_numeric_topic_id(topic_id: &str) -> Option<u32> {
     let s = topic_id.trim();
@@ -144,7 +147,6 @@ pub fn parse_numeric_topic_id(topic_id: &str) -> Option<u32> {
     if s.chars().all(|c| c.is_ascii_digit()) && !s.is_empty() {
         return s.parse().ok();
     }
-    // Bentuk "Topic-12" (kapital T saja) — tangani tanpa case-insensitive penuh.
     let lower = s.to_lowercase();
     if let Some(num) = lower.strip_prefix("topic-") {
         return num.parse().ok();
@@ -152,12 +154,14 @@ pub fn parse_numeric_topic_id(topic_id: &str) -> Option<u32> {
     None
 }
 
-/// Chunk pelajaran untuk satu quest (`"m1"`..`"m7"`, tanpa memperhatikan kapital).
+/// Chunk pelajaran untuk satu quest (`"m1"`..`"m7"`, juga alias `master-1..7` / `tower-1..7`).
 pub fn get_lesson_chunks_for_quest(quest_id: &str) -> Vec<&'static LessonChunk> {
     if quest_id.is_empty() {
         return Vec::new();
     }
-    let key = quest_id.trim().to_lowercase();
+    let key = normalize_tower_quest_id(quest_id)
+        .map(str::to_string)
+        .unwrap_or_else(|| quest_id.trim().to_lowercase());
     catalog()
         .chunks_by_quest
         .get(&key)
@@ -169,6 +173,8 @@ pub fn has_lesson_chunks_for_quest(quest_id: &str) -> bool {
     !get_lesson_chunks_for_quest(quest_id).is_empty()
 }
 
+/// Mengambil chunk pelajaran berdasarkan `chunkId` (mencakup semua 166 chunk:
+/// Lantai 1–5 `t*`, Lantai 6 `m*`, dan Lantai 7 DLC `d29..d34`).
 pub fn get_lesson_chunk_by_id(chunk_id: &str) -> Option<&'static LessonChunk> {
     if chunk_id.is_empty() {
         return None;
@@ -176,9 +182,13 @@ pub fn get_lesson_chunk_by_id(chunk_id: &str) -> Option<&'static LessonChunk> {
     catalog().chunks_by_id.get(chunk_id).copied()
 }
 
-/// Chunk pelajaran untuk satu topik (`"topic-1"`, `"1"`, `1`, atau quest `"m1"`).
+/// Chunk pelajaran untuk satu topik (`"topic-1"`..`"topic-34"`, `"1"`..`"34"`,
+/// atau quest Menara `"m1"`..`"m7"` / `"master-1..7"` / `"tower-1..7"`).
 pub fn get_lesson_chunks_for_topic(topic_id: &str) -> Vec<&'static LessonChunk> {
     let trimmed = topic_id.trim();
+    if let Some(canonical_quest) = normalize_tower_quest_id(trimmed) {
+        return get_lesson_chunks_for_quest(canonical_quest);
+    }
     let lower = trimmed.to_lowercase();
     if lower.len() >= 2 && lower.starts_with('m') && lower[1..].chars().all(|c| c.is_ascii_digit())
     {
@@ -194,7 +204,7 @@ pub fn get_lesson_chunks_for_topic(topic_id: &str) -> Vec<&'static LessonChunk> 
     }
 }
 
-/// Chunk pelajaran untuk satu nomor topik (1-28).
+/// Chunk pelajaran untuk satu nomor topik (1–34, termasuk Lantai 7 DLC).
 pub fn get_lesson_chunks_for_topic_number(number: u32) -> Vec<&'static LessonChunk> {
     catalog()
         .chunks_by_topic
@@ -207,16 +217,48 @@ pub fn has_lesson_chunks_for_topic(topic_id: &str) -> bool {
     !get_lesson_chunks_for_topic(topic_id).is_empty()
 }
 
-/// Semua 156 kartu review di katalog.
+/// Semua 206 kartu review Leitner di katalog (Lantai 1–6 + Ekspansi Lantai 7).
 pub fn get_all_review_catalog_items() -> Vec<&'static ReviewCatalogItem> {
     catalog().review_items_by_id.values().collect()
+}
+
+/// Alias `get_all_review_catalog_items()` — seluruh 206 kartu review di katalog.
+pub fn get_review_catalog() -> Vec<&'static ReviewCatalogItem> {
+    get_all_review_catalog_items()
 }
 
 pub fn get_review_catalog_item_by_id(id: &str) -> Option<&'static ReviewCatalogItem> {
     catalog().review_items_by_id.get(id)
 }
 
-/// Chunk selesai bila semua aktivitas latihannya pernah dicoba minimal sekali
+/// Memasukkan semua kartu review milik satu chunk (`t*` / `m*` / `d*`) ke
+/// `review_queue` dengan `box_ = 0` dan `due = today_key` (tanpa menimpa kartu
+/// yang sudah terdaftar). Mengembalikan jumlah kartu baru yang ditambahkan.
+pub fn enqueue_chunk_review_items(
+    review_queue: &mut BTreeMap<String, ReviewQueueEntry>,
+    chunk_id: &str,
+    today_key: &str,
+) -> usize {
+    let Some(chunk) = get_lesson_chunk_by_id(chunk_id) else {
+        return 0;
+    };
+    let mut added = 0usize;
+    for item in &chunk.review_items {
+        if !review_queue.contains_key(&item.id) {
+            review_queue.insert(
+                item.id.clone(),
+                ReviewQueueEntry {
+                    box_: 0,
+                    due: today_key.to_string(),
+                },
+            );
+            added += 1;
+        }
+    }
+    added
+}
+
+/// Chunk selesai bila semua aktivitas latihannya pernah diselesaikan minimal sekali
 /// (atau `progress.done` sudah true). Chunk tanpa latihan dianggap selesai
 /// bila ada progresnya.
 pub fn is_chunk_complete(
@@ -395,11 +437,13 @@ pub fn parse_localized_number(raw: &str) -> Option<f64> {
 fn is_plain_number(s: &str) -> bool {
     // Pola ^-?\d+(\.\d+)?$
     let body = s.strip_prefix('-').unwrap_or(s);
-    if body.is_empty() || !body.chars().next().unwrap().is_ascii_digit() {
+    if !body.chars().next().is_some_and(|c| c.is_ascii_digit()) {
         return false;
     }
     let mut parts = body.splitn(2, '.');
-    let int_part = parts.next().unwrap();
+    let Some(int_part) = parts.next() else {
+        return false;
+    };
     if int_part.is_empty() || !int_part.chars().all(|c| c.is_ascii_digit()) {
         return false;
     }
@@ -913,25 +957,108 @@ pub fn get_due_review_items(
     }
 }
 
+// ============================================================================
+// GAMIFIKASI ULASAN HARIAN & DAILY MICRO-QUESTS (v2.1.0)
+// ============================================================================
+
+/// XP dasar per kartu Ulasan Harian yang jatuh tempo.
+pub const REVIEW_CARD_BASE_XP: i64 = 3;
+/// Batas XP Ulasan Harian dasar per hari kalender.
+pub const REVIEW_DAILY_XP_CAP: i64 = 30;
+/// Jumlah kartu jatuh tempo per pengisian 1 Ramuan Ingatan dari Ulasan Harian.
+pub const REVIEW_CARDS_PER_POTION: u32 = 10;
+/// Batas maksimum simpanan Ramuan Ingatan hasil Ulasan Harian (`reviewMemoryPotions`).
+pub const MAX_REVIEW_MEMORY_POTIONS: u32 = 5;
+
+/// Hadiah XP untuk setiap Daily Micro-Quest yang selesai hari ini (otomatis diklaim).
+pub const DAILY_QUEST_REWARD_XP: i64 = 15;
+/// Target jumlah kartu jatuh tempo untuk Daily Micro-Quest `review`.
+pub const DAILY_QUEST_REVIEW_TARGET: u32 = 5;
+
+/// Menghitung `(card_xp, daily_cap)` Ulasan Harian setelah dikalikan perk avatar
+/// (`knight` 1,5×) dan bonus relik aktif (`bonus_review_xp_pct`, maks +50%).
+pub fn compute_review_xp_rates(avatar_id: &str, relics: &[String]) -> (i64, i64) {
+    let perk = get_avatar_perk(avatar_id);
+    let relic_effects = get_active_relic_effects(relics);
+    let mult =
+        perk.review_xp_multiplier * (1.0 + relic_effects.bonus_review_xp_pct as f64 / 100.0);
+    let card_xp = (REVIEW_CARD_BASE_XP as f64 * mult).round() as i64;
+    let daily_cap = (REVIEW_DAILY_XP_CAP as f64 * mult).round() as i64;
+    (card_xp, daily_cap)
+}
+
+/// Snapshot tampilan satu Daily Micro-Quest untuk hari `today_key`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DailyQuestSnapshot {
+    pub id: DailyQuestId,
+    pub title: &'static str,
+    pub progress: u32,
+    pub target: u32,
+    pub completed: bool,
+    pub claimed: bool,
+    pub reward_xp: i64,
+}
+
+/// Mengembalikan 3 Daily Micro-Quests v2.1.0 (`chunk`, `review`, `battle`) untuk `today_key`.
+/// Jika `state.daily_quests.date != today_key`, seluruh progres otomatis tampil reset (0).
+pub fn get_daily_quest_snapshots(state: &GameState, today_key: &str) -> Vec<DailyQuestSnapshot> {
+    let same_day = state.daily_quests.date == today_key;
+    let chunk_done = same_day && state.daily_quests.chunk_done;
+    let review_count = if same_day {
+        state.daily_quests.review_count
+    } else {
+        0
+    };
+    let battle_done = same_day && state.daily_quests.battle_done;
+    let claimed = |id: DailyQuestId| same_day && state.daily_quests.claimed_ids.contains(&id);
+
+    vec![
+        DailyQuestSnapshot {
+            id: DailyQuestId::Chunk,
+            title: "Selesaikan 1 Chunk Pelajaran",
+            progress: u32::from(chunk_done),
+            target: 1,
+            completed: chunk_done,
+            claimed: claimed(DailyQuestId::Chunk),
+            reward_xp: DAILY_QUEST_REWARD_XP,
+        },
+        DailyQuestSnapshot {
+            id: DailyQuestId::Review,
+            title: "Ulas 5 Kartu Ulasan Harian",
+            progress: review_count.min(DAILY_QUEST_REVIEW_TARGET),
+            target: DAILY_QUEST_REVIEW_TARGET,
+            completed: review_count >= DAILY_QUEST_REVIEW_TARGET,
+            claimed: claimed(DailyQuestId::Review),
+            reward_xp: DAILY_QUEST_REWARD_XP,
+        },
+        DailyQuestSnapshot {
+            id: DailyQuestId::Battle,
+            title: "Selesaikan 1 Pertarungan / Bos / Dojo",
+            progress: u32::from(battle_done),
+            target: 1,
+            completed: battle_done,
+            claimed: claimed(DailyQuestId::Battle),
+            reward_xp: DAILY_QUEST_REWARD_XP,
+        },
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::rng::ConstRng;
 
     #[test]
-    fn lesson_chunks_load_per_floor() {
-        // Port lessonEngine.test.ts: chunk per lantai 22/22/23/13/29/19.
+    fn lesson_chunks_load_per_floor_including_dlc_floor7() {
+        // v2.1.0 exact counts: F1=26, F2=28, F3=31, F4=13, F5=30, F6=20, F7=18 -> total 166 chunks & 206 cards.
         let mut floor1_total = 0;
         for t in 1..=6 {
             assert!(has_lesson_chunks_for_topic(&t.to_string()));
             let chunks = get_lesson_chunks_for_topic(&t.to_string());
             assert!(chunks.len() >= 3, "Topik {t} minimal 3 chunk");
             floor1_total += chunks.len();
-            for c in &chunks {
-                assert_eq!(c.real_task, None);
-            }
         }
-        assert_eq!(floor1_total, 22);
+        assert_eq!(floor1_total, 26);
 
         let mut floor2_total = 0;
         for t in 7..=11 {
@@ -939,11 +1066,8 @@ mod tests {
             let chunks = get_lesson_chunks_for_topic(&t.to_string());
             assert!(chunks.len() >= 3);
             floor2_total += chunks.len();
-            for c in &chunks {
-                assert_eq!(c.real_task, None);
-            }
         }
-        assert_eq!(floor2_total, 22);
+        assert_eq!(floor2_total, 28);
 
         let mut floor3_total = 0;
         let mut minilabs_f3: Vec<(&str, &str)> = Vec::new();
@@ -953,13 +1077,12 @@ mod tests {
             assert!(chunks.len() >= 3);
             floor3_total += chunks.len();
             for c in &chunks {
-                assert_eq!(c.real_task, None);
                 if let Some(m) = &c.mini_lab {
                     minilabs_f3.push((c.chunk_id.as_str(), m.as_str()));
                 }
             }
         }
-        assert_eq!(floor3_total, 23);
+        assert_eq!(floor3_total, 31);
         assert_eq!(
             minilabs_f3,
             vec![("t12c1", "neuron"), ("t16c1", "softmax")]
@@ -973,7 +1096,6 @@ mod tests {
             assert!(chunks.len() >= 4);
             floor4_total += chunks.len();
             for c in &chunks {
-                assert_eq!(c.real_task, None);
                 if let Some(m) = &c.mini_lab {
                     minilabs_f4.push((c.chunk_id.as_str(), m.as_str()));
                 }
@@ -995,13 +1117,15 @@ mod tests {
                 assert!(c.real_task.as_ref().is_some_and(|s| !s.trim().is_empty()));
             }
         }
-        assert_eq!(floor5_total, 29);
+        assert_eq!(floor5_total, 30);
 
         let mut floor6_total = 0;
         for q in 1..=7 {
             let qid = format!("m{q}");
             assert!(has_lesson_chunks_for_quest(&qid));
             assert!(has_lesson_chunks_for_topic(&qid));
+            assert!(has_lesson_chunks_for_topic(&format!("master-{q}")));
+            assert!(has_lesson_chunks_for_topic(&format!("tower-{q}")));
             let chunks = get_lesson_chunks_for_quest(&qid);
             assert!(chunks.len() >= 2, "Quest {qid} minimal 2 chunk");
             floor6_total += chunks.len();
@@ -1014,11 +1138,94 @@ mod tests {
                 );
             }
         }
-        assert_eq!(floor6_total, 19);
+        assert_eq!(floor6_total, 20);
 
-        assert_eq!(get_all_review_catalog_items().len(), 156);
+        // Lantai 7 DLC (Topik 29..=34 -> 18 chunk, 24 kartu Leitner).
+        let mut floor7_total = 0;
+        for t in 29..=34 {
+            assert!(has_lesson_chunks_for_topic(&format!("topic-{t}")));
+            let chunks = get_lesson_chunks_for_topic_number(t);
+            assert_eq!(chunks.len(), 3);
+            floor7_total += chunks.len();
+            for c in &chunks {
+                assert_eq!(
+                    get_lesson_chunk_by_id(&c.chunk_id).map(|x| x.chunk_id.as_str()),
+                    Some(c.chunk_id.as_str())
+                );
+            }
+        }
+        assert_eq!(floor7_total, 18);
+        assert_eq!(
+            floor1_total
+                + floor2_total
+                + floor3_total
+                + floor4_total
+                + floor5_total
+                + floor6_total
+                + floor7_total,
+            166
+        );
+        assert_eq!(catalog().chunks_by_id.len(), 166);
+        assert_eq!(get_all_review_catalog_items().len(), 206);
+        assert_eq!(get_review_catalog().len(), 206);
+
         let f6_review = get_review_catalog_item_by_id("m1c1r1").unwrap();
         assert_eq!(f6_review.quest_id, Some("m1"));
+
+        // Enqueue review items dari chunk DLC Lantai 7 (`d29c1`).
+        let dlc_chunk = get_lesson_chunk_by_id("d29c1").unwrap();
+        let mut q = BTreeMap::new();
+        let added = enqueue_chunk_review_items(&mut q, "d29c1", "2026-12-18");
+        assert_eq!(added, dlc_chunk.review_items.len());
+        assert!(added > 0);
+        // Enqueue ulang tidak menimpa atau menggandakan.
+        assert_eq!(enqueue_chunk_review_items(&mut q, "d29c1", "2026-12-19"), 0);
+    }
+
+    #[test]
+    fn gamified_review_rates_and_daily_quest_snapshots() {
+        // Dasar: alchemist tanpa relik -> 3 XP / cap 30.
+        assert_eq!(compute_review_xp_rates("alchemist", &[]), (3, 30));
+        // Knight (1,5x) tanpa relik -> round(4.5)=5 / round(45)=45.
+        assert_eq!(compute_review_xp_rates("knight", &[]), (5, 45));
+        assert_eq!(compute_review_xp_rates("data-knight", &[]), (5, 45));
+        // Alchemist + relic-boss-3 (+15%) -> round(3.45)=3 / round(34.5)=35.
+        assert_eq!(
+            compute_review_xp_rates("alchemist", &["relic-boss-3".to_string()]),
+            (3, 35)
+        );
+        // Knight + cap 50% relik -> mult 2.25 -> round(6.75)=7 / round(67.5)=68.
+        let max_xp_relics: Vec<String> = [
+            "relic-boss-3",
+            "relic-boss-7",
+            "relic-gq-24",
+            "relic-m2",
+            "relic-m7",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(compute_review_xp_rates("knight", &max_xp_relics), (7, 68));
+
+        // Daily quest snapshots: hari sama vs hari berbeda (auto-reset).
+        let mut state = GameState::default();
+        state.daily_quests.date = "2026-12-18".to_string();
+        state.daily_quests.chunk_done = true;
+        state.daily_quests.review_count = 3;
+        state.daily_quests.claimed_ids = vec![DailyQuestId::Chunk];
+
+        let today_snaps = get_daily_quest_snapshots(&state, "2026-12-18");
+        assert_eq!(today_snaps.len(), 3);
+        assert!(today_snaps[0].completed && today_snaps[0].claimed);
+        assert_eq!(today_snaps[1].progress, 3);
+        assert_eq!(today_snaps[1].target, 5);
+        assert!(!today_snaps[1].completed);
+        assert!(!today_snaps[2].completed);
+
+        let next_day_snaps = get_daily_quest_snapshots(&state, "2026-12-19");
+        assert!(next_day_snaps
+            .iter()
+            .all(|s| s.progress == 0 && !s.completed && !s.claimed));
     }
 
     #[test]

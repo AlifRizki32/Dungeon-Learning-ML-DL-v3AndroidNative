@@ -206,7 +206,11 @@ impl MusicTrack {
             return MusicTrack::GuildHall;
         }
 
-        // 7. Eksplorasi Dungeon bawaan (Lantai 1-4, Dashboard, Inventory, Settings).
+        // 7. Sayap GenAI & Agen (Lantai 7 DLC Opsional) & Eksplorasi Dungeon (Lantai 1-4, Dashboard, Inventory, Settings).
+        if active_floor_id == 7 {
+            return MusicTrack::DungeonExplore;
+        }
+
         MusicTrack::DungeonExplore
     }
 }
@@ -1050,6 +1054,42 @@ mod tests {
         assert_eq!(
             MusicTrack::resolve_for_state("dungeon", 2, None, &[], None, false),
             MusicTrack::DungeonExplore
+        );
+    }
+
+    #[test]
+    fn resolve_for_state_handles_floor7_dlc_explore_and_boss() {
+        // Eksplorasi normal di Lantai 7 DLC (Sayap GenAI & Agen) -> DungeonExplore.
+        assert_eq!(
+            MusicTrack::resolve_for_state("dungeon", 7, None, &[], None, false),
+            MusicTrack::DungeonExplore
+        );
+        // Membaca scroll materi topik DLC (topic-29..34) -> CampfireFocus.
+        assert_eq!(
+            MusicTrack::resolve_for_state("dungeon", 7, None, &[], Some("topic-29"), false),
+            MusicTrack::CampfireFocus
+        );
+        // Pertarungan Boss 7 (Ilusionis Halusinasi Agung) aktif -> BossBattle.
+        assert_eq!(
+            MusicTrack::resolve_for_state("dungeon", 7, Some(7), &[], None, false),
+            MusicTrack::BossBattle
+        );
+        // Kemenangan Boss 7 (flag is_boss_victory = true) -> BossVictory.
+        assert_eq!(
+            MusicTrack::resolve_for_state("dungeon", 7, Some(7), &[], None, true),
+            MusicTrack::BossVictory
+        );
+        // Boss 7 sudah ada di defeated_bosses -> BossVictory.
+        assert_eq!(
+            MusicTrack::resolve_for_state(
+                "dungeon",
+                7,
+                Some(7),
+                &["boss-7".to_string()],
+                None,
+                false
+            ),
+            MusicTrack::BossVictory
         );
     }
 }

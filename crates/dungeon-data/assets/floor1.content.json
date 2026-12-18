@@ -1,36 +1,113 @@
 {
-  "reviewStatus": "needs-human-review",
+  "reviewStatus": "reviewed",
   "floor": 1,
   "topics": [
     {
       "topicId": 1,
       "spell": {
         "id": "s1",
-        "name": "Mantra Persen & Garis Lurus",
+        "name": "Mantra Persen, Garis & Logaritma",
         "formulas": [
           "persen = bagian ÷ total × 100",
           "perubahan % = (baru − lama) ÷ lama × 100",
-          "garis lurus: y = m·x + c"
+          "garis lurus: y = m·x + c",
+          "eksponensial: e^x > 0 untuk semua x; e^0 = 1",
+          "logaritma: ln(e^x) = x; −ln(p) besar saat p mendekati 0; log₂(8) = 3"
         ]
       },
       "scroll": {
         "paragraphs": [
-          "Pecahan disederhanakan dengan membagi pembilang dan penyebut dengan faktor persekutuan terbesar. Contoh: 3/12 = 1/4.",
-          "Persen adalah pecahan per seratus. Perubahan persen selalu dihitung terhadap nilai LAMA.",
-          "Fungsi linear y = m·x + c: m adalah kemiringan (perubahan y setiap x naik 1), c adalah titik potong sumbu y. Grafiknya berupa garis lurus."
+          "Pecahan disederhanakan dengan membagi pembilang dan penyebut memakai faktor yang sama. Contoh: 3/12 = 1/4.",
+          "Persen adalah pecahan per seratus. Perubahan persen selalu dibandingkan terhadap nilai LAMA, bukan nilai baru.",
+          "Fungsi linear y = m·x + c menggambar garis lurus: m adalah kemiringan (kenaikan y tiap x naik 1), sedangkan c adalah titik awal di sumbu y (saat x = 0).",
+          "Eksponensial e^x seperti ramuan pengganda yang hasilnya selalu positif—dipakai untuk mengubah skor bebas menjadi peluang di sigmoid dan softmax. Kebalikannya adalah logaritma: ln(x) membalik e^x (sehingga −ln(p) menjadi hukuman curam saat tebakan peluang p meleset), sedangkan log₂(x) menghitung berapa kali lipat angka 2."
         ],
-        "workedExample": "Harga naik dari 80 menjadi 100: (100 − 80) ÷ 80 × 100 = 25%.",
-        "commonMistake": "Menghitung persen perubahan terhadap nilai baru, bukan nilai lama."
+        "workedExample": "Harga naik dari 80 menjadi 100: (100 − 80) ÷ 80 × 100 = 25%. Untuk logaritma basis 2: 2⁴ = 16, maka log₂(16) = 4.",
+        "commonMistake": "Menghitung persen perubahan terhadap nilai baru, atau mengira e^x bisa bernilai negatif saat x negatif (padahal e^(−2) ≈ 0,135 tetap positif)."
       },
       "references": [
-        { "label": "Belum ada referensi terverifikasi. Cari materi 'pre-aljabar' di platform pilihanmu.", "url": null }
+        {
+          "label": "[Pemula / Visual] Khan Academy: Pre-Algebra (pecahan, persen & grafik fungsi)",
+          "url": "https://www.khanacademy.org/math/pre-algebra",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] Desmos Graphing Calculator (eksplorasi garis lurus, e^x & logaritma)",
+          "url": "https://www.desmos.com/calculator",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] Khan Academy: Algebra Basics (persamaan linear & eksponen)",
+          "url": "https://www.khanacademy.org/math/algebra-basics",
+          "level": "pemula"
+        }
       ],
       "quiz": [
-        { "id": "t1q1", "difficulty": "mudah", "question": "Bentuk paling sederhana dari 3/12 adalah...", "options": ["1/3", "1/4", "1/6", "3/4"], "correctIndex": 1, "explanation": "Bagi pembilang dan penyebut dengan 3: 3/12 = 1/4." },
-        { "id": "t1q2", "difficulty": "mudah", "question": "Harga naik dari 80 menjadi 100. Berapa persen kenaikannya?", "options": ["20%", "80%", "25%", "125%"], "correctIndex": 2, "explanation": "(100 − 80) ÷ 80 = 0,25 = 25%. Dasar perhitungannya nilai lama (80)." },
-        { "id": "t1q3", "difficulty": "mudah", "question": "Pada y = 2x + 3, berapa y ketika x = 4?", "options": ["11", "9", "14", "8"], "correctIndex": 0, "explanation": "y = 2×4 + 3 = 11." },
-        { "id": "t1q4", "difficulty": "sedang", "question": "Pada y = m·x + c, apa arti m?", "options": ["Nilai y saat x = 0", "Titik potong sumbu x", "Jarak antara dua titik", "Perubahan y setiap x naik 1"], "correctIndex": 3, "explanation": "m adalah kemiringan garis. Nilai y saat x = 0 adalah c." },
-        { "id": "t1q5", "difficulty": "sedang", "question": "Sebuah barang berharga 150 dengan diskon 20%. Berapa yang dibayar?", "options": ["30", "120", "130", "170"], "correctIndex": 1, "explanation": "Diskon 20% berarti membayar 80%: 150 × 0,8 = 120." }
+        {
+          "id": "t1q1",
+          "difficulty": "mudah",
+          "question": "Bentuk paling sederhana dari pecahan 3/12 adalah...",
+          "options": [
+            "1/3",
+            "1/4",
+            "1/12",
+            "3/16"
+          ],
+          "correctIndex": 1,
+          "explanation": "Bagi pembilang dan penyebut dengan 3: 3 ÷ 3 = 1 dan 12 ÷ 3 = 4, sehingga hasilnya 1/4."
+        },
+        {
+          "id": "t1q2",
+          "difficulty": "mudah",
+          "question": "Harga perisai naik dari 80 koin menjadi 100 koin. Berapa persen kenaikannya?",
+          "options": [
+            "20%",
+            "80%",
+            "25%",
+            "125%"
+          ],
+          "correctIndex": 2,
+          "explanation": "(100 − 80) ÷ 80 × 100 = 25%. Persen perubahan selalu dibagi nilai lama (80)."
+        },
+        {
+          "id": "t1q3",
+          "difficulty": "mudah",
+          "question": "Jika ramuan pengganda mengikuti f(x) = e^x dan x = −5, sifat nilai e^(−5) adalah...",
+          "options": [
+            "Bernilai negatif besar",
+            "Tetap positif, kecil mendekati nol",
+            "Tepat sama dengan nol karena pangkatnya minus",
+            "Sama dengan −5 dikali e"
+          ],
+          "correctIndex": 1,
+          "explanation": "e^(−5) = 1 ÷ e⁵ ≈ 0,0067. Fungsi eksponensial e^x selalu bernilai positif untuk x berapa pun."
+        },
+        {
+          "id": "t1q4",
+          "difficulty": "sedang",
+          "question": "Pada persamaan garis y = m·x + c, apa peran angka m?",
+          "options": [
+            "Nilai awal y saat x = 0",
+            "Titik potong garis pada sumbu x",
+            "Jarak terpendek antara dua titik pada kurva",
+            "Perubahan y setiap x naik 1"
+          ],
+          "correctIndex": 3,
+          "explanation": "m adalah kemiringan garis (seberapa banyak y berubah tiap x bertambah 1), sedangkan c adalah nilai y saat x = 0."
+        },
+        {
+          "id": "t1q5",
+          "difficulty": "sedang",
+          "question": "Berapa nilai log₂(32), dan mengapa −ln(p) sering dipakai sebagai hukuman di ML?",
+          "options": [
+            "log₂(32) = 16, dan −ln(p) kecil saat peluang tebakan salah",
+            "log₂(32) = 5, dan −ln(p) melonjak tajam saat p mendekati 0",
+            "log₂(32) = 5, karena −ln(p) selalu memberi angka nol untuk p kecil",
+            "log₂(32) = 6, karena logaritma mengubah semua peluang menjadi angka negatif"
+          ],
+          "correctIndex": 1,
+          "explanation": "2⁵ = 32 sehingga log₂(32) = 5. Saat peluang p untuk kelas benar makin dekat ke 0, −ln(p) meroket besar sehingga menghukum tebakan meleset."
+        }
       ]
     },
     {
@@ -47,23 +124,96 @@
       },
       "scroll": {
         "paragraphs": [
-          "Rata-rata sensitif terhadap outlier. Median (nilai tengah setelah data diurutkan) lebih tahan terhadap outlier.",
-          "Varians mengukur sebaran data di sekitar rata-rata. Untuk data sampel, pembaginya n − 1.",
-          "Probabilitas bersyarat P(A|B) adalah peluang A jika kita sudah tahu B terjadi. Teorema Bayes membalik arah syarat: dari P(B|A) menjadi P(A|B)."
+          "Rata-rata mudah tertarik oleh outlier (nilai ekstrem). Median adalah nilai paling tengah setelah data diurutkan sehingga jauh lebih tahan terhadap outlier.",
+          "Varians mengukur seberapa menyebar data dari rata-ratanya. Untuk data sampel, pembaginya adalah n − 1 agar estimasi sebaran populasi tidak meremehkan variasi.",
+          "Probabilitas bersyarat P(A|B) adalah peluang A ketika kita sudah tahu B terjadi. Teorema Bayes membalik arah syarat dari P(B|A) menjadi P(A|B) sambil memperhitungkan seberapa langka kejadian A (base rate)."
         ],
-        "workedExample": "Prevalensi penyakit 1%, tes punya sensitivitas 90% dan positif palsu 5%. P(sakit|positif) = 0,9×0,01 ÷ (0,9×0,01 + 0,05×0,99) = 0,009 ÷ 0,0585 ≈ 15%.",
-        "commonMistake": "Mengira P(A|B) sama dengan P(B|A) dan mengabaikan seberapa langka kejadiannya (base rate)."
+        "workedExample": "Prevalensi penyakit 1%, sensitivitas tes 90%, dan positif palsu 5%. P(sakit|positif) = 0,9×0,01 ÷ (0,9×0,01 + 0,05×0,99) = 0,009 ÷ 0,0585 ≈ 15%.",
+        "commonMistake": "Mengira P(A|B) sama dengan P(B|A) dan mengabaikan seberapa langka kejadian aslinya (base rate)."
       },
       "references": [
-        { "label": "OpenStax Introductory Statistics 2e", "url": "https://openstax.org/books/introductory-statistics-2e/pages/preface" },
-        { "label": "Seeing Theory (Brown University, situs arsip)", "url": "https://seeing-theory.brown.edu/" }
+        {
+          "label": "[Pemula / Visual] Seeing Theory (Brown University): Visualisasi Interaktif Probabilitas & Bayes",
+          "url": "https://seeing-theory.brown.edu/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] StatQuest with Josh Starmer: Probabilitas & Statistik Intuitif",
+          "url": "https://statquest.org/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Lanjutan / Opsional] OpenStax Introductory Statistics 2e (buku teks daring gratis)",
+          "url": "https://openstax.org/books/introductory-statistics-2e/pages/preface",
+          "level": "lanjutan"
+        }
       ],
       "quiz": [
-        { "id": "t2q1", "difficulty": "mudah", "question": "Data: 1, 2, 3, 4, 100. Ukuran pusat mana yang paling mewakili data 'tipikal'?", "options": ["Rata-rata (22)", "Median (3)", "Jumlah (110)", "Rentang (99)"], "correctIndex": 1, "explanation": "Outlier 100 menarik rata-rata ke 22, sedangkan median tetap 3." },
-        { "id": "t2q2", "difficulty": "sedang", "question": "Berapa varians sampel dari data 2, 4, 6?", "options": ["2", "2,67", "4", "8"], "correctIndex": 2, "explanation": "Rata-rata 4. Σ(x − 4)² = 4 + 0 + 4 = 8. Dibagi (n − 1) = 2 hasilnya 4. Angka 2,67 adalah varians populasi (8 ÷ 3)." },
-        { "id": "t2q3", "difficulty": "sedang", "question": "Sebuah dadu adil dilempar dan diketahui hasilnya lebih dari 3. Berapa peluang hasilnya genap?", "options": ["1/2", "1/3", "1/6", "2/3"], "correctIndex": 3, "explanation": "Hasil yang mungkin: 4, 5, 6. Yang genap: 4 dan 6. Jadi 2/3." },
-        { "id": "t2q4", "difficulty": "sulit", "question": "Prevalensi penyakit 1%, sensitivitas tes 90%, positif palsu 5%. Jika tes positif, berapa peluang benar-benar sakit?", "options": ["90%", "50%", "Sekitar 15%", "1%"], "correctIndex": 2, "explanation": "0,9×0,01 ÷ (0,9×0,01 + 0,05×0,99) ≈ 0,154." },
-        { "id": "t2q5", "difficulty": "sulit", "question": "Pada contoh gulungan, tes positif hanya berarti sekitar 15% sakit meski sensitivitasnya 90%. Penyebab utamanya?", "options": ["Tesnya selalu salah", "Penyakitnya langka sehingga positif palsu dari orang sehat jumlahnya mendominasi", "Sensitivitas dihitung salah", "Teorema Bayes tidak berlaku di sini"], "correctIndex": 1, "explanation": "Karena 99% orang sehat, 5% positif palsu dari mereka lebih banyak daripada 90% positif benar dari 1% orang sakit." }
+        {
+          "id": "t2q1",
+          "difficulty": "mudah",
+          "question": "Data skor: 1, 2, 3, 4, 100. Ukuran pusat mana yang paling mewakili data tipikal?",
+          "options": [
+            "Rata-rata (22)",
+            "Median (3)",
+            "Total (110)",
+            "Rentang (99)"
+          ],
+          "correctIndex": 1,
+          "explanation": "Outlier 100 menarik rata-rata menjadi 22, sedangkan median tetap 3 sehingga lebih mewakili mayoritas data."
+        },
+        {
+          "id": "t2q2",
+          "difficulty": "sedang",
+          "question": "Catat kekuatan serangan 3 monster: 10, 12, dan 14. Berapa varians sampelnya?",
+          "options": [
+            "2",
+            "2,67",
+            "4",
+            "8"
+          ],
+          "correctIndex": 2,
+          "explanation": "Rata-rata 12. Selisih: −2, 0, +2 → kuadrat 4 + 0 + 4 = 8. Dibagi (n − 1) = 2 hasilnya 4."
+        },
+        {
+          "id": "t2q3",
+          "difficulty": "sedang",
+          "question": "Sebuah dadu adil dilempar dan diketahui muncul angka lebih dari 3. Berapa peluang hasilnya genap?",
+          "options": [
+            "1/2",
+            "1/3",
+            "1/6",
+            "2/3"
+          ],
+          "correctIndex": 3,
+          "explanation": "Ruang syarat hanya {4, 5, 6}. Yang genap adalah 4 dan 6, sehingga peluang bersyaratnya 2/3."
+        },
+        {
+          "id": "t2q4",
+          "difficulty": "sulit",
+          "question": "Prevalensi kutukan langka 1%, sensitivitas detektor 90%, dan positif palsu 5%. Jika detektor menyala positif, peluang benar-benar terkena kutukan adalah...",
+          "options": [
+            "Sekitar 90%",
+            "Sekitar 50%",
+            "Sekitar 15%",
+            "Sekitar 1%"
+          ],
+          "correctIndex": 2,
+          "explanation": "0,9×0,01 ÷ (0,9×0,01 + 0,05×0,99) = 0,009 ÷ 0,0585 ≈ 15,4%."
+        },
+        {
+          "id": "t2q5",
+          "difficulty": "sulit",
+          "question": "Mengapa tes dengan sensitivitas 90% tetap bisa memberi peluang sakit sekitar 15% saat hasilnya positif?",
+          "options": [
+            "Karena alat tes medis selalu rusak bila diuji pada kelompok besar",
+            "Kejadian langka membuat jumlah positif palsu jauh melampaui positif benar",
+            "Karena angka sensitivitas 90% pasti dihitung dengan membalik pembilang dan penyebut",
+            "Karena Teorema Bayes hanya berlaku bila separuh populasi sudah pasti terinfeksi"
+          ],
+          "correctIndex": 1,
+          "explanation": "Karena 99% orang sehat, 5% positif palsu dari kelompok raksasa itu jumlahnya jauh lebih banyak daripada 90% deteksi benar dari 1% orang sakit."
+        }
       ]
     },
     {
@@ -74,29 +224,103 @@
         "formulas": [
           "Normal: ±1σ ≈ 68%, ±2σ ≈ 95%, ±3σ ≈ 99,7%",
           "Binomial: P(X=k) = C(n,k) · p^k · (1−p)^(n−k); rata-rata = n·p",
-          "p-value = P(hasil sekurang-kurangnya seekstrem yang teramati | H0 benar)",
+          "p-value = P(hasil sekurang-kurangnya seekstrem teramati | H0 benar)",
+          "Confidence Interval 95%: prosedur rentang yang menangkap nilai asli ≈95% kali",
           "regresi sederhana: y = b0 + b1·x"
         ]
       },
       "scroll": {
         "paragraphs": [
-          "Uji hipotesis dimulai dari H0 ('tidak ada efek'). Jika p-value lebih kecil dari ambang α (misalnya 0,05), H0 ditolak. Jika tidak, kita gagal menolak H0, dan itu BUKAN bukti bahwa H0 benar.",
-          "Confidence interval 95%: prosedur yang, bila diulang pada banyak sampel berbeda, menangkap nilai sebenarnya pada sekitar 95% pengulangan.",
-          "Korelasi r berkisar dari −1 sampai 1 dan mengukur kekuatan hubungan linear, bukan sebab-akibat."
+          "Uji hipotesis dimulai dari H0 ('tidak ada efek'). Jika p-value lebih kecil dari ambang α (misalnya 0,05), H0 ditolak. Jika tidak, kita gagal menolak H0—dan itu BUKAN bukti bahwa H0 benar.",
+          "Confidence interval 95% adalah prosedur membuat rentang perkiraan yang, bila diulang pada banyak sampel berbeda, menangkap nilai populasi sebenarnya pada sekitar 95% pengulangan. Dalam A/B testing, rentang selisih yang tidak memuat angka 0 menunjukkan perbedaan yang konsisten.",
+          "Korelasi r berkisar dari −1 sampai 1 dan mengukur kekuatan hubungan linear dua variabel, bukan hubungan sebab-akibat."
         ],
-        "workedExample": "Koin adil dilempar 10 kali. Rata-rata jumlah 'gambar' = n·p = 10 × 0,5 = 5.",
-        "commonMistake": "Mengartikan p-value sebagai peluang H0 benar."
+        "workedExample": "Koin adil dilempar 10 kali. Rata-rata jumlah 'gambar' = n·p = 10 × 0,5 = 5. Pada A/B test tombol baru, selisih klik +4% dengan CI 95% [+1,5%, +6,5%] tidak memuat 0 sehingga efeknya konsisten positif.",
+        "commonMistake": "Mengartikan p-value sebagai peluang H0 benar, atau menyimpulkan A/B test menang padahal rentang keyakinannya masih lebar dan melewati nol."
       },
       "references": [
-        { "label": "OpenStax Introductory Statistics 2e", "url": "https://openstax.org/books/introductory-statistics-2e/pages/preface" },
-        { "label": "Seeing Theory (Brown University, situs arsip)", "url": "https://seeing-theory.brown.edu/" }
+        {
+          "label": "[Pemula / Visual] Seeing Theory: Distribusi, Confidence Interval & Uji Hipotesis Interaktif",
+          "url": "https://seeing-theory.brown.edu/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] StatQuest: p-value, Confidence Interval & Korelasi",
+          "url": "https://statquest.org/",
+          "level": "pemula"
+        },
+        {
+          "label": "[Lanjutan / Opsional] OpenStax Introductory Statistics 2e: Uji Hipotesis & Regresi",
+          "url": "https://openstax.org/books/introductory-statistics-2e/pages/preface",
+          "level": "lanjutan"
+        }
       ],
       "quiz": [
-        { "id": "t3q1", "difficulty": "mudah", "question": "Sekitar berapa persen data berdistribusi normal berada dalam ±2 standar deviasi dari rata-rata?", "options": ["68%", "95%", "99,7%", "50%"], "correctIndex": 1, "explanation": "Aturan 68–95–99,7: ±1σ ≈ 68%, ±2σ ≈ 95%, ±3σ ≈ 99,7%." },
-        { "id": "t3q2", "difficulty": "mudah", "question": "Koin adil dilempar 10 kali. Berapa rata-rata jumlah 'gambar' yang diharapkan?", "options": ["5", "2,5", "10", "0,5"], "correctIndex": 0, "explanation": "Rata-rata binomial = n·p = 10 × 0,5 = 5." },
-        { "id": "t3q3", "difficulty": "sulit", "question": "Hasil uji menunjukkan p-value = 0,03. Interpretasi yang benar?", "options": ["Peluang H0 benar adalah 3%", "Peluang hasil ini murni kebetulan adalah 97%", "Jika H0 benar, peluang mendapat hasil sekurang-kurangnya seekstrem ini sekitar 3%", "Peluang H1 benar adalah 97%"], "correctIndex": 2, "explanation": "p-value adalah peluang data (atau yang lebih ekstrem) dengan asumsi H0 benar, bukan peluang H0 itu sendiri." },
-        { "id": "t3q4", "difficulty": "sedang", "question": "Penjualan es krim dan kasus tenggelam berkorelasi r = 0,8. Kesimpulan paling tepat?", "options": ["Es krim menyebabkan tenggelam", "Tenggelam membuat orang membeli es krim", "Korelasi tidak membuktikan sebab-akibat; bisa ada faktor ketiga seperti musim panas", "Datanya pasti salah"], "correctIndex": 2, "explanation": "Musim panas bisa meningkatkan keduanya. Korelasi hanya menunjukkan hubungan, bukan penyebab." },
-        { "id": "t3q5", "difficulty": "mudah", "question": "Pada model y = 2 + 3x, jika x naik 1 satuan, perkiraan y berubah...", "options": ["naik 2", "naik 3", "naik 5", "tetap"], "correctIndex": 1, "explanation": "Koefisien b1 = 3 adalah perubahan rata-rata y setiap x naik 1." }
+        {
+          "id": "t3q1",
+          "difficulty": "mudah",
+          "question": "Sekitar berapa persen data berdistribusi normal berada dalam rentang ±2 standar deviasi dari rata-rata?",
+          "options": [
+            "68%",
+            "95%",
+            "99,7%",
+            "50%"
+          ],
+          "correctIndex": 1,
+          "explanation": "Aturan 68–95–99,7 menyatakan ±1σ ≈ 68%, ±2σ ≈ 95%, dan ±3σ ≈ 99,7%."
+        },
+        {
+          "id": "t3q2",
+          "difficulty": "mudah",
+          "question": "Pemanah mengenai sasaran dengan peluang 0,25 tiap panah. Dari 16 tembakan, berapa rata-rata jumlah tepat sasaran?",
+          "options": [
+            "4",
+            "8",
+            "12",
+            "0,25"
+          ],
+          "correctIndex": 0,
+          "explanation": "Rata-rata distribusi binomial adalah n·p = 16 × 0,25 = 4."
+        },
+        {
+          "id": "t3q3",
+          "difficulty": "sulit",
+          "question": "Eksperimen menghasilkan p-value = 0,03. Tafsir mana yang tepat?",
+          "options": [
+            "Peluang H0 benar tepat 3%",
+            "Peluang kebetulan sebesar 97%",
+            "Bila H0 benar, peluang hasil seekstrem ini ≈3%",
+            "Peluang hipotesis alternatif H1 terbukti benar sebesar 97%"
+          ],
+          "correctIndex": 2,
+          "explanation": "p-value mengandaikan H0 benar lalu mengukur peluang munculnya data seekstrem pengamatan; ia bukan peluang H0 itu sendiri."
+        },
+        {
+          "id": "t3q4",
+          "difficulty": "sedang",
+          "question": "Penjualan es krim dan insiden berenang berkorelasi r = 0,8. Kesimpulan mana yang paling aman?",
+          "options": [
+            "Es krim menyebabkan tenggelam",
+            "Berenang memicu pembelian es krim",
+            "Bisa ada faktor ketiga seperti cuaca panas",
+            "Catatan penjualan dan laporan pantai dipastikan keliru total"
+          ],
+          "correctIndex": 2,
+          "explanation": "Korelasi tinggi tidak membuktikan sebab-akibat; cuaca panas bisa menaikkan penjualan es krim sekaligus jumlah perenang."
+        },
+        {
+          "id": "t3q5",
+          "difficulty": "sedang",
+          "question": "Dalam A/B test desain tombol toko, selisih konversi (B − A) punya Confidence Interval 95% sebesar [−1,2%, +3,8%]. Keputusan terbaik?",
+          "options": [
+            "Luncurkan B karena batas atas +3,8%",
+            "Hentikan tes karena B pasti merugikan",
+            "Belum cukup bukti B unggul; rentang memuat 0%",
+            "Ubah tingkat keyakinan ke 50% agar rentang tampak jauh lebih sempit"
+          ],
+          "correctIndex": 2,
+          "explanation": "Karena 0% (tidak ada perbedaan) masih berada di dalam rentang keyakinan 95%, belum cukup bukti bahwa B konsisten lebih baik daripada A."
+        }
       ]
     },
     {
@@ -109,30 +333,102 @@
           "(m×n) · (n×p) = (m×p)",
           "C[i][j] = baris ke-i dari A · kolom ke-j dari B",
           "A·v = λ·v (v: eigenvector, λ: eigenvalue)",
-          "SVD: A = U · Σ · Vᵀ"
+          "SVD: A = U · Σ · Vᵀ (kompresi rank-k ambil k nilai singular terbesar)"
         ]
       },
       "scroll": {
         "paragraphs": [
-          "Perkalian matriks berarti menerapkan satu transformasi setelah transformasi lain. Dimensi dalam harus sama dan urutan penting: A·B umumnya tidak sama dengan B·A.",
-          "Eigenvector adalah arah yang tidak berubah saat ditransformasi oleh A. Ia hanya diregangkan atau dikecilkan oleh faktor λ.",
-          "SVD menguraikan sebuah matriks menjadi tiga bagian dan dipakai antara lain untuk reduksi dimensi dan kompresi.",
-          "Di neural network, satu lapisan menghitung W·x + b, yaitu kombinasi berbobot dari semua fitur sekaligus."
+          "Perkalian matriks berarti menerapkan satu transformasi setelah transformasi lain. Dimensi dalam harus cocok dan urutan penting: A·B umumnya tidak sama dengan B·A.",
+          "Eigenvector adalah arah khusus yang tidak berubah saat dikalikan matriks A; vektor itu hanya diregangkan atau dikecilkan oleh faktor λ (eigenvalue).",
+          "SVD (Singular Value Decomposition) mengurai matriks apa pun menjadi A = U · Σ · Vᵀ. Dengan hanya menyimpan k nilai singular terbesar (kompresi rank-k), kita bisa memampatkan gambar piksel atau menyaring noise data sambil menjaga pola utamanya.",
+          "Di neural network, satu lapisan linear menghitung W·x + b, yaitu kombinasi berbobot dari semua fitur masukan sekaligus."
         ],
-        "workedExample": "[1, 2, 3] · [4, 5, 6] = 1×4 + 2×5 + 3×6 = 32.",
-        "commonMistake": "Mengira A·B = B·A."
+        "workedExample": "[1, 2, 3] · [4, 5, 6] = 1×4 + 2×5 + 3×6 = 32. Pada kompresi SVD rank-k, membuang nilai singular kecil menghemat memori dengan penurunan kualitas minimal.",
+        "commonMistake": "Mengira A·B selalu sama dengan B·A, atau menyangka SVD hanya bekerja pada matriks persegi."
       },
       "references": [
-        { "label": "3Blue1Brown: Essence of Linear Algebra", "url": "https://www.youtube.com/playlist?list=PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab" },
-        { "label": "MIT 18.06 Linear Algebra", "url": "https://ocw.mit.edu/courses/mathematics/18-06-linear-algebra-spring-2010/" },
-        { "label": "Mathematics for Machine Learning (Deisenroth, Faisal, Ong)", "url": "https://mml-book.com" }
+        {
+          "label": "[Pemula / Visual] 3Blue1Brown: Essence of Linear Algebra (animasi geometri vektor & matriks)",
+          "url": "https://www.youtube.com/playlist?list=PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab",
+          "level": "pemula"
+        },
+        {
+          "label": "[Lanjutan / Opsional] MIT 18.06 Linear Algebra (kuliah lengkap Gilbert Strang)",
+          "url": "https://ocw.mit.edu/courses/mathematics/18-06-linear-algebra-spring-2010/",
+          "level": "lanjutan"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Mathematics for Machine Learning (Deisenroth, Faisal, Ong — buku gratis)",
+          "url": "https://mml-book.com",
+          "level": "lanjutan"
+        }
       ],
       "quiz": [
-        { "id": "t4q1", "difficulty": "mudah", "question": "Berapa hasil dot product [1, 2, 3] · [4, 5, 6]?", "options": ["15", "32", "21", "28"], "correctIndex": 1, "explanation": "1×4 + 2×5 + 3×6 = 4 + 10 + 18 = 32." },
-        { "id": "t4q2", "difficulty": "mudah", "question": "Matriks A berukuran 2×3 dikalikan matriks B berukuran 3×4. Ukuran hasilnya?", "options": ["2×3", "3×3", "Tidak bisa dikalikan", "2×4"], "correctIndex": 3, "explanation": "Dimensi dalam (3 dan 3) cocok, hasilnya berukuran baris A × kolom B = 2×4." },
-        { "id": "t4q3", "difficulty": "sedang", "question": "Hitung [[1,2],[3,4]] · [[0,1],[1,0]].", "options": ["[[0,2],[4,0]]", "[[2,1],[4,3]]", "[[1,2],[3,4]]", "[[3,4],[1,2]]"], "correctIndex": 1, "explanation": "Baris1·kolom1 = 2, baris1·kolom2 = 1, baris2·kolom1 = 4, baris2·kolom2 = 3. Opsi [[3,4],[1,2]] adalah hasil B·A, bukan A·B." },
-        { "id": "t4q4", "difficulty": "sedang", "question": "Apa arti A·v = λ·v?", "options": ["v adalah vektor yang arahnya tidak berubah oleh A, hanya diskalakan oleh λ", "v selalu menjadi vektor nol", "v tegak lurus terhadap semua vektor lain", "λ adalah panjang dari A"], "correctIndex": 0, "explanation": "Itu definisi eigenvector (v) dan eigenvalue (λ)." },
-        { "id": "t4q5", "difficulty": "sedang", "question": "Apa fungsi utama perkalian matriks W·x pada satu lapisan neural network?", "options": ["Mengurutkan data", "Menghapus outlier", "Menghitung kombinasi berbobot dari semua fitur masukan sekaligus", "Membagi data latih dan uji"], "correctIndex": 2, "explanation": "Setiap baris W memberi bobot pada semua fitur x dan menjumlahkannya menjadi satu keluaran." }
+        {
+          "id": "t4q1",
+          "difficulty": "mudah",
+          "question": "Berapa hasil dot product vektor [1, 2, 3] · [4, 5, 6]?",
+          "options": [
+            "15",
+            "32",
+            "21",
+            "128"
+          ],
+          "correctIndex": 1,
+          "explanation": "1×4 + 2×5 + 3×6 = 4 + 10 + 18 = 32."
+        },
+        {
+          "id": "t4q2",
+          "difficulty": "sedang",
+          "question": "Dalam kompresi gambar piksel memakai SVD (A = U·Σ·Vᵀ), bagaimana cara kerja pendekatan rank-k?",
+          "options": [
+            "Hapus seluruh baris genap matriks",
+            "Simpan k nilai singular terbesar saja",
+            "Ganti seluruh piksel gelap dengan nol",
+            "Ganti matriks U dan Vᵀ dengan matriks identitas agar ukuran mengecil"
+          ],
+          "correctIndex": 1,
+          "explanation": "Nilai singular terbesar menyimpan struktur utama gambar, sedangkan nilai kecil banyak berisi detail halus atau noise sehingga aman dipangkas untuk kompresi."
+        },
+        {
+          "id": "t4q3",
+          "difficulty": "sedang",
+          "question": "Hitung hasil perkalian matriks [[1,2],[3,4]] · [[0,1],[1,0]].",
+          "options": [
+            "[[0,2],[4,0]]",
+            "[[2,1],[4,3]]",
+            "[[1,2],[3,4]]",
+            "[[3,4],[1,2]]"
+          ],
+          "correctIndex": 1,
+          "explanation": "Baris1·kolom1 = 2, baris1·kolom2 = 1, baris2·kolom1 = 4, baris2·kolom2 = 3. Opsi [[3,4],[1,2]] adalah hasil B·A, bukan A·B."
+        },
+        {
+          "id": "t4q4",
+          "difficulty": "sedang",
+          "question": "Apa makna persamaan A·v = λ·v pada aljabar linear?",
+          "options": [
+            "Arah v tetap, hanya diskalakan faktor λ",
+            "Vektor v berubah menjadi nol",
+            "Vektor v tegak lurus semua kolom A",
+            "Skalar λ adalah total seluruh elemen yang ada di matriks A"
+          ],
+          "correctIndex": 0,
+          "explanation": "Persamaan itu mendefinisikan eigenvector v yang arahnya tetap (hanya diperpanjang/diperpendek oleh eigenvalue λ)."
+        },
+        {
+          "id": "t4q5",
+          "difficulty": "sedang",
+          "question": "Apa peran utama operasi W·x pada satu lapisan neural network?",
+          "options": [
+            "Mengurutkan baris data latih",
+            "Membuang outlier dari tabel fitur",
+            "Hitung kombinasi berbobot seluruh fitur",
+            "Membagi dataset secara acak menjadi bagian latih, validasi, dan uji"
+          ],
+          "correctIndex": 2,
+          "explanation": "Setiap baris bobot W mengalikan seluruh fitur x lalu menjumlahkannya menjadi keluaran tiap neuron sekaligus."
+        }
       ]
     },
     {
@@ -149,58 +445,216 @@
       },
       "scroll": {
         "paragraphs": [
-          "Turunan adalah laju perubahan sesaat. Secara geometri, ia adalah kemiringan garis singgung.",
-          "Turunan parsial: turunkan terhadap satu variabel dan anggap variabel lain konstan.",
-          "Gradien menunjuk arah kenaikan tercepat. Untuk meminimalkan loss, melangkahlah berlawanan arah gradien (gradient descent) dengan learning rate η.",
-          "Aturan rantai adalah dasar dari backpropagation."
+          "Turunan adalah laju perubahan sesaat. Secara visual di grafik, turunan adalah kemiringan garis singgung kurva di titik tersebut.",
+          "Turunan parsial berarti menurunkan terhadap satu variabel sambil menganggap variabel lainnya konstan.",
+          "Gradien mengumpulkan semua turunan parsial dan menunjuk arah kenaikan tercepat. Untuk menurunkan loss ke dasar lembah, kita melangkah berlawanan arah gradien (gradient descent) dengan besar langkah learning rate η.",
+          "Aturan rantai mengalikan turunan antar lapisan fungsi dan menjadi fondasi utama backpropagation di deep learning."
         ],
         "workedExample": "f(x) = x², x = 3, η = 0,1. f'(3) = 6, maka x baru = 3 − 0,1 × 6 = 2,4.",
-        "commonMistake": "Lupa mengalikan dengan turunan fungsi dalam pada aturan rantai."
+        "commonMistake": "Lupa mengalikan dengan turunan fungsi dalam pada aturan rantai, atau melangkah searah gradien sehingga loss malah naik."
       },
       "references": [
-        { "label": "3Blue1Brown: Essence of Calculus", "url": "https://www.youtube.com/playlist?list=PLZHQObOWTQDMsr9K-rj53DwVRMYO3t5Yr" },
-        { "label": "MIT 18.01 Single Variable Calculus", "url": "https://ocw.mit.edu/courses/mathematics/18-01-single-variable-calculus-fall-2006/" },
-        { "label": "Mathematics for Machine Learning, bab Vector Calculus", "url": "https://mml-book.com" }
+        {
+          "label": "[Pemula / Visual] 3Blue1Brown: Essence of Calculus (animasi turunan & aturan rantai)",
+          "url": "https://www.youtube.com/playlist?list=PLZHQObOWTQDMsr9K-rj53DwVRMYO3t5Yr",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] Desmos Graphing Calculator (uji garis singgung & lembah kurva)",
+          "url": "https://www.desmos.com/calculator",
+          "level": "pemula"
+        },
+        {
+          "label": "[Lanjutan / Opsional] MIT 18.01 Single Variable Calculus",
+          "url": "https://ocw.mit.edu/courses/mathematics/18-01-single-variable-calculus-fall-2006/",
+          "level": "lanjutan"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Mathematics for Machine Learning: Bab Vector Calculus",
+          "url": "https://mml-book.com",
+          "level": "lanjutan"
+        }
       ],
       "quiz": [
-        { "id": "t5q1", "difficulty": "mudah", "question": "Berapa turunan dari 3x²?", "options": ["3x", "6x", "6x²", "x³"], "correctIndex": 1, "explanation": "(xⁿ)' = n·xⁿ⁻¹, jadi 3 × 2x = 6x." },
-        { "id": "t5q2", "difficulty": "sedang", "question": "Untuk f(x, y) = x²·y, berapa ∂f/∂x?", "options": ["x²", "2x", "x²y", "2xy"], "correctIndex": 3, "explanation": "Anggap y konstan: turunan x² adalah 2x, dikali y menjadi 2xy." },
-        { "id": "t5q3", "difficulty": "sedang", "question": "Berapa turunan dari (2x + 1)³?", "options": ["6(2x + 1)²", "3(2x + 1)²", "2(2x + 1)²", "3(2x + 1)³"], "correctIndex": 0, "explanation": "Aturan rantai: 3(2x + 1)² × turunan dalam (2) = 6(2x + 1)²." },
-        { "id": "t5q4", "difficulty": "sedang", "question": "Gradien fungsi loss pada suatu titik menunjuk ke arah...", "options": ["penurunan loss tercepat", "titik minimum global", "kenaikan loss tercepat; untuk meminimalkan loss kita melangkah berlawanan arahnya", "arah di mana loss tidak berubah"], "correctIndex": 2, "explanation": "Gradien menunjuk kenaikan tercepat. Gradient descent bergerak ke arah negatifnya." },
-        { "id": "t5q5", "difficulty": "sedang", "question": "f(x) = x², x = 3, learning rate 0,1. Berapa x setelah satu langkah gradient descent?", "options": ["2,7", "2,4", "3,6", "0,3"], "correctIndex": 1, "explanation": "f'(3) = 6, maka x baru = 3 − 0,1 × 6 = 2,4." }
+        {
+          "id": "t5q1",
+          "difficulty": "mudah",
+          "question": "Berapa hasil turunan dari fungsi f(x) = 3x² terhadap x?",
+          "options": [
+            "3x²",
+            "6x",
+            "6x²",
+            "x³ + 3"
+          ],
+          "correctIndex": 1,
+          "explanation": "Dengan aturan pangkat (xⁿ)' = n·xⁿ⁻¹, turunan 3x² adalah 3 × 2x = 6x."
+        },
+        {
+          "id": "t5q2",
+          "difficulty": "sedang",
+          "question": "Untuk f(x, y) = x²·y, berapa turunan parsial ∂f/∂x?",
+          "options": [
+            "x² + y",
+            "2x + y",
+            "x²·y²",
+            "2xy"
+          ],
+          "correctIndex": 3,
+          "explanation": "Anggap y tetap seperti konstanta: turunan x² adalah 2x, lalu dikali y menjadi 2xy."
+        },
+        {
+          "id": "t5q3",
+          "difficulty": "sedang",
+          "question": "Dengan aturan rantai, berapa turunan dari g(x) = (2x + 1)³?",
+          "options": [
+            "6(2x + 1)²",
+            "3(2x + 1)²",
+            "2(2x + 1)² + 1",
+            "3(2x + 1)³ + 2"
+          ],
+          "correctIndex": 0,
+          "explanation": "Turunan luar 3(2x + 1)² dikali turunan dalam 2 menghasilkan 6(2x + 1)²."
+        },
+        {
+          "id": "t5q4",
+          "difficulty": "sedang",
+          "question": "Ke arah mana vektor gradien ∇L pada kurva loss selalu menunjuk?",
+          "options": [
+            "Arah penurunan loss tercepat",
+            "Tepat menuju minimum global",
+            "Arah kenaikan loss tercepat",
+            "Arah mendatar di mana nilai fungsi loss tidak berubah sedikit pun"
+          ],
+          "correctIndex": 2,
+          "explanation": "Gradien selalu menunjuk arah kenaikan tercepat, sehingga gradient descent bergerak ke arah kebalikannya (−∇L)."
+        },
+        {
+          "id": "t5q5",
+          "difficulty": "sedang",
+          "question": "Diketahui loss L(w) = w², posisi awal w = 3, dan learning rate η = 0,1. Berapa nilai w sesudah 1 langkah gradient descent?",
+          "options": [
+            "2,7",
+            "2,4",
+            "3,6",
+            "0,3"
+          ],
+          "correctIndex": 1,
+          "explanation": "L'(3) = 2×3 = 6, sehingga w baru = 3 − 0,1 × 6 = 2,4."
+        }
       ]
     },
     {
       "topicId": 6,
       "spell": {
         "id": "s6",
-        "name": "Mantra Pandas",
+        "name": "Mantra Python & Pandas",
         "formulas": [
+          "list: data[1:3] (slicing); dict: hero['hp']; def fungsi(x): return ...",
           "import numpy as np; import pandas as pd; import matplotlib.pyplot as plt",
           "a @ b untuk perkalian matriks; a * b untuk perkalian per elemen",
           "df.isna().sum() menghitung nilai kosong per kolom",
           "df.groupby('kolom')['nilai'].mean() menghitung rata-rata per kelompok",
-          "plt.hist(x) menampilkan histogram"
+          "plt.hist(x) untuk sebaran 1 variabel; plt.scatter(x, y) untuk hubungan 2 variabel"
         ]
       },
       "scroll": {
         "paragraphs": [
-          "NumPy bekerja dengan array dan operasi vektorisasi (per elemen, tanpa loop).",
-          "pandas DataFrame adalah tabel berlabel. Langkah awal yang umum: df.head(), df.info(), df.describe(), df.isna().sum().",
-          "matplotlib: histogram untuk distribusi satu variabel, scatter plot untuk hubungan dua variabel."
+          "Python dasar adalah kunci sebelum memakai pustaka data: list menyimpan urutan berindeks mulai dari 0 (bisa diiris dengan slicing), dictionary menyimpan pasangan kunci-nilai, loop mengulang perintah, dan fungsi (def) membungkus resep agar bisa dipanggil ulang.",
+          "NumPy bekerja dengan array dan operasi vektorisasi (langsung ke seluruh elemen tanpa loop manual). Ingat: * mengalikan per elemen, sedangkan @ menghitung perkalian matriks.",
+          "pandas DataFrame adalah tabel berlabel. Rutinitas inspeksi awal: df.head(), df.info(), df.describe(), dan df.isna().sum().",
+          "matplotlib membantu membaca pola visual: histogram untuk distribusi satu variabel, dan scatter plot untuk melihat hubungan dua variabel."
         ],
-        "workedExample": "Rata-rata harga per kota: df.groupby('kota')['harga'].mean()",
-        "commonMistake": "Memakai * untuk perkalian matriks (itu perkalian per elemen). Gunakan @."
+        "workedExample": "Slicing list: [10, 20, 30, 40][1:3] → [20, 30]. Rata-rata harga per kota di pandas: df.groupby('kota')['harga'].mean().",
+        "commonMistake": "Lupa bahwa indeks Python mulai dari 0 (dan batas akhir slicing tidak ikut), atau memakai * untuk perkalian matriks NumPy padahal seharusnya @."
       },
       "references": [
-        { "label": "Python Data Science Handbook (Jake VanderPlas)", "url": "https://jakevdp.github.io/PythonDataScienceHandbook/" }
+        {
+          "label": "[Pemula / Visual] Kaggle Learn: Python (latihan interaktif gratis di browser)",
+          "url": "https://www.kaggle.com/learn/python",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] Kaggle Learn: Pandas (bersihkan & ringkas tabel langsung di notebook)",
+          "url": "https://www.kaggle.com/learn/pandas",
+          "level": "pemula"
+        },
+        {
+          "label": "[Pemula / Visual] Indonesia Belajar (YouTube): Playlist Python, Pandas & Data Science Bahasa Indonesia",
+          "url": "https://www.youtube.com/@belajaridn/playlists",
+          "level": "pemula"
+        },
+        {
+          "label": "[Lanjutan / Opsional] Python Data Science Handbook (Jake VanderPlas — buku daring gratis)",
+          "url": "https://jakevdp.github.io/PythonDataScienceHandbook/",
+          "level": "lanjutan"
+        }
       ],
       "quiz": [
-        { "id": "t6q1", "difficulty": "mudah", "question": "Jika a = np.array([1, 2, 3]), berapa hasil a * 2?", "options": ["[1, 2, 3, 1, 2, 3]", "[3, 4, 5]", "[2, 4, 6]", "Error"], "correctIndex": 2, "explanation": "Array NumPy dikalikan per elemen. Duplikasi isi terjadi pada list Python biasa, bukan array NumPy." },
-        { "id": "t6q2", "difficulty": "mudah", "question": "Operator mana yang menghitung perkalian matriks pada array NumPy?", "options": ["@", "*", "+", "%"], "correctIndex": 0, "explanation": "@ adalah perkalian matriks, sedangkan * adalah perkalian per elemen." },
-        { "id": "t6q3", "difficulty": "mudah", "question": "Perintah untuk menghitung jumlah nilai kosong di setiap kolom DataFrame df?", "options": ["df.count_missing()", "df.isna().sum()", "df.null()", "df.drop_na().sum()"], "correctIndex": 1, "explanation": "df.isna() menghasilkan True/False per sel, dan .sum() menjumlahkannya per kolom." },
-        { "id": "t6q4", "difficulty": "sedang", "question": "Perintah untuk menghitung rata-rata kolom 'harga' per 'kota'?", "options": ["df.mean('kota', 'harga')", "df['harga'].group('kota')", "df.agg('kota').mean", "df.groupby('kota')['harga'].mean()"], "correctIndex": 3, "explanation": "groupby membentuk kelompok per kota, lalu mean() dihitung pada kolom harga." },
-        { "id": "t6q5", "difficulty": "mudah", "question": "Visualisasi paling tepat untuk melihat distribusi satu variabel numerik?", "options": ["Diagram lingkaran", "Histogram", "Scatter plot (dua variabel)", "Peta panas"], "correctIndex": 1, "explanation": "Histogram menunjukkan sebaran nilai satu variabel. Scatter plot dipakai untuk hubungan dua variabel." }
+        {
+          "id": "t6q1",
+          "difficulty": "mudah",
+          "question": "Jika a = np.array([1, 2, 3]), berapa hasil ekspresi a * 2?",
+          "options": [
+            "[1, 2, 3, 1, 2, 3]",
+            "[3, 4, 5]",
+            "[2, 4, 6]",
+            "TypeError"
+          ],
+          "correctIndex": 2,
+          "explanation": "Array NumPy dikalikan per elemen menjadi [2, 4, 6]. Pengulangan isi [1, 2, 3, 1, 2, 3] hanya terjadi pada list Python biasa."
+        },
+        {
+          "id": "t6q2",
+          "difficulty": "mudah",
+          "question": "Diberikan list skor = [10, 20, 30, 40]. Apa hasil irisan (slicing) skor[1:3] di Python?",
+          "options": [
+            "[10, 20, 30]",
+            "[20, 30]",
+            "[20, 30, 40]",
+            "[10, 30, 40]"
+          ],
+          "correctIndex": 1,
+          "explanation": "Indeks Python dimulai dari 0 dan batas akhir slicing tidak diikutsertakan, jadi indeks 1 dan 2 menghasilkan [20, 30]."
+        },
+        {
+          "id": "t6q3",
+          "difficulty": "mudah",
+          "question": "Perintah pandas untuk melihat jumlah sel kosong (NaN) di tiap kolom DataFrame df adalah...",
+          "options": [
+            "df.count_missing_all()",
+            "df.isna().sum()",
+            "df.null().total()",
+            "df.drop_na().count()"
+          ],
+          "correctIndex": 1,
+          "explanation": "df.isna() menandai sel kosong sebagai True (1), lalu .sum() menjumlahkannya per kolom."
+        },
+        {
+          "id": "t6q4",
+          "difficulty": "sedang",
+          "question": "Perintah pandas yang benar untuk rata-rata kolom 'harga' per 'kota'?",
+          "options": [
+            "df.mean(group_by='kota', col='harga')",
+            "df['harga'].group_values('kota').avg()",
+            "df.aggregate_by('kota')['harga'].mean",
+            "df.groupby('kota')['harga'].mean()"
+          ],
+          "correctIndex": 3,
+          "explanation": "groupby('kota') membentuk kelompok per kota, lalu ['harga'].mean() menghitung rata-rata kolom harga di tiap kelompok."
+        },
+        {
+          "id": "t6q5",
+          "difficulty": "mudah",
+          "question": "Kamu mencatat dua kolom numerik: 'suhu_mesin' dan 'getaran'. Grafik terbaik untuk melihat pola hubungan keduanya adalah...",
+          "options": [
+            "Diagram lingkaran",
+            "Histogram frekuensi",
+            "Scatter plot dua sumbu",
+            "Diagram batang kategori tunggal"
+          ],
+          "correctIndex": 2,
+          "explanation": "Scatter plot menempatkan pasangan (x, y) sebagai titik-titik sehingga hubungan dua variabel numerik langsung terlihat."
+        }
       ]
     }
   ],
@@ -208,45 +662,208 @@
     "name": "Raja Matematika",
     "phases": [
       {
-        "phase": 1, "topicId": 1, "spellId": "s1",
+        "phase": 1,
+        "topicId": 1,
+        "spellId": "s1",
         "variants": [
-          { "scenario": "Raja Matematika memperbesar HP-nya dari 400 menjadi 500. Berapa persen kenaikannya?", "options": ["20%", "25%", "80%", "125%"], "correctIndex": 1, "explanation": "(500 − 400) ÷ 400 × 100 = 25%." },
-          { "scenario": "Perisai sang Raja melemah dari 250 menjadi 200. Berapa persen perubahannya?", "options": ["−20%", "−25%", "−5%", "−50%"], "correctIndex": 0, "explanation": "(200 − 250) ÷ 250 × 100 = −20%. Angka 25% muncul jika salah memakai nilai baru sebagai dasar." }
+          {
+            "scenario": "Raja Matematika memperbesar HP-nya dari 400 menjadi 500. Berapa persen kenaikannya?",
+            "options": [
+              "20%",
+              "25%",
+              "80%",
+              "125%"
+            ],
+            "correctIndex": 1,
+            "explanation": "(500 − 400) ÷ 400 × 100 = 25%. Nilai lama (400) selalu menjadi pembagi."
+          },
+          {
+            "scenario": "Perisai sang Raja melemah dari 250 menjadi 200. Berapa persen perubahannya?",
+            "options": [
+              "−20%",
+              "−25%",
+              "−5%",
+              "−50%"
+            ],
+            "correctIndex": 0,
+            "explanation": "(200 − 250) ÷ 250 × 100 = −20%. Angka −25% muncul jika salah memakai nilai baru sebagai dasar."
+          }
         ]
       },
       {
-        "phase": 2, "topicId": 2, "spellId": "s2",
+        "phase": 2,
+        "topicId": 2,
+        "spellId": "s2",
         "variants": [
-          { "scenario": "20% serangan sang Raja adalah serangan Api. Perisaimu menyala dengan peluang 0,9 jika serangannya Api dan 0,1 jika bukan. Perisai menyala. Berapa peluang serangan itu Api?", "options": ["Sekitar 18%", "Sekitar 69%", "90%", "20%"], "correctIndex": 1, "explanation": "0,9×0,2 ÷ (0,9×0,2 + 0,1×0,8) = 0,18 ÷ 0,26 ≈ 0,69." },
-          { "scenario": "10% serangan sang Raja adalah serangan Es. Perisai biru menyala dengan peluang 0,8 jika serangannya Es dan 0,2 jika bukan. Perisai menyala. Berapa peluang serangan itu Es?", "options": ["80%", "10%", "Sekitar 31%", "Sekitar 8%"], "correctIndex": 2, "explanation": "0,8×0,1 ÷ (0,8×0,1 + 0,2×0,9) = 0,08 ÷ 0,26 ≈ 0,31." }
+          {
+            "scenario": "20% serangan sang Raja adalah serangan Api. Perisaimu menyala dengan peluang 0,9 jika serangannya Api dan 0,1 jika bukan. Perisai menyala. Berapa peluang serangan itu Api?",
+            "options": [
+              "Sekitar 18%",
+              "Sekitar 69%",
+              "Sekitar 90%",
+              "Sekitar 20%"
+            ],
+            "correctIndex": 1,
+            "explanation": "0,9×0,2 ÷ (0,9×0,2 + 0,1×0,8) = 0,18 ÷ 0,26 ≈ 69%."
+          },
+          {
+            "scenario": "10% serangan sang Raja adalah serangan Es. Perisai biru menyala dengan peluang 0,8 jika serangannya Es dan 0,2 jika bukan. Perisai menyala. Berapa peluang serangan itu Es?",
+            "options": [
+              "Sekitar 80%",
+              "Sekitar 10%",
+              "Sekitar 31%",
+              "Sekitar 8%"
+            ],
+            "correctIndex": 2,
+            "explanation": "0,8×0,1 ÷ (0,8×0,1 + 0,2×0,9) = 0,08 ÷ 0,26 ≈ 31%."
+          }
         ]
       },
       {
-        "phase": 3, "topicId": 3, "spellId": "s3",
+        "phase": 3,
+        "topicId": 3,
+        "spellId": "s3",
         "variants": [
-          { "scenario": "Sang Raja mengklaim koin kutukannya adil (H0). Setelah banyak lemparan, p-value = 0,02 dan α = 0,05. Keputusanmu?", "options": ["Tolak H0: ada bukti koinnya tidak adil", "Gagal menolak H0: koinnya pasti adil", "Peluang koin itu adil adalah 2%", "H1 benar dengan kepastian 98%"], "correctIndex": 0, "explanation": "p-value 0,02 lebih kecil dari α = 0,05, jadi H0 ditolak. p-value bukan peluang H0 benar." },
-          { "scenario": "Pada ujian lain, p-value = 0,20 dan α = 0,05. Keputusanmu?", "options": ["Tolak H0", "Gagal menolak H0: bukti belum cukup, bukan berarti H0 pasti benar", "Peluang H0 benar adalah 20%", "H1 pasti benar"], "correctIndex": 1, "explanation": "0,20 lebih besar dari α, jadi kita gagal menolak H0. Itu bukan bukti bahwa H0 benar." }
+          {
+            "scenario": "Sang Raja mengklaim koin kutukannya adil (H0). Setelah banyak lemparan, p-value = 0,02 dan α = 0,05. Keputusanmu?",
+            "options": [
+              "Tolak H0: ada bukti koin tak adil",
+              "Gagal menolak H0 karena koin tersebut sudah pasti 100% adil",
+              "Simpulkan bahwa peluang koin sang Raja benar-benar adil tepat 2%",
+              "Nyatakan bahwa hipotesis alternatif H1 terbukti benar dengan kepastian 98%"
+            ],
+            "correctIndex": 0,
+            "explanation": "p-value 0,02 lebih kecil dari α = 0,05 sehingga H0 ditolak. p-value bukan peluang H0 benar."
+          },
+          {
+            "scenario": "Pada ujian kedua, p-value = 0,20 dengan α = 0,05. Keputusan paling tepat?",
+            "options": [
+              "Tolak H0 dan nyatakan mantra sang Raja terbukti curang",
+              "Gagal menolak H0: bukti belum cukup",
+              "Simpulkan bahwa peluang H0 benar adalah tepat sebesar 20%",
+              "Anggap H1 pasti benar karena nilai p-value positif"
+            ],
+            "correctIndex": 1,
+            "explanation": "0,20 lebih besar dari α = 0,05, jadi kita gagal menolak H0—artinya bukti belum cukup, bukan membuktikan H0 benar."
+          }
         ]
       },
       {
-        "phase": 4, "topicId": 4, "spellId": "s4",
+        "phase": 4,
+        "topicId": 4,
+        "spellId": "s4",
         "variants": [
-          { "scenario": "Gerbang rune mengubah vektor dengan matriks A = [[2,0],[0,3]]. Vektor masukanmu v = [1, 2]. Berapa A·v?", "options": ["[2, 6]", "[3, 5]", "[2, 3]", "[1, 6]"], "correctIndex": 0, "explanation": "Baris1·v = 2×1 + 0×2 = 2. Baris2·v = 0×1 + 3×2 = 6." },
-          { "scenario": "Gerbang rune lain memakai A = [[1,1],[0,2]] dan vektor v = [3, 1]. Berapa A·v?", "options": ["[3, 2]", "[4, 1]", "[4, 2]", "[2, 4]"], "correctIndex": 2, "explanation": "Baris1·v = 1×3 + 1×1 = 4. Baris2·v = 0×3 + 2×1 = 2." }
+          {
+            "scenario": "Gerbang rune mengubah vektor dengan matriks A = [[2,0],[0,3]]. Vektor masukanmu v = [1, 2]. Berapa A·v?",
+            "options": [
+              "[2, 6]",
+              "[3, 5]",
+              "[2, 3]",
+              "[1, 6]"
+            ],
+            "correctIndex": 0,
+            "explanation": "Baris1·v = 2×1 + 0×2 = 2. Baris2·v = 0×1 + 3×2 = 6."
+          },
+          {
+            "scenario": "Gerbang rune lain memakai A = [[1,1],[0,2]] dan vektor v = [3, 1]. Berapa A·v?",
+            "options": [
+              "[3, 2]",
+              "[4, 1]",
+              "[4, 2]",
+              "[2, 4]"
+            ],
+            "correctIndex": 2,
+            "explanation": "Baris1·v = 1×3 + 1×1 = 4. Baris2·v = 0×3 + 2×1 = 2."
+          }
         ]
       },
       {
-        "phase": 5, "topicId": 5, "spellId": "s5",
+        "phase": 5,
+        "topicId": 5,
+        "spellId": "s5",
         "variants": [
-          { "scenario": "Kekuatan sang Raja memenuhi f(x) = (x − 4)², dan kamu berdiri di x = 0. Dengan learning rate 0,25, di mana kamu berdiri setelah satu langkah gradient descent?", "options": ["−2", "2", "4", "1"], "correctIndex": 1, "explanation": "f'(x) = 2(x − 4), jadi f'(0) = −8. x baru = 0 − 0,25 × (−8) = 2." },
-          { "scenario": "Sekarang kekuatannya f(x) = (x − 6)², kamu di x = 0, learning rate 0,25. Posisimu setelah satu langkah?", "options": ["3", "−3", "6", "1,5"], "correctIndex": 0, "explanation": "f'(0) = 2(0 − 6) = −12. x baru = 0 − 0,25 × (−12) = 3." }
+          {
+            "scenario": "Raja Matematika menjebakmu di lereng berkabut L(x) = (x − 4)² pada posisi x = 0! Kendalikan langkah gradient descent agar kamu turun stabil ke dasar lembah.",
+            "options": [
+              "−2",
+              "2",
+              "4",
+              "1"
+            ],
+            "correctIndex": 1,
+            "explanation": "f'(0) = 2(0 − 4) = −8. Dengan learning rate 0,25: x baru = 0 − 0,25 × (−8) = 2.",
+            "interactiveChallenge": {
+              "id": "boss1p5v1_grad",
+              "type": "sliderChallenge",
+              "prompt": "Atur learning rate (η) di lab Turun Lembah Berkabut agar kamu meluncur dari x = 0 ke dasar lembah x = 4 (loss < 0,5) tanpa terlempar balik!",
+              "labId": "gradient",
+              "params": {
+                "startX": 0,
+                "targetX": 4,
+                "maxLoss": 0.5
+              },
+              "targetLabel": "Capai dasar lembah Raja Matematika (loss < 0,5) dengan learning rate stabil",
+              "hint": "Jika posisi x malah melompat-lompat menjauhi 4, kecilkan nilai learning rate η agar langkahmu tidak kebablasan.",
+              "why": "Gradient descent melangkah berlawanan arah gradien (x − η·f'(x)); learning rate yang pas membawa kita mendarat mulus di titik minimum."
+            }
+          },
+          {
+            "scenario": "Sekarang kekuatan sang Raja mengikuti f(x) = (x − 6)², kamu di x = 0, learning rate 0,25. Posisimu setelah satu langkah?",
+            "options": [
+              "3",
+              "−3",
+              "6",
+              "1,5"
+            ],
+            "correctIndex": 0,
+            "explanation": "f'(0) = 2(0 − 6) = −12. x baru = 0 − 0,25 × (−12) = 3."
+          }
         ]
       },
       {
-        "phase": 6, "topicId": 6, "spellId": "s6",
+        "phase": 6,
+        "topicId": 6,
+        "spellId": "s6",
         "variants": [
-          { "scenario": "Gulungan catatan serangan sang Raja adalah DataFrame df dengan kolom 'jenis' dan 'damage'. Perintah untuk rata-rata damage per jenis serangan?", "options": ["df.groupby('jenis')['damage'].mean()", "df.mean('jenis')", "df['damage'].group('jenis')", "df.avg('jenis', 'damage')"], "correctIndex": 0, "explanation": "groupby membentuk kelompok per jenis, lalu mean() dihitung pada kolom damage." },
-          { "scenario": "Untuk melihat sebaran nilai damage sang Raja, perintah mana yang tepat?", "options": ["plt.hist(df['damage'])", "plt.pie(df['damage'])", "df.hist_damage()", "plt.scatter(df['damage'])"], "correctIndex": 0, "explanation": "plt.hist menampilkan distribusi satu variabel. scatter butuh dua variabel." }
+          {
+            "scenario": "Gulungan catatan serangan sang Raja adalah DataFrame df dengan kolom 'jenis' dan 'damage'. Perintah untuk rata-rata damage per jenis serangan?",
+            "options": [
+              "df.groupby('jenis')['damage'].mean()",
+              "df.mean(by_group='jenis', col='damage')",
+              "df['damage'].group_by_key('jenis').avg()",
+              "df.summarize_avg('jenis', 'damage').all()"
+            ],
+            "correctIndex": 0,
+            "explanation": "groupby('jenis') mengelompokkan baris per jenis serangan, lalu ['damage'].mean() menghitung rata-ratanya."
+          },
+          {
+            "scenario": "Raja Matematika menyusupkan bug pada skrip NumPy pertahananmu yang seharusnya melakukan perkalian matriks bobot W dengan fitur X! Temukan baris yang salah!",
+            "options": [
+              "plt.hist(df['damage'])",
+              "plt.pie(df['damage'], bins=10)",
+              "df.hist_damage_all_columns()",
+              "plt.scatter(df['damage'], label=1)"
+            ],
+            "correctIndex": 0,
+            "explanation": "Operator * pada NumPy hanya mengalikan per elemen; perkalian matriks harus memakai operator @.",
+            "interactiveChallenge": {
+              "id": "boss1p6v2_bug",
+              "type": "spotTheBug",
+              "prompt": "Klik baris kode NumPy yang diam-diam salah melakukan perkalian per elemen, padahal seharusnya perkalian matriks!",
+              "codeLines": [
+                "import numpy as np",
+                "W = np.array([[2, 1], [0, 3]])",
+                "X = np.array([[1, 4], [2, 1]])",
+                "hasil = W * X  # ingin perkalian matriks",
+                "print(hasil)"
+              ],
+              "bugLineIndex": 3,
+              "fixedLine": "hasil = W @ X  # perkalian matriks",
+              "language": "python",
+              "hint": "Periksa simbol operator antara W dan X pada baris perhitungan hasil.",
+              "why": "Di NumPy, tanda * menghitung perkalian elemen sejajar, sedangkan tanda @ menghitung perkalian matriks yang benar."
+            }
+          }
         ]
       }
     ]

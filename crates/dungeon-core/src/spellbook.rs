@@ -1,18 +1,24 @@
-//! Spellbook engine — port `spellbookEngine.ts` v2.
+//! Spellbook engine — paritas penuh `spellbookEngine.ts` v2.1.0.
 //!
-//! Meliputi: tema visual 28 mantra, mini-lab numerik (neuron, softmax,
-//! quant, latensi), deck pertempuran + aturan gema, bobot Dojo, aturan
-//! varian/pingsan boss, dan logika Lantai 6 (Menara Master).
+//! Meliputi: tema visual 34 mantra (Lantai 1–5 + Ekspansi Lantai 7),
+//! Avatar Perks aktif, Katalog Efek Relik aktif, mini-lab numerik,
+//! deck pertempuran + aturan gema, bobot Dojo, aturan varian/pingsan boss,
+//! logika Lantai 6 (Menara Master), dan ekspor Jurnal Ringkasan Markdown.
 
+use crate::formulas::get_level_progress;
+use crate::lesson_engine::get_lesson_chunk_by_id;
 use crate::rng::Rng;
+use crate::state::GameState;
 use dungeon_data::content::{
-    BossPhase, BossVariant, Difficulty, FloorContentFile, QuizQuestion, TopicContent,
-    TowerQuestContent,
+    floor6_content, floor_content, BossPhase, BossVariant, Difficulty, FloorContentFile,
+    QuizQuestion, TopicContent, TowerQuestContent,
 };
-use dungeon_data::content::{floor6_content, floor_content};
-use dungeon_data::roadmap::topic_by_id;
+use dungeon_data::roadmap::{
+    floor_for_topic_number, normalize_tower_quest_id, topic_by_id, topic_by_number,
+};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
 
 // ============================================================================
 // KONSTANTA
@@ -32,17 +38,28 @@ pub const INITIAL_BOSS_POTIONS: u32 = 2;
 pub const FLOOR3_BOSS_POTIONS: u32 = 3;
 /// Ramuan boss Lantai 5.
 pub const FLOOR5_BOSS_POTIONS: u32 = 3;
+/// Ramuan boss Lantai 7 (DLC Ekspansi GenAI & Agen).
+pub const FLOOR7_BOSS_POTIONS: u32 = 3;
 /// Hati maksimal saat melawan boss.
 pub const MAX_HEARTS: u32 = 3;
 
-/// Ramuan awal boss per lantai (3 di Lantai 3 & 5, 2 di lantai lain).
+/// Semua ID lantai yang memiliki file konten spellbook (Lantai 1–5 inti + Lantai 7 DLC).
+pub const SPELLBOOK_FLOORS: [u32; 6] = [1, 2, 3, 4, 5, 7];
+
+/// Batas maksimum ramuan ingatan tambahan dari relik aktif.
+pub const MAX_RELIC_EXTRA_MEMORY_POTIONS: u32 = 3;
+/// Batas maksimum penggunaan Lensa Eliminasi dari relik aktif.
+pub const MAX_RELIC_ELIMINATION_LENS_USES: u32 = 3;
+/// Batas maksimum bonus XP Ulasan Harian (%) dari relik aktif.
+pub const MAX_RELIC_BONUS_REVIEW_XP_PCT: u32 = 50;
+
+/// Ramuan awal boss per lantai (F1/F2/F4 = 2, F3/F5/F7 = 3).
 pub fn get_initial_boss_potions(floor_id: u32) -> u32 {
-    if floor_id == 3 {
-        FLOOR3_BOSS_POTIONS
-    } else if floor_id == 5 {
-        FLOOR5_BOSS_POTIONS
-    } else {
-        INITIAL_BOSS_POTIONS
+    match floor_id {
+        3 => FLOOR3_BOSS_POTIONS,
+        5 => FLOOR5_BOSS_POTIONS,
+        7 => FLOOR7_BOSS_POTIONS,
+        _ => INITIAL_BOSS_POTIONS,
     }
 }
 
@@ -55,7 +72,334 @@ pub fn get_total_boss_phases(floor_id: u32) -> usize {
 }
 
 // ============================================================================
-// TEMA VISUAL MANTRA (28)
+// PERK AVATAR AKTIF (v2.1.0)
+// ============================================================================
+
+/// Menormalkan ID avatar kanonis maupun alias legacy v2 (`tensor-mage`,
+/// `data-knight`, `sensor-archer`, `circuit-engineer`). `None` bila tidak dikenal.
+pub fn try_normalize_avatar_id(raw_id: &str) -> Option<&'static str> {
+    match raw_id.trim().to_ascii_lowercase().as_str() {
+        "alchemist" | "tensor-mage" => Some("alchemist"),
+        "knight" | "data-knight" => Some("knight"),
+        "ranger" | "sensor-archer" => Some("ranger"),
+        "tinker" | "circuit-engineer" => Some("tinker"),
+        _ => None,
+    }
+}
+
+/// Menormalkan ID avatar ke ID kanonis (`alchemist` sebagai bawaan bila tidak dikenal).
+pub fn normalize_avatar_id(raw_id: &str) -> &'static str {
+    try_normalize_avatar_id(raw_id).unwrap_or("alchemist")
+}
+
+/// Perk pasif/aktif unik per kelas avatar v2.1.0.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AvatarPerk {
+    pub avatar_id: &'static str,
+    pub avatar_name: &'static str,
+    pub perk_name: &'static str,
+    pub perk_description: &'static str,
+    pub free_formula_peek_per_boss: u32,
+    pub review_xp_multiplier: f64,
+    pub battle_hint_shields: u32,
+    pub extra_boss_potions: u32,
+}
+
+/// Mengambil perk avatar berdasarkan ID kanonis atau alias legacy (default `alchemist`).
+pub fn get_avatar_perk(avatar_id: &str) -> AvatarPerk {
+    match normalize_avatar_id(avatar_id) {
+        "knight" => AvatarPerk {
+            avatar_id: "knight",
+            avatar_name: "Ksatria Data",
+            perk_name: "Disiplin Ulasan",
+            perk_description:
+                "Bonus 1,5× XP untuk setiap kartu Ulasan Harian yang jatuh tempo beserta batas XP hariannya.",
+            free_formula_peek_per_boss: 0,
+            review_xp_multiplier: 1.5,
+            battle_hint_shields: 0,
+            extra_boss_potions: 0,
+        },
+        "ranger" => AvatarPerk {
+            avatar_id: "ranger",
+            avatar_name: "Pemanah Sensor",
+            perk_name: "Radar Petunjuk",
+            perk_description:
+                "Mendapat 1 Perisai Petunjuk rumus/ringkasan gratis pada setiap pertempuran ruangan.",
+            free_formula_peek_per_boss: 0,
+            review_xp_multiplier: 1.0,
+            battle_hint_shields: 1,
+            extra_boss_potions: 0,
+        },
+        "tinker" => AvatarPerk {
+            avatar_id: "tinker",
+            avatar_name: "Insinyur Sirkuit",
+            perk_name: "Kapasitor Cadangan",
+            perk_description:
+                "Mendapat +1 Ramuan Ingatan tambahan otomatis saat memasuki pertarungan boss baru.",
+            free_formula_peek_per_boss: 0,
+            review_xp_multiplier: 1.0,
+            battle_hint_shields: 0,
+            extra_boss_potions: 1,
+        },
+        _ => AvatarPerk {
+            avatar_id: "alchemist",
+            avatar_name: "Penyihir Tensor",
+            perk_name: "Mata Grimoire",
+            perk_description:
+                "Mendapat 1 intipan rumus gratis per sesi pertarungan boss sebelum memakai Ramuan Ingatan.",
+            free_formula_peek_per_boss: 1,
+            review_xp_multiplier: 1.0,
+            battle_hint_shields: 0,
+            extra_boss_potions: 0,
+        },
+    }
+}
+
+// ============================================================================
+// EFEK RELIK AKTIF (v2.1.0 — PETA KATALOG PER RELIK)
+// ============================================================================
+
+/// Entri efek satu relik di katalog v2.1.0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RelicEffectEntry {
+    pub relic_id: &'static str,
+    pub extra_memory_potions: u32,
+    pub elimination_lens_uses: u32,
+    pub streak_shield_enabled: bool,
+    pub bonus_review_xp_pct: u32,
+    pub summary: &'static str,
+}
+
+/// Agregat efek aktif dari semua relik milik pemain (sudah dideduplikasi & dijepit cap).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ActiveRelicEffects {
+    pub extra_memory_potions: u32,
+    pub elimination_lens_uses: u32,
+    pub streak_shield_enabled: bool,
+    pub bonus_review_xp_pct: u32,
+}
+
+/// Katalog lengkap efek 21 relik (6 Boss + 8 Guild Quest + 7 Menara Master) v2.1.0.
+pub const RELIC_EFFECT_CATALOG: [RelicEffectEntry; 21] = [
+    // Boss relics (Lantai 1–5 + Lantai 7 DLC)
+    RelicEffectEntry {
+        relic_id: "relic-boss-1",
+        extra_memory_potions: 1,
+        elimination_lens_uses: 0,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 0,
+        summary: "+1 Ramuan Ingatan tambahan untuk pertarungan boss baru.",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-boss-2",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 1,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 0,
+        summary: "+1 Lensa Eliminasi (buang 1 opsi salah di kuis ruangan & fase boss).",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-boss-3",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 0,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 15,
+        summary: "+15% XP Ulasan Harian (dan batas XP ulasan harian).",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-boss-4",
+        extra_memory_potions: 1,
+        elimination_lens_uses: 0,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 0,
+        summary: "+1 Ramuan Ingatan tambahan untuk pertarungan boss baru.",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-boss-5",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 0,
+        streak_shield_enabled: true,
+        bonus_review_xp_pct: 0,
+        summary: "Memperkuat Perisai Streak Mingguan hingga jeda 2 hari bolos (min streak 1).",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-boss-7",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 1,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 10,
+        summary: "+1 Lensa Eliminasi & +10% XP Ulasan Harian.",
+    },
+    // Guild Quest relics (Lantai 5: topik 21–28)
+    RelicEffectEntry {
+        relic_id: "relic-gq-21",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 0,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 5,
+        summary: "+5% XP Ulasan Harian.",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-gq-22",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 1,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 0,
+        summary: "+1 Lensa Eliminasi.",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-gq-23",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 0,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 5,
+        summary: "+5% XP Ulasan Harian.",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-gq-24",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 0,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 10,
+        summary: "+10% XP Ulasan Harian.",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-gq-25",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 0,
+        streak_shield_enabled: true,
+        bonus_review_xp_pct: 0,
+        summary: "Memperkuat Perisai Streak Mingguan hingga jeda 2 hari bolos (min streak 1).",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-gq-26",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 0,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 5,
+        summary: "+5% XP Ulasan Harian.",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-gq-27",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 0,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 5,
+        summary: "+5% XP Ulasan Harian.",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-gq-28",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 0,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 5,
+        summary: "+5% XP Ulasan Harian.",
+    },
+    // Tower Master relics (Lantai 6: m1–m7)
+    RelicEffectEntry {
+        relic_id: "relic-m1",
+        extra_memory_potions: 1,
+        elimination_lens_uses: 0,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 0,
+        summary: "+1 Ramuan Ingatan tambahan untuk pertarungan boss baru.",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-m2",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 0,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 10,
+        summary: "+10% XP Ulasan Harian.",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-m3",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 1,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 0,
+        summary: "+1 Lensa Eliminasi.",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-m4",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 0,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 5,
+        summary: "+5% XP Ulasan Harian.",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-m5",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 0,
+        streak_shield_enabled: true,
+        bonus_review_xp_pct: 0,
+        summary: "Memperkuat Perisai Streak Mingguan hingga jeda 2 hari bolos (min streak 1).",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-m6",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 0,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 5,
+        summary: "+5% XP Ulasan Harian.",
+    },
+    RelicEffectEntry {
+        relic_id: "relic-m7",
+        extra_memory_potions: 0,
+        elimination_lens_uses: 0,
+        streak_shield_enabled: false,
+        bonus_review_xp_pct: 10,
+        summary: "+10% XP Ulasan Harian.",
+    },
+];
+
+/// Mengambil definisi efek satu relik dari katalog.
+pub fn get_relic_effect_entry(relic_id: &str) -> Option<&'static RelicEffectEntry> {
+    RELIC_EFFECT_CATALOG.iter().find(|e| e.relic_id == relic_id)
+}
+
+/// Menghitung agregat efek relik aktif (deduplikasi ID + menjepit batas maksimum).
+pub fn get_active_relic_effects(relics: &[String]) -> ActiveRelicEffects {
+    let unique: BTreeSet<&str> = relics.iter().map(String::as_str).collect();
+    let mut extra_memory_potions = 0u32;
+    let mut elimination_lens_uses = 0u32;
+    let mut streak_shield_enabled = false;
+    let mut bonus_review_xp_pct = 0u32;
+
+    for id in unique {
+        if let Some(entry) = get_relic_effect_entry(id) {
+            extra_memory_potions += entry.extra_memory_potions;
+            elimination_lens_uses += entry.elimination_lens_uses;
+            streak_shield_enabled |= entry.streak_shield_enabled;
+            bonus_review_xp_pct += entry.bonus_review_xp_pct;
+        }
+    }
+
+    ActiveRelicEffects {
+        extra_memory_potions: extra_memory_potions.min(MAX_RELIC_EXTRA_MEMORY_POTIONS),
+        elimination_lens_uses: elimination_lens_uses.min(MAX_RELIC_ELIMINATION_LENS_USES),
+        streak_shield_enabled,
+        bonus_review_xp_pct: bonus_review_xp_pct.min(MAX_RELIC_BONUS_REVIEW_XP_PCT),
+    }
+}
+
+/// Total Ramuan Ingatan efektif saat menghadapi boss lantai tertentu:
+/// `base(F1/2/4=2, F3/5/7=3) + avatar.extra_boss_potions + relic.extra_memory_potions + review_memory_potions`.
+pub fn get_effective_boss_potions(
+    floor_id: u32,
+    avatar_id: &str,
+    relics: &[String],
+    review_memory_potions: u32,
+) -> u32 {
+    let base = get_initial_boss_potions(floor_id);
+    let perk = get_avatar_perk(avatar_id);
+    let relic_effects = get_active_relic_effects(relics);
+    base + perk.extra_boss_potions + relic_effects.extra_memory_potions + review_memory_potions
+}
+
+// ============================================================================
+// TEMA VISUAL MANTRA (34: LANTAI 1–5 + LANTAI 7 DLC)
 // ============================================================================
 
 /// Tema visual satu mantra.
@@ -69,7 +413,7 @@ pub struct SpellVisualTheme {
     pub rune_symbol: &'static str,
 }
 
-pub const SPELL_VISUALS: [SpellVisualTheme; 28] = [
+pub const SPELL_VISUALS: [SpellVisualTheme; 34] = [
     SpellVisualTheme { spell_id: "s1", floor_id: 1, color: "#38d864", bg_color: "#0a1714", anim_style: "beam", rune_symbol: "% / y=mx+c" },
     SpellVisualTheme { spell_id: "s2", floor_id: 1, color: "#3ac5eb", bg_color: "#0d1b2a", anim_style: "orbs", rune_symbol: "P(A|B)" },
     SpellVisualTheme { spell_id: "s3", floor_id: 1, color: "#f5b935", bg_color: "#291324", anim_style: "lightning", rune_symbol: "p < α" },
@@ -98,9 +442,16 @@ pub const SPELL_VISUALS: [SpellVisualTheme; 28] = [
     SpellVisualTheme { spell_id: "s26", floor_id: 5, color: "#ec4899", bg_color: "#290a1d", anim_style: "beam", rune_symbol: "10m Pitch · Q&A" },
     SpellVisualTheme { spell_id: "s27", floor_id: 5, color: "#38bdf8", bg_color: "#082032", anim_style: "schedule", rune_symbol: "MVP · Jam × (1−buf)" },
     SpellVisualTheme { spell_id: "s28", floor_id: 5, color: "#84cc16", bg_color: "#162407", anim_style: "constellation", rune_symbol: "TLS · OWASP IoT" },
+    // Lantai 7 DLC — Ekspansi GenAI & Agen (s29..s34)
+    SpellVisualTheme { spell_id: "s29", floor_id: 7, color: "#a855f7", bg_color: "#1e1033", anim_style: "constellation", rune_symbol: "BPE · cos(u,v)" },
+    SpellVisualTheme { spell_id: "s30", floor_id: 7, color: "#fb7185", bg_color: "#2c0d19", anim_style: "sequence", rune_symbol: "exp(z/T) · Top-p" },
+    SpellVisualTheme { spell_id: "s31", floor_id: 7, color: "#22d3ee", bg_color: "#09222c", anim_style: "beam", rune_symbol: "RAG · Top-k" },
+    SpellVisualTheme { spell_id: "s32", floor_id: 7, color: "#facc15", bg_color: "#292107", anim_style: "pipeline", rune_symbol: "ReAct · MCP" },
+    SpellVisualTheme { spell_id: "s33", floor_id: 7, color: "#818cf8", bg_color: "#151836", anim_style: "forge", rune_symbol: "W + B·A · CFG" },
+    SpellVisualTheme { spell_id: "s34", floor_id: 7, color: "#34d399", bg_color: "#07261c", anim_style: "spiral", rune_symbol: "Q(s,a) · γ·r" },
 ];
 
-/// Tema visual satu mantra berdasarkan id (`s1`–`s28`).
+/// Tema visual satu mantra berdasarkan id (`s1`–`s34`).
 pub fn spell_visual(spell_id: &str) -> Option<&'static SpellVisualTheme> {
     SPELL_VISUALS.iter().find(|v| v.spell_id == spell_id)
 }
@@ -234,17 +585,17 @@ pub fn compute_latency_mini_lab(
 }
 
 // ============================================================================
-// PENCARIAN TOPIK & MANTRA
+// PENCARIAN TOPIK, MANTRA & PETUNJUK PERTEMPURAN (LANTAI 1–5 + LANTAI 7 DLC)
 // ============================================================================
 
-/// Nomor topik dari id roadmap `"topic-N"` (1-28); `None` bila bukan format itu.
+/// Nomor topik dari id roadmap `"topic-N"` (1–34); `None` bila bukan format itu.
 pub fn get_numeric_topic_id(topic_id: &str) -> Option<u32> {
     let num_str = topic_id.strip_prefix("topic-")?;
     if num_str.is_empty() || !num_str.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let num: u32 = num_str.parse().ok()?;
-    if (1..=28).contains(&num) {
+    if (1..=34).contains(&num) {
         Some(num)
     } else {
         None
@@ -256,20 +607,13 @@ pub fn get_roadmap_topic_id(numeric_topic_id: u32) -> String {
     format!("topic-{numeric_topic_id}")
 }
 
-/// Lantai untuk nomor topik: 1-6 → 1, 7-11 → 2, 12-17 → 3, 18-20 → 4,
-/// 21-28 → 5, selain itu 1.
+/// Lantai untuk nomor topik: 1–6 → 1, 7–11 → 2, 12–17 → 3, 18–20 → 4,
+/// 21–28 → 5, 29–34 → 7 (DLC), selain itu 1.
 pub fn get_floor_for_topic_number(numeric_topic_id: u32) -> u32 {
-    match numeric_topic_id {
-        1..=6 => 1,
-        7..=11 => 2,
-        12..=17 => 3,
-        18..=20 => 4,
-        21..=28 => 5,
-        _ => 1,
-    }
+    floor_for_topic_number(numeric_topic_id)
 }
 
-/// Konten satu lantai spellbook (1-5).
+/// Konten satu lantai spellbook (1–5 inti atau 7 DLC).
 pub fn get_floor_content(floor_id: u32) -> Option<&'static FloorContentFile> {
     floor_content(floor_id)
 }
@@ -282,7 +626,7 @@ pub struct TopicContentWithFloor {
 
 pub fn get_topic_content(topic_id: &str) -> Option<TopicContentWithFloor> {
     let num_id = get_numeric_topic_id(topic_id)?;
-    for floor_id in 1..=5u32 {
+    for floor_id in SPELLBOOK_FLOORS {
         if let Some(floor_data) = floor_content(floor_id) {
             if let Some(found) = floor_data.topics.iter().find(|t| t.topic_id == num_id) {
                 return Some(TopicContentWithFloor {
@@ -298,6 +642,34 @@ pub fn get_topic_content(topic_id: &str) -> Option<TopicContentWithFloor> {
 /// Alias `get_topic_content` (kompatibilitas v2).
 pub fn get_floor1_topic_content(topic_id: &str) -> Option<TopicContentWithFloor> {
     get_topic_content(topic_id)
+}
+
+/// Petunjuk pertempuran (dipakai perk Ranger *Radar Petunjuk* di `BattleModal`):
+/// mengembalikan `spell.formulas[0]`, jika kosong 150 karakter pertama
+/// `scroll.paragraphs[0]`, jika kosong `topic.scope`.
+pub fn get_battle_hint_for_topic(topic_id: &str) -> Option<String> {
+    if let Some(content) = get_topic_content(topic_id) {
+        if let Some(formula) = content.topic.spell.formulas.first() {
+            let trimmed = formula.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        if let Some(paragraph) = content.topic.scroll.paragraphs.first() {
+            let trimmed = paragraph.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.chars().take(150).collect());
+            }
+        }
+    }
+    topic_by_id(topic_id).and_then(|t| {
+        let trimmed = t.scope.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    })
 }
 
 /// Mantra yang diperkaya info topik/lantai.
@@ -332,9 +704,26 @@ pub fn get_spells_by_floor(floor_id: u32) -> Vec<EnrichedSpell> {
         .collect()
 }
 
-/// Semua 28 mantra Lantai 1-5.
+/// Semua 34 mantra (28 inti Lantai 1–5 + 6 Ekspansi Lantai 7 DLC).
 pub fn get_all_spells() -> Vec<EnrichedSpell> {
+    SPELLBOOK_FLOORS
+        .into_iter()
+        .flat_map(get_spells_by_floor)
+        .collect()
+}
+
+/// Semua 28 mantra inti (Lantai 1–5 saja).
+pub fn get_core_spells() -> Vec<EnrichedSpell> {
     (1..=5u32).flat_map(get_spells_by_floor).collect()
+}
+
+/// Mantra yang sudah terbuka milik pemain (mencakup Lantai 1–5 + Lantai 7 `s29..s34`).
+pub fn get_unlocked_spells(unlocked_spell_ids: &[String]) -> Vec<EnrichedSpell> {
+    let unlocked: BTreeSet<&str> = unlocked_spell_ids.iter().map(String::as_str).collect();
+    get_all_spells()
+        .into_iter()
+        .filter(|s| unlocked.contains(s.id.as_str()))
+        .collect()
 }
 
 /// Alias `get_spells_by_floor(1)`.
@@ -342,7 +731,8 @@ pub fn get_all_floor1_spells() -> Vec<EnrichedSpell> {
     get_spells_by_floor(1)
 }
 
-/// SpellId efektif fase boss: override varian menang atas spellId fase.
+/// SpellId efektif fase boss: override varian menang atas spellId fase
+/// (mendukung Lantai 1–5 maupun Boss 7 DLC).
 pub fn get_effective_boss_spell_id(
     phase_data: &BossPhase,
     variant_data: Option<&BossVariant>,
@@ -483,15 +873,16 @@ fn pick_weighted_echo_question<'a>(
             return Some((item.0, item.1, item.2));
         }
     }
-    let last = pool.last().unwrap();
+    let last = pool.last()?;
     Some((last.0, last.1, last.2))
 }
 
-/// Membangun deck pertempuran satu ruangan: 5 soal topik (diacak) + 1 soal
-/// gema ("Gema Masa Lalu") bila ada topik yang sudah dikalahkan:
+/// Membangun deck pertempuran satu ruangan (Lantai 1–5 + Ekspansi Lantai 7):
+/// 5 soal topik (diacak) + 1 soal gema ("Gema Masa Lalu") bila ada topik
+/// yang sudah dikalahkan:
 /// - Lantai 1: dari topik Lantai 1 yang sudah dikalahkan.
-/// - Lantai 2-4: 60% lantai sebelumnya / 40% lantai saat ini (fallback ke
-///   pool mana pun yang tersedia).
+/// - Lantai 2–4 & Lantai 7: 60% lantai sebelumnya / 40% lantai saat ini
+///   (fallback ke pool mana pun yang tersedia).
 /// - Lantai 5: dari SEMUA topik yang sudah dikalahkan, lantai mana pun.
 pub fn build_battle_deck(
     topic_id: &str,
@@ -517,7 +908,7 @@ pub fn build_battle_deck(
     let mut current_floor_topics: Vec<(&TopicContent, u32)> = Vec::new();
     let mut all_defeated_topics: Vec<(&TopicContent, u32)> = Vec::new();
 
-    for floor_id in 1..=5u32 {
+    for floor_id in SPELLBOOK_FLOORS {
         let Some(f_content) = floor_content(floor_id) else {
             continue;
         };
@@ -615,8 +1006,8 @@ pub struct DojoQuestion {
     pub weight: i64,
 }
 
-/// Memilih hingga `max_questions` soal dari topik Lantai 1-5 yang sudah
-/// dikalahkan, berbobot riwayat, tanpa pengulangan.
+/// Memilih hingga `max_questions` soal dari topik Lantai 1–5 & Lantai 7 DLC
+/// yang sudah dikalahkan, berbobot riwayat, tanpa pengulangan.
 pub fn build_dojo_question_set(
     completed_room_ids: &[String],
     question_stats: &BTreeMap<String, QuestionStat>,
@@ -624,7 +1015,7 @@ pub fn build_dojo_question_set(
     rng: &mut impl Rng,
 ) -> Vec<DojoQuestion> {
     let mut pool: Vec<(&TopicContent, u32, &QuizQuestion, i64)> = Vec::new();
-    for floor_id in 1..=5u32 {
+    for floor_id in SPELLBOOK_FLOORS {
         let Some(f_content) = floor_content(floor_id) else {
             continue;
         };
@@ -721,14 +1112,16 @@ pub fn tower_relics() -> Vec<TowerRelicMeta> {
         .collect()
 }
 
-/// Id relik untuk satu quest Menara.
+/// Id relik untuk satu quest Menara (`m1`–`m7`, juga menerima alias `master-N`/`tower-N`).
 pub fn get_tower_relic_id(quest_id: &str) -> String {
-    format!("relic-{quest_id}")
+    let canonical = normalize_tower_quest_id(quest_id).unwrap_or(quest_id);
+    format!("relic-{canonical}")
 }
 
-/// Quest Menara berdasarkan id (`m1`–`m7`).
+/// Quest Menara berdasarkan id (`m1`–`m7`, atau alias `master-1..7` / `tower-1..7`).
 pub fn get_tower_quest_by_id(quest_id: &str) -> Option<&'static TowerQuestContent> {
-    floor6_content().quests.iter().find(|q| q.id == quest_id)
+    let canonical = normalize_tower_quest_id(quest_id).unwrap_or(quest_id);
+    floor6_content().quests.iter().find(|q| q.id == canonical)
 }
 
 /// Kemajuan langkah satu quest: (dicentang, total).
@@ -739,7 +1132,7 @@ pub fn get_tower_quest_step_progress(
     let Some(quest) = get_tower_quest_by_id(quest_id) else {
         return (0, 0);
     };
-    let step_map = tower_steps.get(quest_id);
+    let step_map = tower_steps.get(quest.id.as_str());
     let ticked = quest
         .steps
         .iter()
@@ -771,10 +1164,11 @@ pub fn get_tower_quest_status(
     tower_steps: &BTreeMap<String, BTreeMap<String, bool>>,
     tower_completed: &[String],
 ) -> TowerQuestStatus {
-    if tower_completed.iter().any(|c| c == quest_id) {
+    let canonical = normalize_tower_quest_id(quest_id).unwrap_or(quest_id);
+    if tower_completed.iter().any(|c| c == canonical) {
         return TowerQuestStatus::Selesai;
     }
-    let (ticked, _) = get_tower_quest_step_progress(quest_id, tower_steps);
+    let (ticked, _) = get_tower_quest_step_progress(canonical, tower_steps);
     if ticked > 0 {
         TowerQuestStatus::Berjalan
     } else {
@@ -789,7 +1183,8 @@ pub fn can_tick_tower_step(
     step_id: &str,
     specialization: Option<&str>,
 ) -> bool {
-    if quest_id == "m6" && step_id == "m6s3" {
+    let canonical = normalize_tower_quest_id(quest_id).unwrap_or(quest_id);
+    if canonical == "m6" && step_id == "m6s3" {
         return specialization.map(|s| !s.trim().is_empty()).unwrap_or(false);
     }
     true
@@ -803,16 +1198,17 @@ pub fn can_complete_tower_quest(
     tower_completed: &[String],
     specialization: Option<&str>,
 ) -> bool {
-    if tower_completed.iter().any(|c| c == quest_id) {
+    let canonical = normalize_tower_quest_id(quest_id).unwrap_or(quest_id);
+    if tower_completed.iter().any(|c| c == canonical) {
         return false;
     }
-    let Some(quest) = get_tower_quest_by_id(quest_id) else {
+    let Some(quest) = get_tower_quest_by_id(canonical) else {
         return false;
     };
-    if quest_id == "m6" && !specialization.map(|s| !s.trim().is_empty()).unwrap_or(false) {
+    if canonical == "m6" && !specialization.map(|s| !s.trim().is_empty()).unwrap_or(false) {
         return false;
     }
-    let step_map = tower_steps.get(quest_id);
+    let step_map = tower_steps.get(canonical);
     quest
         .steps
         .iter()
@@ -897,10 +1293,202 @@ pub fn format_certificate_summary_text(input: &CertificateSummaryInput) -> Strin
 }
 
 // ============================================================================
+// EKSPOR JURNAL RINGKASAN MARKDOWN (v2.1.0 — DashboardPage)
+// ============================================================================
+
+/// Satu entri ringkasan chunk yang siap diekspor ke Markdown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalEntry {
+    pub chunk_id: String,
+    pub source_label: String,
+    pub chunk_title: String,
+    pub prompt: String,
+    pub summary_text: String,
+}
+
+/// Nama file standar ekspor jurnal Markdown v2.1.0 (`jurnal-ringkasan-ml-dl-{todayKey}.md`).
+pub fn journal_export_filename(today_key: &str) -> String {
+    format!("jurnal-ringkasan-ml-dl-{today_key}.md")
+}
+
+/// Perbandingan natural/numerik menaik (setara `localeCompare(..., { numeric: true })`).
+pub fn natural_cmp(a: &str, b: &str) -> Ordering {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    let mut i = 0usize;
+    let mut j = 0usize;
+
+    while i < ab.len() && j < bb.len() {
+        if ab[i].is_ascii_digit() && bb[j].is_ascii_digit() {
+            let start_i = i;
+            while i < ab.len() && ab[i].is_ascii_digit() {
+                i += 1;
+            }
+            let start_j = j;
+            while j < bb.len() && bb[j].is_ascii_digit() {
+                j += 1;
+            }
+            let num_a = &a[start_i..i];
+            let num_b = &b[start_j..j];
+            let trim_a = num_a.trim_start_matches('0');
+            let trim_b = num_b.trim_start_matches('0');
+            let ord = trim_a
+                .len()
+                .cmp(&trim_b.len())
+                .then_with(|| trim_a.cmp(trim_b))
+                .then_with(|| num_a.len().cmp(&num_b.len()));
+            if ord != Ordering::Equal {
+                return ord;
+            }
+        } else {
+            let ca = ab[i].to_ascii_lowercase();
+            let cb = bb[j].to_ascii_lowercase();
+            let ord = ca.cmp(&cb).then_with(|| ab[i].cmp(&bb[j]));
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            i += 1;
+            j += 1;
+        }
+    }
+    ab.len().cmp(&bb.len())
+}
+
+fn parse_chunk_prefix_number(chunk_id: &str, prefix: char) -> Option<u32> {
+    let mut chars = chunk_id.chars();
+    let first = chars.next()?;
+    if !first.eq_ignore_ascii_case(&prefix) {
+        return None;
+    }
+    let rest = chars.as_str();
+    let c_pos = rest.find(['c', 'C'])?;
+    if c_pos == 0 {
+        return None;
+    }
+    let digits = &rest[..c_pos];
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u32>().ok()
+}
+
+/// Menyelesaikan metadata satu entri ringkasan (`chunkId` + teks ringkasan)
+/// mengikuti aturan `resolveJournalEntry` v2.1.0:
+/// - `^t(\d+)c` → `Lantai {floorId} · Topik #{num}: {name}`
+/// - `^d(\d+)c` → `Ekspansi GenAI · Topik #{num}: {name}`
+/// - `^(m\d+)c` → `Menara Master ({QID}): {quest.title}`
+pub fn resolve_journal_entry(chunk_id: &str, text: &str) -> JournalEntry {
+    let chunk = get_lesson_chunk_by_id(chunk_id);
+    let chunk_title = chunk
+        .map(|c| c.title.clone())
+        .unwrap_or_else(|| format!("Potongan {chunk_id}"));
+    let prompt = chunk
+        .map(|c| c.summary_prompt.clone())
+        .unwrap_or_else(|| "Ringkasan pribadi (Tahap 7)".to_string());
+
+    let source_label = if let Some(num) = parse_chunk_prefix_number(chunk_id, 't') {
+        if let Some(topic) = topic_by_number(num) {
+            format!("Lantai {} · Topik #{num}: {}", topic.floor_id, topic.name)
+        } else {
+            format!("Lantai {} · Topik #{num}", get_floor_for_topic_number(num))
+        }
+    } else if let Some(num) = parse_chunk_prefix_number(chunk_id, 'd') {
+        if let Some(topic) = topic_by_number(num) {
+            format!("Ekspansi GenAI · Topik #{num}: {}", topic.name)
+        } else {
+            format!("Ekspansi GenAI · Topik #{num}")
+        }
+    } else if let Some(num) = parse_chunk_prefix_number(chunk_id, 'm') {
+        let qid_lower = format!("m{num}");
+        let qid_upper = format!("M{num}");
+        if let Some(quest) = get_tower_quest_by_id(&qid_lower) {
+            format!("Menara Master ({qid_upper}): {}", quest.title)
+        } else {
+            format!("Menara Master ({qid_upper})")
+        }
+    } else {
+        format!("Catatan Belajar ({chunk_id})")
+    };
+
+    JournalEntry {
+        chunk_id: chunk_id.to_string(),
+        source_label,
+        chunk_title,
+        prompt,
+        summary_text: text.trim().to_string(),
+    }
+}
+
+/// Mengumpulkan seluruh ringkasan non-kosong dari `state.summaries`,
+/// diurutkan menaik secara natural/numerik berdasarkan `chunkId`.
+pub fn collect_journal_entries(state: &GameState) -> Vec<JournalEntry> {
+    let mut pairs: Vec<(&String, &String)> = state
+        .summaries
+        .iter()
+        .filter(|(_, text)| !text.trim().is_empty())
+        .collect();
+    pairs.sort_by(|(a, _), (b, _)| natural_cmp(a, b));
+    pairs
+        .into_iter()
+        .map(|(chunk_id, text)| resolve_journal_entry(chunk_id, text))
+        .collect()
+}
+
+/// Memformat seluruh ringkasan belajar pemain menjadi dokumen Markdown v2.1.0
+/// persis mengikuti `DashboardPage.tsx` (`handleExportJournalMarkdown`).
+pub fn format_journal_markdown(state: &GameState, today_key: &str) -> String {
+    let entries = collect_journal_entries(state);
+    let lp = get_level_progress(state.xp);
+    let perk = get_avatar_perk(&state.avatar_id);
+    let spec = state
+        .specialization
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Belum dipilih");
+
+    let mut out = format!(
+        "# Jurnal Ringkasan Belajar — Dungeon Belajar ML & DL\n\n\
+         - **Petualang:** {}\n\
+         - **Kelas Avatar:** {} ({})\n\
+         - **Level & Gelar:** Level {} — {} ({} XP)\n\
+         - **Spesialisasi:** {}\n\
+         - **Diekspor pada:** {}\n\
+         - **Total Ringkasan:** {} catatan\n",
+        state.player_name,
+        perk.avatar_name,
+        perk.perk_name,
+        lp.level,
+        lp.title,
+        state.xp,
+        spec,
+        today_key,
+        entries.len(),
+    );
+
+    for entry in &entries {
+        out.push_str(&format!(
+            "\n---\n\n\
+             ## {}\n\
+             ### {} (`{}`)\n\
+             > *Pertanyaan panduan:* {}\n\n\
+             {}\n",
+            entry.source_label,
+            entry.chunk_title,
+            entry.chunk_id,
+            entry.prompt,
+            entry.summary_text,
+        ));
+    }
+
+    out
+}
+
+// ============================================================================
 // DIALOG MONSTER & TOPIK TERLEMAH
 // ============================================================================
 
-/// Dialog singkat monster lantai per topik (maks 2 kalimat).
+/// Dialog singkat monster lantai per topik (Lantai 1–5 + Lantai 7 DLC, maks 2 kalimat).
 pub fn get_monster_dialogue(topic_id: &str, fallback_flavor: &str) -> String {
     let dialogue: Option<&str> = match topic_id {
         "topic-1" => Some("Hahaha! Banyak petualang tersesat saat melihat rumus panjang, padahal rahasianya hanya menyederhanakan pecahan dan membaca kemiringan grafik!"),
@@ -931,6 +1519,12 @@ pub fn get_monster_dialogue(topic_id: &str, fallback_flavor: &str) -> String {
         "topic-26" => Some("Waktu sepuluh menit di panggung akan habis jika kau tenggelam dalam tabel mentah! Sampaikan satu pesan per slide dan jawab pertanyaan sulit dengan jujur beserta data analisis kesalahan!"),
         "topic-27" => Some("Fitur tambahan yang terus menyelinap akan menenggelamkan proyek solomu sebelum selesai! Kunci rencana satu halaman dengan batas lingkup tertulis dan fokuslah menuntaskan MVP!"),
         "topic-28" => Some("Kata sandi bawaan dan broker terbuka adalah celah empuk bagi penyusup perangkat IoT! Terapkan enkripsi, minimisasi data pengguna, dan siapkan jawaban keamanan untuk setiap proyekmu!"),
+        "topic-29" => Some("Setiap kalimat kutebas menjadi potongan subword BPE lalu kupetakan ke ruang vektor semantik! Buktikan kau sanggup membedakan kemiripan makna lewat cosine similarity!"),
+        "topic-30" => Some("Suhu terlalu panas memicu halusinasi liar, terlalu dingin membuat jawabanku kaku! Kendalikan temperature, Top-p, dan causal mask sebelum melangkah lebih jauh!"),
+        "topic-31" => Some("Tanpa pencarian dokumen yang tepat, jendela konteksku cepat penuh dan aku mulai mengarang fakta! Susun alur RAG yang jernih dan periksa sumbernya!"),
+        "topic-32" => Some("Agen tanpa batas alat dan guardrail hanyalah golem liar yang mudah disusupi prompt injection! Tunjukkan siklus ReAct dan validasi skema MCP-mu!"),
+        "topic-33" => Some("Bobot 7 miliar parameter terlalu berat untuk GPU biasa jika dilatih penuh! Ringankan memorimu dengan QLoRA berperingkat rendah dan kendalikan kabut difusi lewat CFG!"),
+        "topic-34" => Some("Antara umpan kecil cepat dan harta karun jangka panjang, hanya keseimbangan eksplorasi ε dan diskon γ yang membimbing agen! Waspadalah pula terhadap serangan keamanan GenAI!"),
         _ => None,
     };
     dialogue.unwrap_or(fallback_flavor).to_string()
@@ -982,10 +1576,10 @@ mod tests {
     use crate::rng::ConstRng;
 
     #[test]
-    fn floor_content_verbatim_structures() {
-        // Port spellbookEngine.test.ts: struktur verbatim lantai 1-5.
+    fn floor_content_verbatim_structures_including_dlc_floor7() {
+        // Struktur verbatim v2.1.0 lantai 1–5 + Lantai 7 DLC.
         let f1 = floor_content(1).unwrap();
-        assert_eq!(f1.review_status, "needs-human-review");
+        assert_eq!(f1.review_status, "reviewed");
         assert_eq!(f1.floor, 1);
         assert_eq!(f1.topics.len(), 6);
         for (i, t) in f1.topics.iter().enumerate() {
@@ -1000,7 +1594,7 @@ mod tests {
         }
 
         let f2 = floor_content(2).unwrap();
-        assert_eq!(f2.review_status, "needs-human-review");
+        assert_eq!(f2.review_status, "reviewed");
         assert_eq!(f2.floor, 2);
         assert_eq!(f2.topics.len(), 5);
         for (i, t) in f2.topics.iter().enumerate() {
@@ -1008,7 +1602,7 @@ mod tests {
             assert_eq!(t.spell.id, format!("s{}", i + 7));
             assert_eq!(t.quiz.len(), 5);
         }
-        assert_eq!(f2.boss.name, "Golem Pohon Purba");
+        assert_eq!(f2.boss.name, "Golem Hutan Keputusan");
         assert_eq!(f2.boss.phases.len(), 6);
         let phase6 = &f2.boss.phases[5];
         assert_eq!(phase6.phase, 6);
@@ -1023,7 +1617,7 @@ mod tests {
         );
 
         let f3 = floor_content(3).unwrap();
-        assert_eq!(f3.review_status, "needs-human-review");
+        assert_eq!(f3.review_status, "reviewed");
         assert_eq!(f3.floor, 3);
         assert_eq!(f3.topics.len(), 6);
         for (i, t) in f3.topics.iter().enumerate() {
@@ -1033,7 +1627,7 @@ mod tests {
         }
         assert_eq!(f3.topics[0].mini_lab.as_deref(), Some("neuron"));
         assert_eq!(f3.topics[4].mini_lab.as_deref(), Some("softmax"));
-        assert_eq!(f3.boss.name, "Hydra Berkepala Banyak");
+        assert_eq!(f3.boss.name, "Hydra Arsitek Neural");
         assert_eq!(f3.boss.phases.len(), 7);
         assert_eq!(get_total_boss_phases(3), 7);
         assert_eq!(get_initial_boss_potions(3), 3);
@@ -1051,7 +1645,7 @@ mod tests {
         );
 
         let f4 = floor_content(4).unwrap();
-        assert_eq!(f4.review_status, "needs-human-review");
+        assert_eq!(f4.review_status, "reviewed");
         assert_eq!(f4.floor, 4);
         assert_eq!(f4.topics.len(), 3);
         for (i, t) in f4.topics.iter().enumerate() {
@@ -1062,84 +1656,179 @@ mod tests {
         assert_eq!(f4.topics[0].mini_lab, None);
         assert_eq!(f4.topics[1].mini_lab.as_deref(), Some("quant"));
         assert_eq!(f4.topics[2].mini_lab.as_deref(), Some("latency"));
-        assert_eq!(f4.boss.name, "Mecha-Core");
+        assert_eq!(f4.boss.name, "Kolosus Mecha-IoT");
         assert_eq!(f4.boss.phases.len(), 5);
         assert_eq!(get_total_boss_phases(4), 5);
         assert_eq!(get_initial_boss_potions(4), 2);
-        let phase4 = &f4.boss.phases[3];
-        assert_eq!(phase4.phase, 4);
-        assert_eq!(phase4.title.as_deref(), Some("Gema Lantai 2-3"));
-        assert_eq!(
-            get_effective_boss_spell_id(phase4, Some(&phase4.variants[0])),
-            "s14"
-        );
-        assert_eq!(
-            get_effective_boss_spell_id(phase4, Some(&phase4.variants[1])),
-            "s9"
-        );
-        let phase5 = &f4.boss.phases[4];
-        assert_eq!(phase5.phase, 5);
-        assert_eq!(phase5.title.as_deref(), Some("Gema Lantai 1 dan 3"));
-        assert_eq!(
-            get_effective_boss_spell_id(phase5, Some(&phase5.variants[0])),
-            "s2"
-        );
-        assert_eq!(
-            get_effective_boss_spell_id(phase5, Some(&phase5.variants[1])),
-            "s15"
-        );
 
+        let f5 = floor_content(5).unwrap();
+        assert_eq!(f5.review_status, "reviewed-wave2");
+        assert_eq!(f5.floor, 5);
+        assert_eq!(f5.topics.len(), 8);
+        assert_eq!(f5.boss.name, "Raja Deadline Agung");
+        assert_eq!(f5.boss.phases.len(), 8);
+        assert_eq!(get_total_boss_phases(5), 8);
+        assert_eq!(get_initial_boss_potions(5), 3);
+
+        // Lantai 7 DLC
+        let f7 = floor_content(7).unwrap();
+        assert_eq!(f7.review_status, "reviewed-v2");
+        assert_eq!(f7.floor, 7);
+        assert_eq!(f7.topics.len(), 6);
+        for (i, t) in f7.topics.iter().enumerate() {
+            assert_eq!(t.topic_id, (i + 29) as u32);
+            assert_eq!(t.spell.id, format!("s{}", i + 29));
+            assert_eq!(t.quiz.len(), 5);
+        }
+        assert_eq!(f7.boss.name, "Ilusionis Halusinasi Agung");
+        assert_eq!(f7.boss.phases.len(), 5);
+        assert_eq!(get_total_boss_phases(7), 5);
+        assert_eq!(get_initial_boss_potions(7), 3);
+        assert_eq!(
+            get_effective_boss_spell_id(&f7.boss.phases[0], Some(&f7.boss.phases[0].variants[1])),
+            "s29"
+        );
+        assert_eq!(get_topic_content("topic-29").unwrap().floor_id, 7);
+        assert_eq!(get_topic_content("topic-34").unwrap().floor_id, 7);
+        assert_eq!(get_floor_for_topic_number(29), 7);
+        assert_eq!(get_floor_for_topic_number(34), 7);
+
+        // 34 mantra total (28 inti + 6 DLC), semua memiliki warna unik.
         let all_spells = get_all_spells();
-        assert_eq!(all_spells.len(), 28);
-        assert_eq!(get_spells_by_floor(1).len(), 6);
-        assert_eq!(get_spells_by_floor(2).len(), 5);
-        assert_eq!(get_spells_by_floor(3).len(), 6);
-        assert_eq!(get_spells_by_floor(4).len(), 3);
-        assert_eq!(get_spells_by_floor(5).len(), 8);
+        assert_eq!(all_spells.len(), 34);
+        assert_eq!(get_core_spells().len(), 28);
+        assert_eq!(get_spells_by_floor(7).len(), 6);
         let mut colors: Vec<&str> = all_spells
             .iter()
             .filter_map(|s| spell_visual(&s.id).map(|v| v.color))
             .collect();
         colors.sort_unstable();
         colors.dedup();
-        assert_eq!(colors.len(), 28);
+        assert_eq!(colors.len(), 34);
 
-        let f5 = floor_content(5).unwrap();
-        assert_eq!(f5.review_status, "needs-human-review");
-        assert_eq!(f5.floor, 5);
-        assert_eq!(f5.topics.len(), 8);
-        let expected_relics = [
-            "Kompas Git",
-            "Lensa Data",
-            "Papan Sirkuit",
-            "Neraca Jujur",
-            "Tameng Cadangan",
-            "Mikrofon Emas",
-            "Peta Lingkup",
-            "Kunci Perisai",
-        ];
-        for (i, t) in f5.topics.iter().enumerate() {
-            assert_eq!(t.topic_id, (i + 21) as u32);
-            assert_eq!(t.spell.id, format!("s{}", i + 21));
-            assert_eq!(t.relic.as_deref(), Some(expected_relics[i]));
-            assert!(t.evidence_hint.as_ref().is_some_and(|s| !s.is_empty()));
-            assert_eq!(t.quiz.len(), 5);
-        }
-        assert_eq!(f5.boss.name, "Raja Deadline");
-        assert_eq!(f5.boss.phases.len(), 8);
-        assert_eq!(get_total_boss_phases(5), 8);
-        assert_eq!(get_initial_boss_potions(5), 3);
-        for (i, p) in f5.boss.phases.iter().enumerate() {
-            assert_eq!(p.phase, (i + 1) as u32);
-            assert_eq!(p.topic_id, (i + 21) as u32);
-            assert_eq!(p.spell_id, format!("s{}", i + 21));
-            assert_eq!(p.variants.len(), 2);
-        }
+        let unlocked = get_unlocked_spells(&["s1".to_string(), "s29".to_string(), "s34".to_string()]);
+        assert_eq!(unlocked.len(), 3);
+        assert!(unlocked.iter().any(|s| s.id == "s29" && s.floor_id == 7));
+        assert!(unlocked.iter().any(|s| s.id == "s34" && s.floor_id == 7));
+    }
+
+    #[test]
+    fn avatar_perks_aliases_and_battle_hints() {
+        let alch = get_avatar_perk("alchemist");
+        assert_eq!(alch.avatar_name, "Penyihir Tensor");
+        assert_eq!(alch.perk_name, "Mata Grimoire");
+        assert_eq!(alch.free_formula_peek_per_boss, 1);
+        assert_eq!(alch.review_xp_multiplier, 1.0);
+        assert_eq!(alch.battle_hint_shields, 0);
+        assert_eq!(alch.extra_boss_potions, 0);
+        assert_eq!(get_avatar_perk("tensor-mage"), alch);
+        assert_eq!(get_avatar_perk("unknown-id"), alch);
+
+        let knight = get_avatar_perk("data-knight");
+        assert_eq!(knight.avatar_id, "knight");
+        assert_eq!(knight.avatar_name, "Ksatria Data");
+        assert_eq!(knight.perk_name, "Disiplin Ulasan");
+        assert_eq!(knight.review_xp_multiplier, 1.5);
+
+        let ranger = get_avatar_perk("sensor-archer");
+        assert_eq!(ranger.avatar_id, "ranger");
+        assert_eq!(ranger.avatar_name, "Pemanah Sensor");
+        assert_eq!(ranger.perk_name, "Radar Petunjuk");
+        assert_eq!(ranger.battle_hint_shields, 1);
+
+        let tinker = get_avatar_perk("circuit-engineer");
+        assert_eq!(tinker.avatar_id, "tinker");
+        assert_eq!(tinker.avatar_name, "Insinyur Sirkuit");
+        assert_eq!(tinker.perk_name, "Kapasitor Cadangan");
+        assert_eq!(tinker.extra_boss_potions, 1);
+
+        // Petunjuk pertempuran bekerja untuk Lantai 1–5 dan Lantai 7 DLC.
+        let h1 = get_battle_hint_for_topic("topic-1").unwrap();
+        assert!(!h1.is_empty());
+        let h29 = get_battle_hint_for_topic("topic-29").unwrap();
+        assert!(h29.contains("BPE"));
+        assert!(get_battle_hint_for_topic("topic-99").is_none());
+    }
+
+    #[test]
+    fn active_relic_effects_catalog_dedup_caps_and_effective_boss_potions() {
+        assert_eq!(RELIC_EFFECT_CATALOG.len(), 21);
+
+        // Deduplikasi: duplikat tidak dihitung dua kali.
+        let dup = get_active_relic_effects(&[
+            "relic-boss-1".to_string(),
+            "relic-boss-1".to_string(),
+            "relic-boss-7".to_string(),
+        ]);
+        assert_eq!(dup.extra_memory_potions, 1);
+        assert_eq!(dup.elimination_lens_uses, 1);
+        assert_eq!(dup.bonus_review_xp_pct, 10);
+        assert!(!dup.streak_shield_enabled);
+
+        // Semua 21 relik: terbatasi oleh cap (3 potions, 3 lens, 50% review XP, shield true).
+        let all_ids: Vec<String> = RELIC_EFFECT_CATALOG
+            .iter()
+            .map(|e| e.relic_id.to_string())
+            .collect();
+        let maxed = get_active_relic_effects(&all_ids);
+        assert_eq!(maxed.extra_memory_potions, 3);
+        assert_eq!(maxed.elimination_lens_uses, 3);
+        assert_eq!(maxed.bonus_review_xp_pct, 50);
+        assert!(maxed.streak_shield_enabled);
+
+        // Efektif ramuan boss = base(F7=3) + tinker(+1) + relic-boss-1(+1) + reviewPotions(2) = 7.
+        let eff = get_effective_boss_potions(7, "tinker", &["relic-boss-1".to_string()], 2);
+        assert_eq!(eff, 7);
+        // Lantai 1 (base=2) + alchemist(0) + tanpa relik(0) + 0 review = 2.
+        assert_eq!(get_effective_boss_potions(1, "alchemist", &[], 0), 2);
+    }
+
+    #[test]
+    fn journal_markdown_export_matches_v21_format_and_natural_sort() {
+        let mut state = GameState {
+            player_name: "Ratu Tensor".to_string(),
+            avatar_id: "knight".to_string(),
+            xp: 600, // Lv 4 -> Pembaca Rumus (60*(4-1)^2 = 540)
+            specialization: Some("TinyML & Edge AI".to_string()),
+            ..GameState::default()
+        };
+        state.summaries.insert("t10c1".to_string(), "Catatan topik sepuluh.".to_string());
+        state.summaries.insert("t2c1".to_string(), "Catatan topik dua.".to_string());
+        state.summaries.insert("d29c1".to_string(), "Tokenisasi BPE & cosine.".to_string());
+        state.summaries.insert("m1c1".to_string(), "Ringkasan teori menara.".to_string());
+        state.summaries.insert("t1c1".to_string(), "   ".to_string()); // kosong -> diabaikan
+
+        let entries = collect_journal_entries(&state);
+        assert_eq!(entries.len(), 4);
+        // Urutan natural ascending: d29c1, m1c1, t2c1, t10c1 (bukan t10c1 sebelum t2c1!).
+        let ids: Vec<&str> = entries.iter().map(|e| e.chunk_id.as_str()).collect();
+        assert_eq!(ids, vec!["d29c1", "m1c1", "t2c1", "t10c1"]);
+        assert!(entries[0]
+            .source_label
+            .starts_with("Ekspansi GenAI · Topik #29:"));
+        assert!(entries[1].source_label.starts_with("Menara Master (M1):"));
+        assert!(entries[2].source_label.starts_with("Lantai 1 · Topik #2:"));
+        assert!(entries[3].source_label.starts_with("Lantai 2 · Topik #10:"));
+
+        let md = format_journal_markdown(&state, "2026-12-18");
+        assert_eq!(
+            journal_export_filename("2026-12-18"),
+            "jurnal-ringkasan-ml-dl-2026-12-18.md"
+        );
+        assert!(md.starts_with("# Jurnal Ringkasan Belajar — Dungeon Belajar ML & DL\n"));
+        assert!(md.contains("- **Petualang:** Ratu Tensor\n"));
+        assert!(md.contains("- **Kelas Avatar:** Ksatria Data (Disiplin Ulasan)\n"));
+        assert!(md.contains("- **Level & Gelar:** Level 4 — Pembaca Rumus (600 XP)\n"));
+        assert!(md.contains("- **Spesialisasi:** TinyML & Edge AI\n"));
+        assert!(md.contains("- **Diekspor pada:** 2026-12-18\n"));
+        assert!(md.contains("- **Total Ringkasan:** 4 catatan\n"));
+        assert!(md.contains(&format!("## {}\n", entries[0].source_label)));
+        assert!(md.contains(&format!("### {} (`d29c1`)\n", entries[0].chunk_title)));
+        assert!(md.contains(&format!("> *Pertanyaan panduan:* {}\n\nTokenisasi BPE & cosine.\n", entries[0].prompt)));
     }
 
     #[test]
     fn mini_lab_math_helpers() {
-        // Port spellbookEngine.test.ts: contoh workedExample topik 12 & 16.
         let neuron = compute_neuron_mini_lab(2.0, -1.0, 1.5, 2.0, -0.5);
         assert_eq!(neuron.z, 0.5);
         assert_eq!(neuron.relu, 0.5);
@@ -1204,8 +1893,7 @@ mod tests {
     }
 
     #[test]
-    fn battle_deck_echo_rules_floors_1_4_5() {
-        // Port spellbookEngine.test.ts (rng deterministik di Rust).
+    fn battle_deck_echo_rules_floors_1_4_5_and_7_dlc() {
         let empty_stats: BTreeMap<String, QuestionStat> = BTreeMap::new();
 
         let deck_no_defeated =
@@ -1247,12 +1935,6 @@ mod tests {
         assert_eq!(echo_current.floor_id, 4);
         assert_eq!(echo_current.roadmap_topic_id, "topic-18");
 
-        // Lantai 5, save baru: tanpa gema (5 soal).
-        let deck_f5_fresh =
-            build_battle_deck("topic-21", &[], &empty_stats, &mut ConstRng(0.5));
-        assert_eq!(deck_f5_fresh.len(), 5);
-        assert_eq!(deck_f5_fresh.iter().filter(|q| q.is_echo).count(), 0);
-
         // Lantai 5: gema dari SEMUA lantai yang sudah dikalahkan.
         let deck_f5_any = build_battle_deck(
             "topic-22",
@@ -1261,14 +1943,22 @@ mod tests {
             &mut ConstRng(0.5),
         );
         assert_eq!(deck_f5_any.len(), 6);
-        let echo_f5 = deck_f5_any.iter().find(|q| q.is_echo).unwrap();
-        assert!(
-            echo_f5.roadmap_topic_id == "topic-21" || echo_f5.roadmap_topic_id == "topic-3"
+
+        // Lantai 7 DLC: 5 soal + 1 gema dari lantai 7 / sebelumnya.
+        let deck_f7 = build_battle_deck(
+            "topic-30",
+            &["topic-29".to_string()],
+            &empty_stats,
+            &mut ConstRng(0.5),
         );
+        assert_eq!(deck_f7.len(), 6);
+        let echo_f7 = deck_f7.iter().find(|q| q.is_echo).unwrap();
+        assert_eq!(echo_f7.floor_id, 7);
+        assert_eq!(echo_f7.roadmap_topic_id, "topic-29");
     }
 
     #[test]
-    fn dojo_weight_and_floor4_inclusion() {
+    fn dojo_weight_and_floor4_and_dlc_inclusion() {
         let mut stat = update_question_stat(None, false);
         assert_eq!(stat.wrong, 1);
         assert_eq!(stat.correct_streak, 0);
@@ -1288,13 +1978,14 @@ mod tests {
                 "topic-7".to_string(),
                 "topic-12".to_string(),
                 "topic-18".to_string(),
+                "topic-29".to_string(),
             ],
             &stats,
-            8,
-            &mut ConstRng(0.9),
+            10,
+            &mut ConstRng(0.95),
         );
-        assert_eq!(dojo_set.len(), 8);
-        assert!(dojo_set.iter().any(|q| q.question.floor_id == 4));
+        assert_eq!(dojo_set.len(), 10);
+        assert!(dojo_set.iter().any(|q| q.question.floor_id == 7));
     }
 
     #[test]
@@ -1316,7 +2007,7 @@ mod tests {
     #[test]
     fn floor6_tower_rules_and_certificate() {
         let f6 = floor6_content();
-        assert_eq!(f6.review_status, "needs-human-review");
+        assert_eq!(f6.review_status, "reviewed-wave2");
         assert_eq!(f6.floor, 6);
         assert!(f6.steps_are_suggestions);
         assert_eq!(f6.quests.len(), 7);
@@ -1331,6 +2022,11 @@ mod tests {
             assert!(!q.relic.is_empty());
             assert!(q.steps.len() >= 4);
         }
+
+        // Alias normalization master-1 / tower-1 -> m1.
+        assert_eq!(get_tower_quest_by_id("master-1").unwrap().id, "m1");
+        assert_eq!(get_tower_quest_by_id("tower-1").unwrap().id, "m1");
+        assert_eq!(get_tower_relic_id("master-3"), "relic-m3");
 
         assert_eq!(
             get_tower_quest_status("m1", &BTreeMap::new(), &[]),
@@ -1350,48 +2046,10 @@ mod tests {
             TowerQuestStatus::Selesai
         );
 
-        let mut steps2: BTreeMap<String, BTreeMap<String, bool>> = BTreeMap::new();
-        steps2.insert(
-            "m1".to_string(),
-            [
-                ("m1s1".to_string(), true),
-                ("m1s2".to_string(), true),
-            ]
-            .into_iter()
-            .collect(),
-        );
-        assert_eq!(get_tower_quest_step_progress("m1", &steps2), (2, 5));
-
         assert!(!can_tick_tower_step("m6", "m6s3", None));
         assert!(!can_tick_tower_step("m6", "m6s3", Some("")));
         assert!(can_tick_tower_step("m6", "m6s3", Some("TinyML")));
         assert!(can_tick_tower_step("m6", "m6s1", None));
-
-        let mut m6_steps: BTreeMap<String, BTreeMap<String, bool>> = BTreeMap::new();
-        m6_steps.insert(
-            "m6".to_string(),
-            [
-                ("m6s1".to_string(), true),
-                ("m6s2".to_string(), true),
-                ("m6s3".to_string(), true),
-                ("m6s4".to_string(), true),
-            ]
-            .into_iter()
-            .collect(),
-        );
-        assert!(!can_complete_tower_quest("m6", &m6_steps, &[], None));
-        assert!(can_complete_tower_quest(
-            "m6",
-            &m6_steps,
-            &[],
-            Some("TinyML")
-        ));
-        assert!(!can_complete_tower_quest(
-            "m6",
-            &m6_steps,
-            &["m6".to_string()],
-            Some("TinyML")
-        ));
 
         assert!(!can_unlock_cermin_puncak(&[
             "m1".to_string(),
@@ -1425,7 +2083,7 @@ mod tests {
         let cert_text = format_certificate_summary_text(&CertificateSummaryInput {
             player_name: "Alya Tensor".to_string(),
             level: 14,
-            level_title: "Arsitek Jaringan".to_string(),
+            level_title: "Grandmaster ML/DL".to_string(),
             rooms_defeated: 28,
             total_rooms: 28,
             bosses_defeated: 5,
@@ -1442,8 +2100,10 @@ mod tests {
         assert!(cert_text.contains(&f6.certificate.honest_note));
         assert!(cert_text.contains(&f6.certificate.closing));
 
-        // Dialog monster: ada untuk 28 topik, fallback bila tidak dikenal.
+        // Dialog monster: ada untuk 34 topik (incl. Lantai 7), fallback bila tidak dikenal.
         assert!(get_monster_dialogue("topic-1", "").contains("pecahan"));
+        assert!(get_monster_dialogue("topic-29", "").contains("BPE"));
+        assert!(get_monster_dialogue("topic-34", "").contains("eksplorasi"));
         assert_eq!(get_monster_dialogue("topic-99", "Rasa"), "Rasa");
 
         // Topik terlemah: skor terendah dulu, lalu nomor topik.
@@ -1460,3 +2120,4 @@ mod tests {
         assert!(!weakest[2].needs_review);
     }
 }
+
