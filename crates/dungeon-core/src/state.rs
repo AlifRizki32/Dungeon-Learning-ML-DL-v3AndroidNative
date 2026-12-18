@@ -1,11 +1,11 @@
-//! Game state — paritas penuh `useGameStore.ts` v2.1.0 (50 field persisten + migrasi).
+//! Game state — paritas penuh `useGameStore.ts` v2.1.0 + `learningMode` v3.2 (51 field persisten + migrasi).
 //!
-//! Hanya state yang dipersist (50 field, `version: 3`, kunci `dungeon-ml-dl:v1`);
+//! Hanya state yang dipersist (51 field, `version: 3`, kunci `dungeon-ml-dl:v1`);
 //! state UI transien (`currentView`, `selectedTopicId`, `levelUpModal`, dll.)
 //! tinggal di `dungeon-app`, bukan di sini. ZERO field/kode AI Mentor.
 //!
 //! Migrasi memakai parsing lenient per-field: field yang tipenya tidak cocok
-//! jatuh ke bawaan; save v1/v2/v3.0 (41 field) tetap terbaca mulus lewat
+//! jatuh ke bawaan; save v1/v2/v3.0/v3.1 tetap terbaca mulus lewat
 //! `#[serde(default)]` maupun `import_save_json`.
 
 use crate::camp::{
@@ -175,7 +175,46 @@ pub enum ReadingFontMode {
     Pixel,
 }
 
-/// Seluruh state persisten game (50 field v2.1.0, tanpa AI Mentor).
+/// Mode kedalaman materi belajar (`learningMode`, v3.2).
+/// Bawaan: `Standard` (seimbang); dapat diganti 1-ketuk kapan saja ke
+/// `Beginner` (ramah pemula dari nol) atau `Expert` (ringkas refresher cepat).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LearningMode {
+    Beginner,
+    #[default]
+    Standard,
+    Expert,
+}
+
+impl LearningMode {
+    /// Seluruh mode belajar dalam urutan tampilan baku di UI.
+    pub const ALL: [LearningMode; 3] = [
+        LearningMode::Beginner,
+        LearningMode::Standard,
+        LearningMode::Expert,
+    ];
+
+    /// Label singkat berbahasa Indonesia untuk chip/pill mode belajar.
+    pub fn label_id(self) -> &'static str {
+        match self {
+            LearningMode::Beginner => "Pemula",
+            LearningMode::Standard => "Standar",
+            LearningMode::Expert => "Ringkas",
+        }
+    }
+
+    /// Label lengkap berbahasa Indonesia untuk pilihan pengaturan & layar judul.
+    pub fn full_label_id(self) -> &'static str {
+        match self {
+            LearningMode::Beginner => "Pemula (Dari Nol)",
+            LearningMode::Standard => "Standar (Seimbang)",
+            LearningMode::Expert => "Ringkas (Expert)",
+        }
+    }
+}
+
+/// Seluruh state persisten game (50 field v2.1.0 + `learningMode` v3.2 = 51 field, tanpa AI Mentor).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GameState {
@@ -234,6 +273,9 @@ pub struct GameState {
     pub reading_font: ReadingFontMode,
     pub crt_scanlines: bool,
     pub unlocked_dlc_preview: bool,
+    // --- Field aditif v3.2 (total 51 field) ---
+    #[serde(default)]
+    pub learning_mode: LearningMode,
 }
 
 impl Default for GameState {
@@ -298,6 +340,7 @@ impl Default for GameState {
             reading_font: ReadingFontMode::Comfortable,
             crt_scanlines: false,
             unlocked_dlc_preview: false,
+            learning_mode: LearningMode::Standard,
         }
     }
 }
@@ -1067,9 +1110,21 @@ pub fn migrate_state_to_v3(raw_state: &Map<String, Value>) -> GameState {
     if let Some(b) = get_bool(raw_state, "unlockedDlcPreview") {
         state.unlocked_dlc_preview = b;
     }
+    // 51. learningMode (v3.2: "beginner" | "standard" | "expert", default "standard")
+    if let Some(s) = get_string(raw_state, "learningMode") {
+        state.learning_mode = parse_learning_mode_lenient(&s);
+    }
 
     state.version = CURRENT_VERSION;
     state
+}
+
+fn parse_learning_mode_lenient(raw: &str) -> LearningMode {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "beginner" => LearningMode::Beginner,
+        "expert" => LearningMode::Expert,
+        _ => LearningMode::Standard,
+    }
 }
 
 /// Alias `migrate_state_to_v3` (kompatibilitas v2: `migrateV1ToV2State`).
@@ -1081,8 +1136,8 @@ pub fn migrate_v1_to_v2_state(raw_state: &Map<String, Value>) -> GameState {
 // EXPORT / IMPORT SAVE JSON
 // ============================================================================
 
-/// Mengekspor state menjadi string JSON save v2.1.0:
-/// `{ version: 3, exportedAt, state: {...50 field...} }`.
+/// Mengekspor state menjadi string JSON save v3.2:
+/// `{ version: 3, exportedAt, state: {...51 field...} }`.
 /// `exported_at` dipasok pemanggil (core tidak membaca jam sistem).
 pub fn export_save_json(state: &GameState, exported_at: &str) -> String {
     let payload = serde_json::json!({
@@ -1094,10 +1149,31 @@ pub fn export_save_json(state: &GameState, exported_at: &str) -> String {
 }
 
 /// Mengimpor string JSON save: validasi (sanitasi per-field) lalu migrasi
-/// ke skema v2.1.0 (50 field), dengan `hasStarted: true`. `Err` berisi pesan
-/// galat berbahasa Indonesia; pemanggil tetap memakai state lama bila impor gagal.
+/// ke skema v3.2 (51 field: 50 v2.1.0 + `learningMode`), dengan `hasStarted: true`.
+/// `Err` berisi pesan galat berbahasa Indonesia; pemanggil tetap memakai state lama bila impor gagal.
 pub fn import_save_json(raw_json: &str) -> Result<GameState, String> {
-    let sanitized = validate_and_parse_save_json(raw_json)?;
+    let mut sanitized = validate_and_parse_save_json(raw_json)?;
+    // Pertahankan field aditif v3.2 `learningMode` (validator v2.1.0 di camp.rs
+    // menyalin 50 field klasik); nilai hilang/tak dikenal jatuh ke "standard".
+    if let Ok(parsed) = serde_json::from_str::<Value>(raw_json) {
+        if let Some(obj) = parsed.as_object() {
+            let candidate = match obj.get("state") {
+                Some(Value::Object(inner)) => inner,
+                _ => obj,
+            };
+            if let Some(raw_mode) = candidate.get("learningMode").and_then(Value::as_str) {
+                let canonical = match parse_learning_mode_lenient(raw_mode) {
+                    LearningMode::Beginner => "beginner",
+                    LearningMode::Standard => "standard",
+                    LearningMode::Expert => "expert",
+                };
+                sanitized.insert(
+                    "learningMode".to_string(),
+                    Value::String(canonical.to_string()),
+                );
+            }
+        }
+    }
     let mut state = migrate_state_to_v3(&sanitized);
     state.has_started = true;
     state.version = CURRENT_VERSION;
@@ -1115,13 +1191,18 @@ mod tests {
     }
 
     #[test]
-    fn default_state_has_exact_50_persisted_fields_and_zero_ai_mentor() {
+    fn default_state_has_exact_51_persisted_fields_and_zero_ai_mentor() {
         let state = GameState::default();
+        assert_eq!(state.learning_mode, LearningMode::Standard);
         let val = serde_json::to_value(&state).unwrap();
         let obj = val.as_object().unwrap();
-        assert_eq!(obj.len(), 50, "GameState harus memiliki tepat 50 field persisten");
+        assert_eq!(
+            obj.len(),
+            51,
+            "GameState harus memiliki tepat 51 field persisten (50 v2.1.0 + learningMode v3.2)"
+        );
 
-        // Pastikan seluruh 9 field baru v2.1.0 hadir dengan nama camelCase eksak.
+        // Pastikan seluruh 9 field v2.1.0 + learningMode v3.2 hadir dengan nama camelCase eksak.
         for key in [
             "reviewDailyXP",
             "reviewMemoryPotions",
@@ -1132,9 +1213,11 @@ mod tests {
             "readingFont",
             "crtScanlines",
             "unlockedDlcPreview",
+            "learningMode",
         ] {
-            assert!(obj.contains_key(key), "field wajib v2.1.0 hilang: {key}");
+            assert!(obj.contains_key(key), "field wajib hilang: {key}");
         }
+        assert_eq!(obj.get("learningMode").and_then(Value::as_str), Some("standard"));
         // Pastikan nol field AI Mentor.
         for key in obj.keys() {
             let lower = key.to_ascii_lowercase();
@@ -1412,11 +1495,12 @@ mod tests {
         state.reading_font = ReadingFontMode::Pixel;
         state.crt_scanlines = true;
         state.unlocked_dlc_preview = true;
+        state.learning_mode = LearningMode::Expert;
         state
     }
 
     #[test]
-    fn p06_export_reset_import_preserves_all_50_persisted_keys() {
+    fn p06_export_reset_import_preserves_all_51_persisted_keys() {
         let state = p06_full_state();
         let exported = export_save_json(&state, "2026-11-03T10:00:00.000Z");
         let exported_parsed: Value = serde_json::from_str(&exported).unwrap();
@@ -1427,21 +1511,23 @@ mod tests {
         assert!(reset.lesson_progress.is_empty());
         assert_eq!(reset.review_memory_potions, 0);
         assert!(!reset.unlocked_dlc_preview);
+        assert_eq!(reset.learning_mode, LearningMode::Standard);
 
-        // Impor save yang diekspor -> re-export harus identik di semua 50 field!
+        // Impor save yang diekspor -> re-export harus identik di semua 51 field!
         let imported = import_save_json(&exported).unwrap();
+        assert_eq!(imported.learning_mode, LearningMode::Expert);
         let re_exported = export_save_json(&imported, "2026-11-03T11:00:00.000Z");
         let re_parsed: Value = serde_json::from_str(&re_exported).unwrap();
 
         assert_eq!(re_parsed["version"], exported_parsed["version"]);
         assert_eq!(re_parsed["state"], exported_parsed["state"]);
-        assert_eq!(re_parsed["state"].as_object().unwrap().len(), 50);
+        assert_eq!(re_parsed["state"].as_object().unwrap().len(), 51);
         assert_eq!(ReviewRating::Ingat, ReviewRating::Ingat);
     }
 
     #[test]
     fn backwards_compatible_serde_and_import_for_v1_v2_v30_saves() {
-        // 1. Save v3.0 (41 field, tanpa 9 field baru v2.1.0) lewat serde langsung:
+        // 1. Save v3.0 (41 field, tanpa 9 field baru v2.1.0 & tanpa learningMode v3.2) lewat serde langsung:
         let v30_json = serde_json::json!({
             "version": 3,
             "hasStarted": true,
@@ -1458,6 +1544,7 @@ mod tests {
         assert!(!parsed_v30.crt_scanlines);
         assert!(!parsed_v30.unlocked_dlc_preview);
         assert_eq!(parsed_v30.pomodoro.target_minutes, 25);
+        assert_eq!(parsed_v30.learning_mode, LearningMode::Standard);
 
         // 2. Bentuk v1 (tanpa spellsUnlocked, alias avatar, alias master-1/tower-2).
         let v1 = serde_json::json!({
@@ -1481,6 +1568,7 @@ mod tests {
         assert_eq!(s1.player_name, "Veteran V1");
         assert_eq!(s1.avatar_id, "knight");
         assert_eq!(s1.xp, 850);
+        assert_eq!(s1.learning_mode, LearningMode::Standard);
         assert_eq!(s1.completed_rooms, str_vec(&["topic-1", "topic-6", "topic-7"]));
         let mut spells = s1.spells_unlocked.clone();
         spells.sort();
@@ -1510,6 +1598,7 @@ mod tests {
         .to_string();
         let s2 = import_save_json(&v2).unwrap();
         assert_eq!(s2.player_name, "Veteran V2");
+        assert_eq!(s2.learning_mode, LearningMode::Standard);
         assert_eq!(s2.boss_progress[&1].cleared_phases, vec![1, 2, 3]);
         assert_eq!(s2.boss_progress[&1].potions, 1);
         assert_eq!(s2.boss_progress[&7].potions, 3);
@@ -1521,6 +1610,81 @@ mod tests {
             s2.evidence_notes.get("topic-21").map(String::as_str),
             Some("Catatan bukti v2")
         );
+    }
+
+    #[test]
+    fn learning_mode_default_labels_serde_and_lenient_import() {
+        // Default adalah Standard.
+        assert_eq!(LearningMode::default(), LearningMode::Standard);
+        assert_eq!(GameState::default().learning_mode, LearningMode::Standard);
+
+        // Label bahasa Indonesia.
+        assert_eq!(LearningMode::Beginner.label_id(), "Pemula");
+        assert_eq!(LearningMode::Standard.label_id(), "Standar");
+        assert_eq!(LearningMode::Expert.label_id(), "Ringkas");
+        assert_eq!(LearningMode::Beginner.full_label_id(), "Pemula (Dari Nol)");
+        assert_eq!(LearningMode::Standard.full_label_id(), "Standar (Seimbang)");
+        assert_eq!(LearningMode::Expert.full_label_id(), "Ringkas (Expert)");
+
+        // JSON roundtrip lowercase.
+        for (mode, expected) in [
+            (LearningMode::Beginner, "\"beginner\""),
+            (LearningMode::Standard, "\"standard\""),
+            (LearningMode::Expert, "\"expert\""),
+        ] {
+            let s = serde_json::to_string(&mode).unwrap();
+            assert_eq!(s, expected);
+            let parsed: LearningMode = serde_json::from_str(&s).unwrap();
+            assert_eq!(parsed, mode);
+        }
+
+        // Impor lenient (wrapped & flat): beginner, standard, expert, case-insensitive, unknown & wrong type -> Standard.
+        for (raw_val, expected) in [
+            (serde_json::json!("beginner"), LearningMode::Beginner),
+            (serde_json::json!("standard"), LearningMode::Standard),
+            (serde_json::json!("expert"), LearningMode::Expert),
+            (serde_json::json!("  BEGINNER "), LearningMode::Beginner),
+            (serde_json::json!("unknown-mode"), LearningMode::Standard),
+            (serde_json::json!(12345), LearningMode::Standard),
+            (serde_json::Value::Null, LearningMode::Standard),
+        ] {
+            let wrapped = serde_json::json!({
+                "version": 3,
+                "state": {
+                    "playerName": "Uji Mode",
+                    "xp": 100,
+                    "learningMode": raw_val
+                }
+            })
+            .to_string();
+            let imported = import_save_json(&wrapped).unwrap();
+            assert_eq!(imported.learning_mode, expected);
+        }
+
+        // Flat save (tanpa pembungkus `state`) + v3.1 save tanpa `learningMode`.
+        let flat_expert = serde_json::json!({
+            "playerName": "Flat Expert",
+            "xp": 200,
+            "learningMode": "expert"
+        })
+        .to_string();
+        assert_eq!(
+            import_save_json(&flat_expert).unwrap().learning_mode,
+            LearningMode::Expert
+        );
+
+        let v31_without_mode = serde_json::json!({
+            "version": 3,
+            "state": {
+                "playerName": "Veteran V3.1",
+                "xp": 999,
+                "unlockedDlcPreview": true
+            }
+        })
+        .to_string();
+        let imported_v31 = import_save_json(&v31_without_mode).unwrap();
+        assert_eq!(imported_v31.learning_mode, LearningMode::Standard);
+        assert!(imported_v31.unlocked_dlc_preview);
     }
 
     #[test]
@@ -1559,7 +1723,8 @@ mod tests {
                     "3": "topic-1",
                     "4": "boss-4",
                     "7": "boss-7"
-                }
+                },
+                "learningMode": "tidak-valid"
             }
         })
         .to_string();
@@ -1589,6 +1754,7 @@ mod tests {
         assert_eq!(imported.active_node_by_floor[&3], "topic-12");
         assert_eq!(imported.active_node_by_floor[&4], "boss-4");
         assert_eq!(imported.active_node_by_floor[&7], "boss-7");
+        assert_eq!(imported.learning_mode, LearningMode::Standard);
 
         // Impor gagal / oversized ditolak.
         let oversized = "x".repeat(1024 * 1024 + 10);

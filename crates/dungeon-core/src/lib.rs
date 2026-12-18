@@ -11,6 +11,7 @@ pub mod dates;
 pub mod formulas;
 pub mod labs_engine;
 pub mod lesson_engine;
+pub mod pedagogy;
 pub mod reducer;
 pub mod rng;
 pub mod spellbook;

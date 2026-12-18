@@ -35,8 +35,8 @@ use crate::spellbook::{
 };
 use crate::state::{
     create_default_boss_progress_for_floor, create_initial_boss_progress_map, import_save_json,
-    BossProgressState, DailyQuestId, DailyQuestsState, GameState, PerformanceMode, PomodoroMode,
-    PomodoroStatus, ReadingFontMode,
+    BossProgressState, DailyQuestId, DailyQuestsState, GameState, LearningMode, PerformanceMode,
+    PomodoroMode, PomodoroStatus, ReadingFontMode,
 };
 use dungeon_data::roadmap::{floor as roadmap_floor, normalize_tower_quest_id};
 
@@ -178,6 +178,10 @@ pub enum Action {
     SetReadingFont(ReadingFontMode),
     SetCrtScanlines(bool),
     SetUnlockedDlcPreview(bool),
+    /// Mengubah mode kedalaman materi belajar (`Beginner` / `Standard` / `Expert`).
+    SetLearningMode {
+        mode: LearningMode,
+    },
     RecordChunkPracticeAttempt {
         chunk_id: String,
         activity_id: String,
@@ -1323,6 +1327,10 @@ impl Reducer {
                 state.unlocked_dlc_preview = enabled;
                 effects.push(Effect::Persist);
             }
+            Action::SetLearningMode { mode } => {
+                state.learning_mode = mode;
+                effects.push(Effect::Persist);
+            }
             Action::RecordChunkPracticeAttempt {
                 chunk_id,
                 activity_id,
@@ -2395,6 +2403,51 @@ mod tests {
         );
         let (state, _) = Reducer::apply(state, Action::FaintBossFight { floor_id: 1 }, &ctx());
         assert_eq!(state.boss_progress[&1].cleared_phases, vec![1]);
+    }
+
+    #[test]
+    fn set_learning_mode_persists_and_survives_start_adventure() {
+        assert_eq!(fresh().learning_mode, LearningMode::Standard);
+
+        // Pilih mode Pemula di Title Screen sebelum menekan Mulai.
+        let (state, effects) = Reducer::apply(
+            fresh(),
+            Action::SetLearningMode {
+                mode: LearningMode::Beginner,
+            },
+            &ctx(),
+        );
+        assert_eq!(state.learning_mode, LearningMode::Beginner);
+        assert_eq!(effects, vec![Effect::Persist]);
+
+        // StartAdventure TIDAK boleh menimpa pilihan learning_mode!
+        let (started, start_effects) = Reducer::apply(
+            state,
+            Action::StartAdventure {
+                name: "Budi Pemula".to_string(),
+                avatar_id: "alchemist".to_string(),
+            },
+            &ctx(),
+        );
+        assert!(started.has_started);
+        assert_eq!(started.learning_mode, LearningMode::Beginner);
+        assert!(has_effect(&start_effects, |e| matches!(e, Effect::Persist)));
+
+        // Beralih 1-ketuk ke Expert, lalu kembali ke Standard.
+        let (expert, eff_expert) = Reducer::apply(
+            started,
+            Action::SetLearningMode {
+                mode: LearningMode::Expert,
+            },
+            &ctx(),
+        );
+        assert_eq!(expert.learning_mode, LearningMode::Expert);
+        assert_eq!(eff_expert, vec![Effect::Persist]);
+
+        // ResetProgress mengembalikan bawaan ke Standard.
+        let (reset, eff_reset) = Reducer::apply(expert, Action::ResetProgress, &ctx());
+        assert_eq!(reset.learning_mode, LearningMode::Standard);
+        assert_eq!(eff_reset, vec![Effect::Persist]);
     }
 }
 
