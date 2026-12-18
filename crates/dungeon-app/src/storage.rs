@@ -348,13 +348,17 @@ impl PersistScheduler {
         }
     }
 
-    /// `true` untuk aksi input teks per-ketikan yang aman di-debounce 400 ms.
+    /// `true` untuk aksi input teks per-ketikan dan geser slider kontinu
+    /// yang aman di-debounce 400 ms agar tidak memicu badai `fsync()` di Android.
     pub fn is_debounced_action(action: &Action) -> bool {
         matches!(
             action,
             Action::SetEvidenceNote { .. }
                 | Action::SetReflectionAnswer { .. }
                 | Action::SetChunkSummary { .. }
+                | Action::SetSfxVolume { .. }
+                | Action::SetMusicVolume { .. }
+                | Action::SetIntervalScale { .. }
         )
     }
 
@@ -1237,5 +1241,30 @@ mod tests {
 
         sched.schedule_for_action(&Action::ToggleSound, t_600);
         assert!(sched.should_flush(t_600));
+    }
+
+    #[test]
+    fn persist_scheduler_debounces_slider_actions() {
+        let slider_actions = [
+            Action::SetSfxVolume { volume: 0.75 },
+            Action::SetMusicVolume { volume: 0.35 },
+            Action::SetIntervalScale { scale: 1.4 },
+        ];
+        let t0 = Instant::now();
+        for action in &slider_actions {
+            assert!(
+                PersistScheduler::is_debounced_action(action),
+                "slider action must be debounced: {action:?}"
+            );
+            let mut sched = PersistScheduler::new();
+            sched.schedule_for_action(action, t0);
+            assert!(sched.has_pending());
+            assert!(
+                !sched.should_flush(t0),
+                "slider action should not flush synchronously on drag frame: {action:?}"
+            );
+            assert_eq!(sched.next_flush_delay(t0), Some(DEFAULT_DEBOUNCE_DURATION));
+            assert!(sched.should_flush(t0 + DEFAULT_DEBOUNCE_DURATION));
+        }
     }
 }

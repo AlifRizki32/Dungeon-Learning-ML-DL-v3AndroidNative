@@ -7,7 +7,7 @@ license = "MIT OR Apache-2.0"
 
 [lib]
 # NativeActivity dimuat sebagai shared library (libdungeon_app.so) oleh Android.
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []

@@ -902,6 +902,8 @@ pub fn icon_label(ui: &mut egui::Ui, icon: UiIcon, text: &str, size: f32, color:
 }
 
 /// Tampilkan baris `[ikon 8×8] [teks]` dengan warna ikon dan teks terpisah.
+/// Memakai `horizontal_top` + `Label::wrap()` agar teks membungkus rapi di
+/// layar potret 360 dp (tidak pernah meluber horizontal tak terbatas).
 pub fn icon_label_with_colors(
     ui: &mut egui::Ui,
     icon: UiIcon,
@@ -911,20 +913,40 @@ pub fn icon_label_with_colors(
     text_color: Color32,
 ) {
     let icon_size = (size * 0.8).clamp(12.0, 24.0);
-    ui.horizontal(|ui| {
+    let top_pad = (size - icon_size).max(0.0) * 0.35;
+    ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        paint_ui_icon(ui, icon, icon_size, icon_color);
-        ui.label(theme::vt_text(text, size, text_color));
+        let (rect, _) = ui.allocate_exact_size(
+            Vec2::new(icon_size, icon_size + top_pad),
+            egui::Sense::hover(),
+        );
+        let icon_rect = Rect::from_min_size(
+            rect.min + Vec2::new(0.0, top_pad),
+            Vec2::splat(icon_size),
+        );
+        draw_ui_icon(ui.painter(), icon_rect, icon, icon_color);
+        ui.add(egui::Label::new(theme::vt_text(text, size, text_color)).wrap());
     });
 }
 
 /// Tampilkan baris `[ikon 8×8] [teks judul piksel]` memakai `theme::pixel_text`.
+/// Memakai `horizontal_top` + `Label::wrap()` agar judul piksel panjang
+/// membungkus rapi di dalam kartu/modal 360 dp tanpa memotong teks.
 pub fn icon_pixel_label(ui: &mut egui::Ui, icon: UiIcon, text: &str, size: f32, color: Color32) {
     let icon_size = (size * 1.15).clamp(12.0, 28.0);
-    ui.horizontal(|ui| {
+    let top_pad = (size - icon_size).max(0.0) * 0.35;
+    ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        paint_ui_icon(ui, icon, icon_size, color);
-        ui.label(theme::pixel_text(text, size, color));
+        let (rect, _) = ui.allocate_exact_size(
+            Vec2::new(icon_size, icon_size + top_pad),
+            egui::Sense::hover(),
+        );
+        let icon_rect = Rect::from_min_size(
+            rect.min + Vec2::new(0.0, top_pad),
+            Vec2::splat(icon_size),
+        );
+        draw_ui_icon(ui.painter(), icon_rect, icon, color);
+        ui.add(egui::Label::new(theme::pixel_text(text, size, color)).wrap());
     });
 }
 
@@ -992,5 +1014,41 @@ mod tests {
         assert_eq!(shade_color(Color32::WHITE, 1.35), Color32::WHITE);
         assert_eq!(shade_color(Color32::BLACK, 0.55), Color32::BLACK);
         assert_eq!(shade_color(color::GOLD, 1.35).a(), 255);
+    }
+
+    #[test]
+    fn icon_labels_wrap_within_mobile_width() {
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(360.0, 780.0))),
+            ..Default::default()
+        };
+        let mut used_max_x = 0.0_f32;
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.set_max_width(320.0);
+                icon_label(
+                    ui,
+                    UiIcon::Book,
+                    "Topik 6 (Python) adalah Side Quest panjang yang harus membungkus rapi di dalam kartu 320 dp tanpa pernah meluber ke kanan layar ponsel.",
+                    20.0,
+                    color::CREAM,
+                );
+                icon_pixel_label(
+                    ui,
+                    UiIcon::Crown,
+                    "PROBABILITAS DAN STATISTIK DESKRIPTIF LANJUTAN",
+                    12.0,
+                    color::GOLD,
+                );
+                used_max_x = ui.min_rect().right();
+            });
+        });
+        out.textures_delta.clear();
+        assert!(
+            used_max_x <= 360.0,
+            "icon_label / icon_pixel_label overflowed 360dp viewport: max_x={used_max_x}"
+        );
     }
 }
