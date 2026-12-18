@@ -18,6 +18,9 @@
 //!   - `Java_dungeonlearning_app_MainActivity_nativeOnSafImportResult(ZLjava/lang/String;)V`
 //!   - `Java_dungeonlearning_app_MainActivity_nativeOnSafExportResult(ZLjava/lang/String;)V`
 //!   - `Java_dungeonlearning_app_MainActivity_nativeOnDungeon3DSelectFloor(I)V`
+//!   - `Java_dungeonlearning_app_MainActivity_nativeOnImeText(Ljava/lang/String;)V`
+//!   - `Java_dungeonlearning_app_MainActivity_nativeOnImeKey(I)V`
+//!   - `Java_dungeonlearning_app_MainActivity_nativeOnSafeInsetsChanged(IIII)V`
 //!
 //! Prinsip keamanan:
 //! - Setiap panggilan JNI menangkap dan membersihkan Java exception
@@ -34,7 +37,7 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Batas antrean event masuk agar memori tetap terjaga meski Java mengirim
@@ -57,6 +60,12 @@ pub enum AndroidEvent {
     },
     /// Pengguna memilih lantai tertentu dari WebView Dungeon 3D (1..=6).
     Dungeon3DSelectFloor(u8),
+    /// Teks yang dikirim oleh soft keyboard (IME) Android melalui `ImeProxyView`.
+    ImeText(String),
+    /// Tombol Backspace (`KEYCODE_DEL` / `deleteSurroundingText`) dari IME Android.
+    ImeBackspace,
+    /// Tombol Enter / Done (`KEYCODE_ENTER` / `performEditorAction`) dari IME Android.
+    ImeEnter,
 }
 
 type WakeCallback = Arc<dyn Fn() + Send + Sync>;
@@ -64,6 +73,14 @@ type WakeCallback = Arc<dyn Fn() + Send + Sync>;
 static EVENT_QUEUE: OnceLock<Mutex<VecDeque<AndroidEvent>>> = OnceLock::new();
 static CAN_HANDLE_BACK: AtomicBool = AtomicBool::new(false);
 static PENDING_BACK_COUNT: AtomicUsize = AtomicUsize::new(0);
+static SAFE_INSETS_PX: [AtomicI32; 4] = [
+    AtomicI32::new(0),
+    AtomicI32::new(0),
+    AtomicI32::new(0),
+    AtomicI32::new(0),
+];
+#[cfg(target_os = "android")]
+static SAFE_INSETS_FALLBACK_TRIED: AtomicBool = AtomicBool::new(false);
 static WAKE_CALLBACK: OnceLock<Mutex<Option<WakeCallback>>> = OnceLock::new();
 
 #[cfg(target_os = "android")]
@@ -75,6 +92,23 @@ fn event_queue() -> &'static Mutex<VecDeque<AndroidEvent>> {
 
 fn wake_slot() -> &'static Mutex<Option<WakeCallback>> {
     WAKE_CALLBACK.get_or_init(|| Mutex::new(None))
+}
+
+fn read_safe_insets_atomic() -> [i32; 4] {
+    [
+        SAFE_INSETS_PX[0].load(Ordering::Acquire).max(0),
+        SAFE_INSETS_PX[1].load(Ordering::Acquire).max(0),
+        SAFE_INSETS_PX[2].load(Ordering::Acquire).max(0),
+        SAFE_INSETS_PX[3].load(Ordering::Acquire).max(0),
+    ]
+}
+
+#[cfg(any(target_os = "android", test))]
+fn store_safe_insets_atomic(insets: [i32; 4]) {
+    SAFE_INSETS_PX[0].store(insets[0].max(0), Ordering::Release);
+    SAFE_INSETS_PX[1].store(insets[1].max(0), Ordering::Release);
+    SAFE_INSETS_PX[2].store(insets[2].max(0), Ordering::Release);
+    SAFE_INSETS_PX[3].store(insets[3].max(0), Ordering::Release);
 }
 
 fn notify_wake() {
@@ -111,6 +145,32 @@ fn on_back_pressed_internal() -> bool {
     }
 }
 
+#[cfg(any(target_os = "android", test))]
+fn on_safe_insets_changed_internal(top: i32, bottom: i32, left: i32, right: i32) {
+    store_safe_insets_atomic([top, bottom, left, right]);
+    #[cfg(target_os = "android")]
+    SAFE_INSETS_FALLBACK_TRIED.store(true, Ordering::Release);
+    notify_wake();
+}
+
+#[cfg(any(target_os = "android", test))]
+fn on_ime_text_internal(text: String) {
+    if !text.is_empty() {
+        push_event(AndroidEvent::ImeText(text));
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn on_ime_key_internal(key_code: i32) {
+    match key_code {
+        1 => push_event(AndroidEvent::ImeBackspace),
+        2 => push_event(AndroidEvent::ImeEnter),
+        other => log::warn!(
+            "android_bridge: nativeOnImeKey menerima kode tidak dikenal ({other}), diabaikan"
+        ),
+    }
+}
+
 // ============================================================================
 // 1. Android Runtime Handle & Wakeup Hook
 // ============================================================================
@@ -126,6 +186,7 @@ pub fn init_android(app: android_activity::AndroidApp) {
     let slot = ANDROID_APP.get_or_init(|| Mutex::new(None));
     let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
     *guard = Some(app);
+    SAFE_INSETS_FALLBACK_TRIED.store(false, Ordering::Release);
     log::info!("android_bridge: handle AndroidApp terdaftar");
 }
 
@@ -234,25 +295,37 @@ pub fn hide_soft_input() {
     }
 }
 
-/// Membaca safe-area insets (system bars + display cutout) dalam piksel fisik
-/// dengan urutan `[top, bottom, left, right]`.
+/// Membaca safe-area insets (system bars + display cutout + IME) dalam piksel
+/// fisik dengan urutan `[top, bottom, left, right]`.
 ///
-/// Mengembalikan `[0, 0, 0, 0]` di host atau bila panggilan JNI gagal.
+/// Membaca cache atomik bebas-kunci yang didorong langsung oleh UI thread
+/// Android via `nativeOnSafeInsetsChanged` (tanpa panggilan JNI per frame).
+/// Pada Android, bila seluruh nilai masih nol dan belum pernah dicoba,
+/// melakukan fallback JNI satu kali ke `MainActivity.getSafeInsetsPx()`.
 pub fn get_safe_insets_px() -> [i32; 4] {
+    let cached = read_safe_insets_atomic();
     #[cfg(target_os = "android")]
     {
-        match android_jni::get_safe_insets_px_jni() {
-            Ok(insets) => insets,
-            Err(err) => {
-                log::warn!("android_bridge::get_safe_insets_px gagal: {err}");
-                [0, 0, 0, 0]
+        if cached == [0, 0, 0, 0] && !SAFE_INSETS_FALLBACK_TRIED.swap(true, Ordering::AcqRel) {
+            match android_jni::get_safe_insets_px_jni() {
+                Ok(insets) => {
+                    if insets != [0, 0, 0, 0] && read_safe_insets_atomic() == [0, 0, 0, 0] {
+                        store_safe_insets_atomic(insets);
+                        return insets;
+                    }
+                    let latest = read_safe_insets_atomic();
+                    if latest != [0, 0, 0, 0] {
+                        return latest;
+                    }
+                    return insets;
+                }
+                Err(err) => {
+                    log::warn!("android_bridge::get_safe_insets_px fallback JNI gagal: {err}");
+                }
             }
         }
     }
-    #[cfg(not(target_os = "android"))]
-    {
-        [0, 0, 0, 0]
-    }
+    cached
 }
 
 /// Membuka `Dungeon3DActivity` (WebView Three.js offline) sambil mengirim
@@ -680,6 +753,70 @@ pub extern "system" fn Java_dungeonlearning_app_MainActivity_nativeOnDungeon3DSe
     }
 }
 
+/// Callback JNI untuk `MainActivity.nativeOnImeText(Ljava/lang/String;)V`.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_dungeonlearning_app_MainActivity_nativeOnImeText<'local>(
+    mut env: jni::JNIEnv<'local>,
+    _class: jni::objects::JClass<'local>,
+    text: jni::objects::JString<'local>,
+) {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        match android_jni::extract_inbound_jstring(&mut env, &text, "nativeOnImeText") {
+            Ok(s) if !s.is_empty() => on_ime_text_internal(s),
+            Ok(_) => {}
+            Err(err) => {
+                log::error!("android_bridge: {err}");
+            }
+        }
+    }));
+    if result.is_err() {
+        log::error!("android_bridge: panic tertangkap pada nativeOnImeText");
+    }
+}
+
+/// Callback JNI untuk `MainActivity.nativeOnImeKey(I)V`.
+///
+/// Kontrak kode tombol dengan `MainActivity.java`:
+/// - `1` = Backspace (`AndroidEvent::ImeBackspace`)
+/// - `2` = Enter / Done (`AndroidEvent::ImeEnter`)
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_dungeonlearning_app_MainActivity_nativeOnImeKey<'local>(
+    _env: jni::JNIEnv<'local>,
+    _class: jni::objects::JClass<'local>,
+    key_code: jni::sys::jint,
+) {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        on_ime_key_internal(key_code);
+    }));
+    if result.is_err() {
+        log::error!("android_bridge: panic tertangkap pada nativeOnImeKey");
+    }
+}
+
+/// Callback JNI untuk `MainActivity.nativeOnSafeInsetsChanged(IIII)V`.
+///
+/// Dipanggil dari UI thread Android saat `OnApplyWindowInsetsListener` atau
+/// `onAttachedToWindow` menerima inset systemBars + displayCutout + IME baru.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_dungeonlearning_app_MainActivity_nativeOnSafeInsetsChanged<'local>(
+    _env: jni::JNIEnv<'local>,
+    _class: jni::objects::JClass<'local>,
+    top: jni::sys::jint,
+    bottom: jni::sys::jint,
+    left: jni::sys::jint,
+    right: jni::sys::jint,
+) {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        on_safe_insets_changed_internal(top, bottom, left, right);
+    }));
+    if result.is_err() {
+        log::error!("android_bridge: panic tertangkap pada nativeOnSafeInsetsChanged");
+    }
+}
+
 // ============================================================================
 // 6. Uji Unit (Berjalan di Host Tanpa Android)
 // ============================================================================
@@ -697,6 +834,7 @@ mod tests {
         let _ = drain_events();
         set_can_handle_back(false);
         PENDING_BACK_COUNT.store(0, Ordering::SeqCst);
+        store_safe_insets_atomic([0, 0, 0, 0]);
         clear_wake_callback();
         guard
     }
@@ -820,6 +958,54 @@ mod tests {
         push_event_for_test(AndroidEvent::Dungeon3DSelectFloor(4));
         assert_eq!(wakes.load(Ordering::SeqCst), 2);
         let _ = drain_events();
+    }
+
+    #[test]
+    fn ime_callbacks_enqueue_events_and_wake() {
+        let _g = lock_and_reset();
+
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_clone = Arc::clone(&wakes);
+        set_wake_callback(move || {
+            wakes_clone.fetch_add(1, Ordering::SeqCst);
+        });
+
+        on_ime_text_internal(String::new());
+        on_ime_text_internal("Alif".to_string());
+        on_ime_key_internal(1);
+        on_ime_key_internal(2);
+        on_ime_key_internal(99);
+
+        assert_eq!(wakes.load(Ordering::SeqCst), 3);
+        assert_eq!(
+            drain_events(),
+            vec![
+                AndroidEvent::ImeText("Alif".to_string()),
+                AndroidEvent::ImeBackspace,
+                AndroidEvent::ImeEnter,
+            ]
+        );
+    }
+
+    #[test]
+    fn safe_insets_push_updates_atomics_clamps_negatives_and_wakes() {
+        let _g = lock_and_reset();
+
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_clone = Arc::clone(&wakes);
+        set_wake_callback(move || {
+            wakes_clone.fetch_add(1, Ordering::SeqCst);
+        });
+
+        assert_eq!(get_safe_insets_px(), [0, 0, 0, 0]);
+        on_safe_insets_changed_internal(96, 720, -4, 12);
+        assert_eq!(get_safe_insets_px(), [96, 720, 0, 12]);
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+
+        // Saat IME ditutup, bottom kembali ke tinggi nav bar saja.
+        on_safe_insets_changed_internal(96, 48, 0, 0);
+        assert_eq!(get_safe_insets_px(), [96, 48, 0, 0]);
+        assert_eq!(wakes.load(Ordering::SeqCst), 2);
     }
 
     #[test]

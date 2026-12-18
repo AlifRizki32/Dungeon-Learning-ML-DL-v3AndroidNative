@@ -12,14 +12,22 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Looper;
+import android.text.InputType;
 import android.util.Log;
 import android.view.DisplayCutout;
+import android.view.KeyCharacterMap;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.FrameLayout;
 import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
@@ -38,8 +46,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * Thin pure-Java NativeActivity host for Dungeon Learning ML & DL v3 (Rust + wgpu + egui).
  *
  * Zero AndroidX / Kotlin runtime dependencies: uses Android SDK framework APIs only.
- * Provides JNI bridge hooks for IME, safe-area insets, hardware/gesture Back,
- * Storage Access Framework (SAF) save import/export, clipboard, and offline Dungeon 3D WebView.
+ * Provides JNI bridge hooks for IME (via a real InputConnection proxy view), safe-area + IME
+ * insets pushed from the UI thread, hardware/gesture Predictive Back, Storage Access Framework
+ * (SAF) save import/export, clipboard, and offline Dungeon 3D WebView.
  */
 public class MainActivity extends NativeActivity {
 
@@ -49,6 +58,11 @@ public class MainActivity extends NativeActivity {
     private static final int REQ_SAF_EXPORT = 3002;
     private static final int REQ_SAF_IMPORT = 3003;
 
+    private static final int IME_KEY_BACKSPACE = 1;
+    private static final int IME_KEY_ENTER = 2;
+    private static final int MAX_IME_DELETE_SURROUNDING = 16;
+    private static final int MAX_IME_COMPOSING_DELETE = 128;
+
     private static final int MAX_IO_BYTES = 1_048_576; // 1 MiB limit for SAF import & clipboard
     private static final long UI_SYNC_TIMEOUT_MS = 1_000L;
     private static final int COLOR_ABYSS = 0xFF0D0A1A;
@@ -56,6 +70,8 @@ public class MainActivity extends NativeActivity {
     private final AtomicReference<String> pendingExportJson = new AtomicReference<>(null);
     private volatile int[] cachedSafeInsetsPx = new int[] {0, 0, 0, 0};
     private Object backInvokedCallback;
+    private ImeProxyView imeProxyView;
+    private boolean imeWanted = false;
 
     // -------------------------------------------------------------------------
     // Native callbacks exported by crates/dungeon-app/src/android_bridge.rs
@@ -69,6 +85,12 @@ public class MainActivity extends NativeActivity {
 
     private static native void nativeOnDungeon3DSelectFloor(int floorNumber);
 
+    private static native void nativeOnImeText(String text);
+
+    private static native void nativeOnImeKey(int keyCode);
+
+    private static native void nativeOnSafeInsetsChanged(int top, int bottom, int left, int right);
+
     // -------------------------------------------------------------------------
     // Activity lifecycle
     // -------------------------------------------------------------------------
@@ -77,6 +99,7 @@ public class MainActivity extends NativeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         configureWindowChrome();
+        ensureImeProxyView();
         installInsetsObserver();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             backInvokedCallback = Api33BackHelper.register(this, this::handleBackNavigation);
@@ -84,7 +107,49 @@ public class MainActivity extends NativeActivity {
     }
 
     @Override
+    public void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        ensureImeProxyView();
+        Window window = getWindow();
+        if (window != null) {
+            View decor = window.getDecorView();
+            if (decor != null) {
+                updateAndPushSafeInsets(decor.getRootWindowInsets());
+                decor.requestApplyInsets();
+            }
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            Window window = getWindow();
+            if (window != null) {
+                View decor = window.getDecorView();
+                if (decor != null) {
+                    updateAndPushSafeInsets(decor.getRootWindowInsets());
+                    decor.requestApplyInsets();
+                }
+            }
+        }
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (ev != null && ev.getActionMasked() == MotionEvent.ACTION_DOWN && imeProxyView != null) {
+            imeProxyView.resetComposingState();
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    @Override
     protected void onDestroy() {
+        imeWanted = false;
+        if (imeProxyView != null) {
+            imeProxyView.resetComposingState();
+            imeProxyView = null;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backInvokedCallback != null) {
             Api33BackHelper.unregister(this, backInvokedCallback);
             backInvokedCallback = null;
@@ -147,25 +212,30 @@ public class MainActivity extends NativeActivity {
             if (isFinishing() || isDestroyed()) {
                 return;
             }
-            View target = resolveInputTargetView();
-            if (target == null) {
+            imeWanted = true;
+            ImeProxyView proxy = ensureImeProxyView();
+            if (proxy == null) {
                 return;
             }
-            target.setFocusable(true);
-            target.setFocusableInTouchMode(true);
-            target.requestFocus();
-            target.post(() -> {
-                if (isFinishing() || isDestroyed()) {
+            proxy.resetComposingState();
+            proxy.setFocusable(true);
+            proxy.setFocusableInTouchMode(true);
+            proxy.requestFocus();
+            proxy.post(() -> {
+                if (!imeWanted || isFinishing() || isDestroyed()) {
                     return;
+                }
+                if (!proxy.hasFocus()) {
+                    proxy.requestFocus();
                 }
                 InputMethodManager imm =
                         (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
                 boolean shown = false;
                 if (imm != null) {
-                    shown = imm.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT);
+                    shown = imm.showSoftInput(proxy, InputMethodManager.SHOW_IMPLICIT);
                 }
                 if (!shown && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    Api30WindowHelper.showIme(target);
+                    Api30WindowHelper.showIme(proxy);
                 }
             });
         });
@@ -173,44 +243,40 @@ public class MainActivity extends NativeActivity {
 
     public void hideSoftInput() {
         runOnUiThread(() -> {
+            imeWanted = false;
             if (isFinishing() || isDestroyed()) {
                 return;
             }
-            View target = resolveInputTargetView();
-            if (target == null) {
-                return;
+            ImeProxyView proxy = imeProxyView;
+            View tokenView = proxy;
+            if (tokenView == null) {
+                Window window = getWindow();
+                tokenView = window != null ? window.getDecorView() : null;
+            }
+            if (proxy != null) {
+                proxy.resetComposingState();
             }
             InputMethodManager imm =
                     (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (imm != null && target.getWindowToken() != null) {
-                imm.hideSoftInputFromWindow(target.getWindowToken(), 0);
+            if (imm != null && tokenView != null && tokenView.getWindowToken() != null) {
+                imm.hideSoftInputFromWindow(tokenView.getWindowToken(), 0);
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Api30WindowHelper.hideIme(target);
+            if (tokenView != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Api30WindowHelper.hideIme(tokenView);
+            }
+            if (proxy != null) {
+                proxy.clearFocus();
             }
         });
     }
 
     /**
      * Returns physical pixel safe-area insets as [top, bottom, left, right].
+     *
+     * Safe to invoke from any thread: returns a defensive clone of the volatile cache
+     * maintained strictly on the UI thread (zero off-UI-thread DecorView access).
      */
     public int[] getSafeInsetsPx() {
-        try {
-            Window window = getWindow();
-            if (window != null) {
-                View decor = window.getDecorView();
-                if (decor != null) {
-                    WindowInsets insets = decor.getRootWindowInsets();
-                    if (insets != null) {
-                        int[] fresh = extractSafeInsets(insets);
-                        cachedSafeInsetsPx = fresh;
-                        return fresh.clone();
-                    }
-                }
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "Fallback to cached safe insets: " + t.getMessage());
-        }
         return cachedSafeInsetsPx.clone();
     }
 
@@ -366,6 +432,35 @@ public class MainActivity extends NativeActivity {
         }
     }
 
+    private ImeProxyView ensureImeProxyView() {
+        if (imeProxyView == null) {
+            imeProxyView = new ImeProxyView(this);
+        }
+        if (imeProxyView.getParent() == null) {
+            Window window = getWindow();
+            ViewGroup host = null;
+            if (window != null) {
+                View decor = window.getDecorView();
+                if (decor != null) {
+                    View content = decor.findViewById(android.R.id.content);
+                    if (content instanceof ViewGroup) {
+                        host = (ViewGroup) content;
+                    } else if (decor instanceof ViewGroup) {
+                        host = (ViewGroup) decor;
+                    }
+                }
+            }
+            if (host != null) {
+                ViewGroup.LayoutParams params =
+                        (host instanceof FrameLayout)
+                                ? new FrameLayout.LayoutParams(1, 1)
+                                : new ViewGroup.LayoutParams(1, 1);
+                host.addView(imeProxyView, params);
+            }
+        }
+        return imeProxyView;
+    }
+
     private void installInsetsObserver() {
         Window window = getWindow();
         if (window == null) {
@@ -376,42 +471,28 @@ public class MainActivity extends NativeActivity {
             return;
         }
         decor.setOnApplyWindowInsetsListener((view, insets) -> {
-            cachedSafeInsetsPx = extractSafeInsets(insets);
+            updateAndPushSafeInsets(insets);
             return view.onApplyWindowInsets(insets);
         });
         decor.requestApplyInsets();
     }
 
-    private View resolveInputTargetView() {
-        View focus = getCurrentFocus();
-        if (focus != null) {
-            return focus;
+    private void updateAndPushSafeInsets(WindowInsets insets) {
+        if (insets == null) {
+            return;
         }
-        Window window = getWindow();
-        if (window == null) {
-            return null;
-        }
-        View decor = window.getDecorView();
-        if (decor == null) {
-            return null;
-        }
-        View content = decor.findViewById(android.R.id.content);
-        if (content instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) content;
-            if (group.getChildCount() > 0) {
-                return group.getChildAt(0);
-            }
-        }
-        return decor;
+        int[] fresh = extractSafeInsets(insets);
+        cachedSafeInsetsPx = fresh;
+        safeNativeOnSafeInsetsChanged(fresh[0], fresh[1], fresh[2], fresh[3]);
     }
 
     private void handleBackNavigation() {
         if (safeNativeOnBackPressed()) {
             return;
         }
-        if (!moveTaskToBack(false)) {
-            finish();
-        }
+        // Move task to background without calling finish() so returning to the app
+        // resumes instantaneously without cold wgpu device/atlas re-initialization.
+        moveTaskToBack(true);
     }
 
     private boolean copyToClipboardOnUiThread(String text) {
@@ -601,9 +682,251 @@ public class MainActivity extends NativeActivity {
         }
     }
 
+    private static void safeNativeOnImeText(String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        try {
+            nativeOnImeText(text);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w(TAG, "nativeOnImeText not yet linked: " + e.getMessage());
+        }
+    }
+
+    private static void safeNativeOnImeKey(int keyCode) {
+        try {
+            nativeOnImeKey(keyCode);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w(TAG, "nativeOnImeKey not yet linked: " + e.getMessage());
+        }
+    }
+
+    private static void safeNativeOnSafeInsetsChanged(int top, int bottom, int left, int right) {
+        try {
+            nativeOnSafeInsetsChanged(top, bottom, left, right);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w(TAG, "nativeOnSafeInsetsChanged not yet linked: " + e.getMessage());
+        }
+    }
+
     private static String safeMessage(Throwable t) {
         String msg = t.getMessage();
         return (msg != null && !msg.trim().isEmpty()) ? msg.trim() : t.getClass().getSimpleName();
+    }
+
+    // -------------------------------------------------------------------------
+    // Real Android IME proxy view & BaseInputConnection
+    // -------------------------------------------------------------------------
+
+    private static final class ImeProxyView extends View {
+        private ImeInputConnection activeConnection;
+
+        ImeProxyView(Context context) {
+            super(context);
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+            setClickable(false);
+            setLongClickable(false);
+            setWillNotDraw(true);
+        }
+
+        void resetComposingState() {
+            if (activeConnection != null) {
+                activeConnection.resetComposingText();
+            }
+        }
+
+        @Override
+        public boolean onCheckIsTextEditor() {
+            return true;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            // Transparent 1x1 IME proxy must never consume touches intended for the game surface.
+            return false;
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+            if (outAttrs != null) {
+                outAttrs.inputType =
+                        InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+                outAttrs.imeOptions =
+                        EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_DONE;
+                outAttrs.initialSelStart = -1;
+                outAttrs.initialSelEnd = -1;
+            }
+            ImeInputConnection connection = new ImeInputConnection(this);
+            activeConnection = connection;
+            return connection;
+        }
+    }
+
+    private static final class ImeInputConnection extends BaseInputConnection {
+        private String composingText = "";
+
+        ImeInputConnection(View targetView) {
+            super(targetView, false);
+        }
+
+        void resetComposingText() {
+            composingText = "";
+        }
+
+        @Override
+        public boolean commitText(CharSequence text, int newCursorPosition) {
+            String next = text != null ? text.toString() : "";
+            if (!composingText.isEmpty()) {
+                emitDiffAndUpdate(composingText, next);
+                composingText = "";
+                return true;
+            }
+            if (!next.isEmpty()) {
+                emitCommittedString(next);
+            }
+            return true;
+        }
+
+        @Override
+        public boolean setComposingText(CharSequence text, int newCursorPosition) {
+            String next = text != null ? text.toString() : "";
+            emitDiffAndUpdate(composingText, next);
+            composingText = next;
+            return true;
+        }
+
+        @Override
+        public boolean finishComposingText() {
+            composingText = "";
+            return true;
+        }
+
+        @Override
+        public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+            composingText = "";
+            if (beforeLength <= 0) {
+                return false;
+            }
+            int count = Math.max(1, Math.min(beforeLength, MAX_IME_DELETE_SURROUNDING));
+            for (int i = 0; i < count; i++) {
+                safeNativeOnImeKey(IME_KEY_BACKSPACE);
+            }
+            return true;
+        }
+
+        @Override
+        public boolean deleteSurroundingTextInCodePoints(int beforeLength, int afterLength) {
+            return deleteSurroundingText(beforeLength, afterLength);
+        }
+
+        @Override
+        public boolean sendKeyEvent(KeyEvent event) {
+            if (event == null) {
+                return false;
+            }
+            int keyCode = event.getKeyCode();
+            int action = event.getAction();
+            if (action == KeyEvent.ACTION_DOWN) {
+                if (keyCode == KeyEvent.KEYCODE_DEL) {
+                    composingText = "";
+                    safeNativeOnImeKey(IME_KEY_BACKSPACE);
+                    return true;
+                }
+                if (keyCode == KeyEvent.KEYCODE_ENTER
+                        || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                    composingText = "";
+                    safeNativeOnImeKey(IME_KEY_ENTER);
+                    return true;
+                }
+                int ch = event.getUnicodeChar();
+                if (ch != 0
+                        && (ch & KeyCharacterMap.COMBINING_ACCENT) == 0
+                        && !Character.isISOControl(ch)
+                        && Character.isValidCodePoint(ch)) {
+                    composingText = "";
+                    safeNativeOnImeText(new String(Character.toChars(ch)));
+                    return true;
+                }
+            } else if (action == KeyEvent.ACTION_UP) {
+                if (keyCode == KeyEvent.KEYCODE_DEL
+                        || keyCode == KeyEvent.KEYCODE_ENTER
+                        || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                    return true;
+                }
+                int ch = event.getUnicodeChar();
+                if (ch != 0
+                        && (ch & KeyCharacterMap.COMBINING_ACCENT) == 0
+                        && !Character.isISOControl(ch)
+                        && Character.isValidCodePoint(ch)) {
+                    return true;
+                }
+            }
+            return super.sendKeyEvent(event);
+        }
+
+        @Override
+        public boolean performEditorAction(int actionCode) {
+            composingText = "";
+            safeNativeOnImeKey(IME_KEY_ENTER);
+            return true;
+        }
+
+        @Override
+        public void closeConnection() {
+            composingText = "";
+            super.closeConnection();
+        }
+
+        private static void emitDiffAndUpdate(String previous, String next) {
+            int prevIdx = 0;
+            int nextIdx = 0;
+            while (prevIdx < previous.length() && nextIdx < next.length()) {
+                int prevCp = previous.codePointAt(prevIdx);
+                int nextCp = next.codePointAt(nextIdx);
+                if (prevCp != nextCp) {
+                    break;
+                }
+                prevIdx += Character.charCount(prevCp);
+                nextIdx += Character.charCount(nextCp);
+            }
+            int deleteCount = previous.codePointCount(prevIdx, previous.length());
+            int clampedDeletes = Math.min(deleteCount, MAX_IME_COMPOSING_DELETE);
+            for (int i = 0; i < clampedDeletes; i++) {
+                safeNativeOnImeKey(IME_KEY_BACKSPACE);
+            }
+            if (nextIdx < next.length()) {
+                emitCommittedString(next.substring(nextIdx));
+            }
+        }
+
+        private static void emitCommittedString(String text) {
+            if (text.indexOf('\n') < 0 && text.indexOf('\r') < 0) {
+                if (!text.isEmpty()) {
+                    safeNativeOnImeText(text);
+                }
+                return;
+            }
+            StringBuilder chunk = new StringBuilder();
+            for (int i = 0; i < text.length(); i++) {
+                char c = text.charAt(i);
+                if (c == '\r') {
+                    continue;
+                }
+                if (c == '\n') {
+                    if (chunk.length() > 0) {
+                        safeNativeOnImeText(chunk.toString());
+                        chunk.setLength(0);
+                    }
+                    safeNativeOnImeKey(IME_KEY_ENTER);
+                } else {
+                    chunk.append(c);
+                }
+            }
+            if (chunk.length() > 0) {
+                safeNativeOnImeText(chunk.toString());
+            }
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -612,13 +935,14 @@ public class MainActivity extends NativeActivity {
 
     private static final class Api30WindowHelper {
         static int[] extractSafeInsets(WindowInsets insets) {
-            Insets safe = insets.getInsets(
+            Insets sysAndCutout = insets.getInsets(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            Insets ime = insets.getInsets(WindowInsets.Type.ime());
             return new int[] {
-                Math.max(0, safe.top),
-                Math.max(0, safe.bottom),
-                Math.max(0, safe.left),
-                Math.max(0, safe.right)
+                Math.max(0, sysAndCutout.top),
+                Math.max(0, Math.max(sysAndCutout.bottom, ime.bottom)),
+                Math.max(0, sysAndCutout.left),
+                Math.max(0, sysAndCutout.right)
             };
         }
 

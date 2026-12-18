@@ -222,6 +222,54 @@ fn px_to_dp(px: i32, scale_factor: f64) -> f32 {
     clamped_px / scale
 }
 
+/// Dorong pasangan event tekan + lepas (`pressed: true`, lalu `pressed: false`)
+/// untuk tombol IME sintetis seperti `Key::Backspace` dan `Key::Enter`.
+#[allow(dead_code)]
+fn push_key_press_and_release(events: &mut Vec<egui::Event>, key: egui::Key) {
+    events.push(egui::Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    events.push(egui::Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed: false,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+}
+
+/// Pisahkan event Android inbound: suntikkan event IME (`ImeText`, `ImeBackspace`,
+/// `ImeEnter`) langsung ke `raw_input.events` milik egui, lalu kembalikan sisa event
+/// aplikasi (SAF / Dungeon 3D) dalam urutan FIFO untuk `App::handle_android_events`.
+#[allow(dead_code)]
+fn partition_android_events(
+    android_events: Vec<crate::android_bridge::AndroidEvent>,
+    egui_events: &mut Vec<egui::Event>,
+) -> Vec<crate::android_bridge::AndroidEvent> {
+    let mut remaining = Vec::new();
+    for event in android_events {
+        match event {
+            crate::android_bridge::AndroidEvent::ImeText(text) => {
+                if !text.is_empty() {
+                    egui_events.push(egui::Event::Text(text));
+                }
+            }
+            crate::android_bridge::AndroidEvent::ImeBackspace => {
+                push_key_press_and_release(egui_events, egui::Key::Backspace);
+            }
+            crate::android_bridge::AndroidEvent::ImeEnter => {
+                push_key_press_and_release(egui_events, egui::Key::Enter);
+            }
+            other => remaining.push(other),
+        }
+    }
+    remaining
+}
+
 /// Titik masuk Android: dipanggil dari `android_main` di `lib.rs`.
 ///
 /// Tidak ada `expect()`/`unwrap()` di jalur ini. Kegagalan membuat event loop
@@ -266,6 +314,7 @@ pub struct Engine {
     egui_state: Option<egui_winit::State>,
     window: Option<Arc<Window>>,
     instance: Option<wgpu::Instance>,
+    adapter: Option<wgpu::Adapter>,
     device: Option<wgpu::Device>,
     queue: Option<wgpu::Queue>,
     surface: Option<wgpu::Surface<'static>>,
@@ -310,7 +359,7 @@ impl Engine {
             let _ = egui_wake_proxy.send_event(AppEvent::Repaint);
         });
 
-        // Bangunkan event loop winit saat Java mengirim Back / SAF / Dungeon 3D
+        // Bangunkan event loop winit saat Java mengirim Back / SAF / Dungeon 3D / IME / insets
         // sementara engine sedang tidur di `ControlFlow::Wait`.
         let bridge_wake_proxy = proxy.clone();
         crate::android_bridge::set_wake_callback(move || {
@@ -326,6 +375,7 @@ impl Engine {
             egui_state: None,
             window: None,
             instance: None,
+            adapter: None,
             device: None,
             queue: None,
             surface: None,
@@ -348,8 +398,8 @@ impl Engine {
         }
     }
 
-    /// Sinkronkan inset safe-area Android (status bar, notch, gesture bar)
-    /// dari piksel fisik ke dp logis lalu teruskan ke `App`.
+    /// Sinkronkan inset safe-area Android (status bar, notch, gesture bar, dan IME)
+    /// dari cache atomik bebas-kunci ke dp logis lalu teruskan ke `App` (tanpa JNI per frame).
     fn sync_safe_insets(&mut self, window: &Window) {
         let [top_px, bottom_px, _left_px, _right_px] = crate::android_bridge::get_safe_insets_px();
         let scale = window.scale_factor();
@@ -378,7 +428,15 @@ impl Engine {
         }
     }
 
-    /// Lepas device + queue + renderer saat terjadi `device_lost` sesungguhnya
+    /// Paksa egui mengunggah ulang atlas font ke `egui_wgpu::Renderer` yang baru dibuat.
+    fn force_font_atlas_reupload(&self) {
+        // egui 0.37 melewati upload font jika FontDefinitions sama persis;
+        // kosongkan dulu lalu pasang ulang agar atlas font diunggah ke Renderer baru.
+        self.egui_ctx.set_fonts(egui::FontDefinitions::empty());
+        crate::ui::theme::install_theme_with_font(&self.egui_ctx, self.app.reading_font);
+    }
+
+    /// Lepas adapter + device + queue + renderer saat terjadi `device_lost` sesungguhnya
     /// dan paksa egui mengunggah ulang atlas font ke renderer baru.
     fn reset_device_and_renderer(&mut self) {
         log::warn!("mereset device + renderer wgpu untuk pemulihan GPU penuh");
@@ -388,12 +446,10 @@ impl Engine {
         self.renderer = None;
         self.queue = None;
         self.device = None;
+        self.adapter = None;
         self.consecutive_surface_lost = 0;
         self.last_adapter_attempt = None;
-        // egui 0.37 melewati upload font jika FontDefinitions sama persis;
-        // kosongkan dulu lalu pasang ulang agar atlas font diunggah ke Renderer baru.
-        self.egui_ctx.set_fonts(egui::FontDefinitions::empty());
-        crate::ui::theme::install_theme_with_font(&self.egui_ctx, self.app.reading_font);
+        self.force_font_atlas_reupload();
     }
 
     /// Pastikan window, instance, surface, device, queue, dan renderer tersedia.
@@ -436,6 +492,7 @@ impl Engine {
             return;
         };
 
+        let mut surface_recreated = false;
         if self.surface.is_none() {
             match instance.create_surface(Arc::clone(&window)) {
                 Ok(surface) => {
@@ -443,6 +500,7 @@ impl Engine {
                     self.surface = Some(surface);
                     self.surface_configured = false;
                     self.configured_size = (0, 0);
+                    surface_recreated = true;
                 }
                 Err(e) => {
                     log::warn!("create_surface gagal ({e:?}); coba lagi nanti");
@@ -576,6 +634,7 @@ impl Engine {
                 self.surface_format,
                 egui_wgpu::RendererOptions::default(),
             ));
+            self.adapter = Some(adapter);
             self.device = Some(device);
             self.queue = Some(queue);
             self.surface_configured = false;
@@ -584,6 +643,35 @@ impl Engine {
             if let Some(prev) = self.graphics_error.take() {
                 log::info!("grafis pulih setelah error sebelumnya: {prev}");
                 self.app.toast = Some(format!("Grafis sempat gagal lalu pulih: {prev}"));
+            }
+        } else if surface_recreated {
+            // Pemulihan format GPU saat resume / surface baru (#60 #14):
+            // verifikasi kapabilitas surface baru terhadap adapter dan bangun ulang
+            // `egui_wgpu::Renderer` + unggah ulang atlas font bila format berubah.
+            if let (Some(adapter), Some(device)) = (self.adapter.as_ref(), self.device.as_ref()) {
+                let caps = surface.get_capabilities(adapter);
+                if !caps.present_modes.is_empty() {
+                    self.present_mode = select_present_mode(&caps.present_modes);
+                }
+                if !caps.formats.is_empty() {
+                    let new_format = select_surface_format(&caps.formats);
+                    if new_format != self.surface_format || self.renderer.is_none() {
+                        log::warn!(
+                            "format surface berubah saat resume ({:?} -> {:?}); membangun ulang egui_wgpu::Renderer",
+                            self.surface_format,
+                            new_format
+                        );
+                        self.surface_format = new_format;
+                        self.renderer = Some(egui_wgpu::Renderer::new(
+                            device,
+                            self.surface_format,
+                            egui_wgpu::RendererOptions::default(),
+                        ));
+                        self.surface_configured = false;
+                        self.configured_size = (0, 0);
+                        self.force_font_atlas_reupload();
+                    }
+                }
             }
         }
     }
@@ -712,25 +800,29 @@ impl Engine {
             return;
         };
 
-        // 1. Perbarui safe-area insets (status bar / notch / gesture bar) sebelum layout UI.
+        // 1. Perbarui safe-area insets (status bar / notch / gesture bar / IME) bebas-kunci.
         self.sync_safe_insets(&window);
 
-        // 2. Kuras event inbound dari Android (SAF import/export, Dungeon 3D floor select)
-        //    serta permintaan tombol Back fisik/gestur sebelum frame dirender.
+        // 2. Ambil input egui lalu kuras event inbound Android:
+        //    event IME (`ImeText`, `ImeBackspace`, `ImeEnter`) disuntikkan ke `raw_input.events`,
+        //    sedangkan SAF import/export & Dungeon 3D floor select diteruskan ke `App`.
+        let mut raw_input = match self.egui_state.as_mut() {
+            Some(state) => state.take_egui_input(&window),
+            None => return,
+        };
         let android_events = crate::android_bridge::drain_events();
         if !android_events.is_empty() {
-            self.app.handle_android_events(android_events);
+            let remaining = partition_android_events(android_events, &mut raw_input.events);
+            if !remaining.is_empty() {
+                self.app.handle_android_events(remaining);
+            }
         }
         while crate::android_bridge::take_back_pressed() {
             self.app.handle_back_pressed();
         }
 
         // 3. Jalankan satu frame egui.
-        let raw_input = match self.egui_state.as_mut() {
-            Some(state) => state.take_egui_input(&window),
-            None => return,
-        };
-        let full_output = self.egui_ctx.run_ui(raw_input, |ui| {
+        let mut full_output = self.egui_ctx.run_ui(raw_input, |ui| {
             self.app.show(ui);
         });
 
@@ -742,10 +834,15 @@ impl Engine {
         self.sync_soft_keyboard(wants_kb);
 
         #[cfg(target_os = "android")]
-        for command in &full_output.platform_output.commands {
-            if let egui::OutputCommand::CopyText(text) = command {
-                let _ = crate::android_bridge::copy_to_clipboard(text);
+        {
+            for command in &full_output.platform_output.commands {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    let _ = crate::android_bridge::copy_to_clipboard(text);
+                }
             }
+            // Kosongkan `ime` sebelum diserahkan ke `egui_winit` agar `winit` tidak
+            // memanggil `set_ime_allowed` yang bentrok dengan `ImeProxyView` di `MainActivity`.
+            full_output.platform_output.ime = None;
         }
 
         if let Some(egui_state) = self.egui_state.as_mut() {
@@ -766,6 +863,7 @@ impl Engine {
                 self.surface.as_ref(),
                 self.renderer.as_mut(),
             ) else {
+                full_output.textures_delta.clear();
                 return;
             };
 
@@ -869,6 +967,9 @@ impl Engine {
                 }
             }
         };
+        // Kosongkan `textures_delta` setelah seluruh `set` & `free` diproses agar
+        // `epaint 0.37`'s debug drop-check tidak pernah panic (#61 #14).
+        full_output.textures_delta.clear();
 
         // 6. Tangani hasil swapchain + jadwalkan repaint berikutnya secara aman.
         let egui_delay = full_output
@@ -1178,5 +1279,79 @@ mod tests {
         assert!(srgb.r < unorm.r);
         assert!(srgb.g < unorm.g);
         assert!(srgb.b < unorm.b);
+    }
+
+    #[test]
+    fn partition_android_events_routes_ime_to_egui_and_preserves_app_events() {
+        use crate::android_bridge::AndroidEvent;
+
+        let mut egui_events = Vec::new();
+        let remaining = partition_android_events(
+            vec![
+                AndroidEvent::ImeText(String::new()),
+                AndroidEvent::ImeText("Tensor".to_string()),
+                AndroidEvent::Dungeon3DSelectFloor(4),
+                AndroidEvent::ImeBackspace,
+                AndroidEvent::SafExportResult {
+                    ok: true,
+                    message: "OK".to_string(),
+                },
+                AndroidEvent::ImeEnter,
+            ],
+            &mut egui_events,
+        );
+
+        assert_eq!(
+            remaining,
+            vec![
+                AndroidEvent::Dungeon3DSelectFloor(4),
+                AndroidEvent::SafExportResult {
+                    ok: true,
+                    message: "OK".to_string(),
+                },
+            ]
+        );
+        assert_eq!(egui_events.len(), 5);
+        assert_eq!(egui_events[0], egui::Event::Text("Tensor".to_string()));
+        assert_eq!(
+            egui_events[1],
+            egui::Event::Key {
+                key: egui::Key::Backspace,
+                physical_key: Some(egui::Key::Backspace),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }
+        );
+        assert_eq!(
+            egui_events[2],
+            egui::Event::Key {
+                key: egui::Key::Backspace,
+                physical_key: Some(egui::Key::Backspace),
+                pressed: false,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }
+        );
+        assert_eq!(
+            egui_events[3],
+            egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: Some(egui::Key::Enter),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }
+        );
+        assert_eq!(
+            egui_events[4],
+            egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: Some(egui::Key::Enter),
+                pressed: false,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }
+        );
     }
 }

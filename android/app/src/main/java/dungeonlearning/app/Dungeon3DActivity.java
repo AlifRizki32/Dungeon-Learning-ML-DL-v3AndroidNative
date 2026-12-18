@@ -89,8 +89,8 @@ public class Dungeon3DActivity extends Activity {
         rootContainer.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        applySafeAreaPadding(rootContainer);
         setContentView(rootContainer);
+        applySafeAreaPadding(rootContainer);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             backInvokedCallback = Api33BackHelper.register(this, this::finishGracefully);
@@ -114,6 +114,19 @@ public class Dungeon3DActivity extends Activity {
             Log.e(TAG, "Failed to initialize Dungeon 3D WebView", t);
             destroyWebViewSafely();
             failAndReturnTo2D("Dungeon 3D tidak tersedia di perangkat ini. Kembali ke Peta 2D.");
+        }
+    }
+
+    @Override
+    public void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (rootContainer != null) {
+            WindowInsets rootInsets = rootContainer.getRootWindowInsets();
+            if (rootInsets != null) {
+                int[] safe = extractSafeInsets(rootInsets);
+                rootContainer.setPadding(safe[2], safe[0], safe[3], safe[1]);
+            }
+            rootContainer.requestApplyInsets();
         }
     }
 
@@ -452,45 +465,62 @@ public class Dungeon3DActivity extends Activity {
 
     private void applySafeAreaPadding(View container) {
         container.setOnApplyWindowInsetsListener((view, insets) -> {
-            int top;
-            int bottom;
-            int left;
-            int right;
+            int[] safe = extractSafeInsets(insets);
+            view.setPadding(safe[2], safe[0], safe[3], safe[1]);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Insets safe = Api30WindowHelper.extractSafeInsets(insets);
-                top = safe.top;
-                bottom = safe.bottom;
-                left = safe.left;
-                right = safe.right;
-            } else {
-                @SuppressWarnings("deprecation")
-                int sysTop = insets.getSystemWindowInsetTop();
-                @SuppressWarnings("deprecation")
-                int sysBottom = insets.getSystemWindowInsetBottom();
-                @SuppressWarnings("deprecation")
-                int sysLeft = insets.getSystemWindowInsetLeft();
-                @SuppressWarnings("deprecation")
-                int sysRight = insets.getSystemWindowInsetRight();
-                top = sysTop;
-                bottom = sysBottom;
-                left = sysLeft;
-                right = sysRight;
-                DisplayCutout cutout = insets.getDisplayCutout();
-                if (cutout != null) {
-                    top = Math.max(top, cutout.getSafeInsetTop());
-                    bottom = Math.max(bottom, cutout.getSafeInsetBottom());
-                    left = Math.max(left, cutout.getSafeInsetLeft());
-                    right = Math.max(right, cutout.getSafeInsetRight());
-                }
+                return Api30WindowHelper.consumedInsets();
             }
-            view.setPadding(
-                    Math.max(0, left),
-                    Math.max(0, top),
-                    Math.max(0, right),
-                    Math.max(0, bottom));
-            return insets;
+            return consumeLegacyInsets(insets);
         });
-        container.requestApplyInsets();
+        container.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+                v.requestApplyInsets();
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                // No-op
+            }
+        });
+        if (container.isAttachedToWindow()) {
+            container.requestApplyInsets();
+        }
+    }
+
+    private static int[] extractSafeInsets(WindowInsets insets) {
+        if (insets == null) {
+            return new int[] {0, 0, 0, 0};
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return Api30WindowHelper.extractSafeInsets(insets);
+        }
+        @SuppressWarnings("deprecation")
+        int top = insets.getSystemWindowInsetTop();
+        @SuppressWarnings("deprecation")
+        int bottom = insets.getSystemWindowInsetBottom();
+        @SuppressWarnings("deprecation")
+        int left = insets.getSystemWindowInsetLeft();
+        @SuppressWarnings("deprecation")
+        int right = insets.getSystemWindowInsetRight();
+        DisplayCutout cutout = insets.getDisplayCutout();
+        if (cutout != null) {
+            top = Math.max(top, cutout.getSafeInsetTop());
+            bottom = Math.max(bottom, cutout.getSafeInsetBottom());
+            left = Math.max(left, cutout.getSafeInsetLeft());
+            right = Math.max(right, cutout.getSafeInsetRight());
+        }
+        return new int[] {
+            Math.max(0, top),
+            Math.max(0, bottom),
+            Math.max(0, left),
+            Math.max(0, right)
+        };
+    }
+
+    @SuppressWarnings("deprecation")
+    private static WindowInsets consumeLegacyInsets(WindowInsets insets) {
+        return insets.consumeSystemWindowInsets();
     }
 
     private static String normalizeStateJson(String rawJson) {
@@ -596,9 +626,19 @@ public class Dungeon3DActivity extends Activity {
     }
 
     private static final class Api30WindowHelper {
-        static Insets extractSafeInsets(WindowInsets insets) {
-            return insets.getInsets(
+        static int[] extractSafeInsets(WindowInsets insets) {
+            Insets safe = insets.getInsets(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            return new int[] {
+                Math.max(0, safe.top),
+                Math.max(0, safe.bottom),
+                Math.max(0, safe.left),
+                Math.max(0, safe.right)
+            };
+        }
+
+        static WindowInsets consumedInsets() {
+            return WindowInsets.CONSUMED;
         }
 
         static void useDarkSystemBars(View decor) {
