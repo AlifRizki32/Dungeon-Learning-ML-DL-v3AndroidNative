@@ -44,6 +44,9 @@ use crate::{
 /// dan pemindaian `review_queue` setiap frame).
 const TODAY_CACHE_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 
+/// Durasi tampil otomatis banner toast sebelum hilang sendiri.
+const TOAST_DURATION: Duration = Duration::from_millis(3500);
+
 /// Tinggi baris utama bilah atas ringkas (48 dp + margin 7 dp = 55 dp ≤ 56 dp,
 /// di luar inset safe-area atas).
 const TOP_BAR_HEIGHT: f32 = 48.0;
@@ -158,6 +161,8 @@ pub struct App {
     pub menu_open: bool,
 
     // --- State internal terkelola ---
+    toast_shown_at: Option<Instant>,
+    toast_last_text: Option<String>,
     pending_import_raw: Option<String>,
     safe_top_dp: f32,
     safe_bottom_dp: f32,
@@ -239,6 +244,8 @@ impl App {
             crt_enabled: false,
             pending_import: None,
             menu_open: false,
+            toast_shown_at: None,
+            toast_last_text: None,
             pending_import_raw: None,
             safe_top_dp: 0.0,
             safe_bottom_dp: 0.0,
@@ -280,11 +287,11 @@ impl App {
                     ok: false,
                     payload_or_error,
                 } => {
-                    self.toast = Some(payload_or_error);
+                    self.show_toast(payload_or_error);
                     self.audio.play_sfx(SfxKind::Fizzle);
                 }
                 AndroidEvent::SafExportResult { ok, message } => {
-                    self.toast = Some(message);
+                    self.show_toast(message);
                     if ok {
                         self.audio.play_sfx(SfxKind::Victory);
                     }
@@ -292,6 +299,9 @@ impl App {
                 AndroidEvent::Dungeon3DSelectFloor(floor) => {
                     self.handle_dungeon_3d_floor_select(floor);
                 }
+                // Event IME (ImeText/ImeBackspace/ImeEnter) dicegat langsung oleh `engine.rs`.
+                #[allow(unreachable_patterns)]
+                _ => {}
             }
         }
     }
@@ -317,13 +327,13 @@ impl App {
                 self.sync_audio_state();
             } else {
                 let prev = floor_id.saturating_sub(1);
-                self.toast = Some(format!(
+                self.show_toast(format!(
                     "Lantai {floor_id} masih terkunci. Kalahkan Boss Lantai {prev} terlebih dulu!"
                 ));
                 self.audio.play_sfx(SfxKind::Fizzle);
             }
         } else {
-            self.toast = Some(format!(
+            self.show_toast(format!(
                 "Lantai {floor_id} belum tersedia pada peta 2D saat ini."
             ));
         }
@@ -395,6 +405,49 @@ impl App {
         self.safe_bottom_dp
     }
 
+    /// Inset safe-area atas efektif (pada Android melindungi frame awal sebelum
+    /// `OnApplyWindowInsetsListener` mengirim inset nyata).
+    #[inline]
+    fn effective_safe_top_dp(&self) -> f32 {
+        #[cfg(target_os = "android")]
+        {
+            if self.safe_top_dp <= 0.0 {
+                theme::SAFE_TOP
+            } else {
+                self.safe_top_dp
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            self.safe_top_dp
+        }
+    }
+
+    /// Inset safe-area bawah efektif (menghormati tinggi gesture bar / IME Android).
+    #[inline]
+    fn effective_safe_bottom_dp(&self) -> f32 {
+        #[cfg(target_os = "android")]
+        {
+            if self.safe_top_dp <= 0.0 && self.safe_bottom_dp <= 0.0 {
+                theme::SAFE_BOTTOM
+            } else {
+                self.safe_bottom_dp
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            self.safe_bottom_dp
+        }
+    }
+
+    /// Tampilkan banner toast singkat yang otomatis hilang setelah ~3.5 detik.
+    pub fn show_toast(&mut self, msg: impl Into<String>) {
+        let text = msg.into();
+        self.toast_last_text = Some(text.clone());
+        self.toast = Some(text);
+        self.toast_shown_at = Some(Instant::now());
+    }
+
     /// Lebar responsif maksimum dialog pada potret 360–430 dp (menghindari terpotong
     /// di tepi layar maupun penyusutan antar frame pada `egui::Window`).
     pub fn dialog_max_width(&self, ui: &egui::Ui) -> f32 {
@@ -428,7 +481,7 @@ impl App {
         let json = match self.export_json_string() {
             Ok(s) => s,
             Err(err) => {
-                self.toast = Some(format!("Gagal menyiapkan ekspor save: {err}"));
+                self.show_toast(format!("Gagal menyiapkan ekspor save: {err}"));
                 self.audio.play_sfx(SfxKind::Fizzle);
                 return;
             }
@@ -436,11 +489,11 @@ impl App {
         let filename = storage::suggested_export_filename(&self.cached_today_key);
         match android_bridge::request_saf_export(&filename, &json) {
             Ok(()) => {
-                self.toast = Some(format!("Membuka dialog simpan ({filename})..."));
+                self.show_toast(format!("Membuka dialog simpan ({filename})..."));
                 self.audio.play_sfx(SfxKind::Click);
             }
             Err(err) => {
-                self.toast = Some(format!(
+                self.show_toast(format!(
                     "Ekspor berkas SAF hanya tersedia di Android ({err}). Gunakan 'Salin JSON Save'."
                 ));
             }
@@ -451,11 +504,11 @@ impl App {
     pub fn trigger_saf_import(&mut self) {
         match android_bridge::request_saf_import() {
             Ok(()) => {
-                self.toast = Some("Memilih file save (.json)...".to_string());
+                self.show_toast("Memilih file save (.json)...");
                 self.audio.play_sfx(SfxKind::Click);
             }
             Err(err) => {
-                self.toast = Some(format!(
+                self.show_toast(format!(
                     "Impor berkas SAF hanya tersedia di Android ({err}). Gunakan 'Tempel JSON Save'."
                 ));
             }
@@ -473,7 +526,7 @@ impl App {
                 self.audio.play_sfx(SfxKind::Click);
             }
             Err(err) => {
-                self.toast = Some(format!("Save tidak valid: {err}"));
+                self.show_toast(format!("Save tidak valid: {err}"));
                 self.audio.play_sfx(SfxKind::Fizzle);
             }
         }
@@ -484,24 +537,39 @@ impl App {
         if !android_bridge::copy_to_clipboard(text) {
             ctx.copy_text(text.to_owned());
         }
-        self.toast = Some(ok_msg.to_string());
+        self.show_toast(ok_msg);
         self.audio.play_sfx(SfxKind::Click);
     }
 
-    /// Reset seluruh progres permainan sekaligus menghapus berkas simpanan lokal (`.json` + `.bak`).
+    /// Baca teks polos dari papan klip sistem (Android native `ClipboardManager`;
+    /// mengembalikan `None` pada host atau bila clipboard kosong).
+    pub fn read_text_from_clipboard(&self) -> Option<String> {
+        android_bridge::read_from_clipboard()
+    }
+
+    /// Reset seluruh progres permainan sekaligus menghapus berkas simpanan lokal (`.json` + `.bak`)
+    /// dan seluruh state UI sementara tiap layar.
     pub fn reset_all_progress(&mut self) {
         self.close_dialog();
         self.level_up = None;
         self.room_reward = None;
         self.boss_reward = None;
         self.menu_open = false;
+        self.pending_import = None;
+        self.pending_import_raw = None;
+        self.camp = CampUi::default();
+        self.grimoire = GrimoireUi::default();
+        self.review = ReviewUi::default();
+        self.tower = TowerUi::default();
+        self.settings = SettingsUi::default();
+        self.scroll = crate::ui::dialogs::scroll::ScrollUi::default();
         self.apply(Action::ResetProgress);
         if let Err(err) = self.storage.delete_all() {
             log::warn!("gagal menghapus berkas save lokal saat reset: {err}");
         }
         self.persist_scheduler.mark_flushed();
         self.screen = Screen::Title;
-        self.toast = Some("Seluruh progres berhasil direset.".to_string());
+        self.show_toast("Seluruh progres berhasil direset.");
         self.audio.play_sfx(SfxKind::Click);
         self.sync_audio_state();
     }
@@ -540,7 +608,7 @@ impl App {
                         "Portal Dungeon 3D offline berjalan di WebView khusus perangkat Android.\n\nDetail: {err}"
                     ),
                 });
-                self.toast = Some("Portal 3D berjalan di perangkat Android.".to_string());
+                self.show_toast("Portal 3D berjalan di perangkat Android.");
             }
         }
     }
@@ -648,11 +716,11 @@ impl App {
                 self.audio.play_sfx(SfxKind::Fizzle);
             }
             Effect::ImportSucceeded => {
-                self.toast = Some("Save berhasil diimpor dan disimpan!".to_string());
+                self.show_toast("Save berhasil diimpor dan disimpan!");
                 self.audio.play_sfx(SfxKind::Victory);
             }
             Effect::ImportFailed { message } => {
-                self.toast = Some(format!("Gagal impor save: {message}"));
+                self.show_toast(format!("Gagal impor save: {message}"));
                 self.audio.play_sfx(SfxKind::Fizzle);
             }
             _ => {}
@@ -699,7 +767,7 @@ impl App {
                 log::error!("gagal menyimpan save atomik: {err}");
                 // Tetap tandai flushed agar tidak memicu percobaan tulis tiap frame.
                 self.persist_scheduler.mark_flushed();
-                self.toast = Some(format!("Gagal menyimpan progres lokal: {err}"));
+                self.show_toast(format!("Gagal menyimpan progres lokal: {err}"));
             }
         }
     }
@@ -798,8 +866,9 @@ impl App {
                     self.camp.pomodoro_running = false;
                     self.camp.pomodoro_last_tick = None;
                     self.audio.play_sfx(SfxKind::Victory);
-                    self.toast =
-                        Some("Pomodoro 25 menit selesai! Buka Camp untuk mencatat sesi.".to_string());
+                    self.show_toast(
+                        "Pomodoro 25 menit selesai! Buka Camp untuk mencatat sesi.",
+                    );
                     return;
                 } else {
                     self.camp.pomodoro_left = Some(left - elapsed);
@@ -838,44 +907,51 @@ impl App {
                 .frame(egui::Frame::default().fill(color::ABYSS))
                 .show(ui, |ui| {
                     let avail = ui.available_width();
-                    let max_w = theme::CONTENT_MAX_WIDTH.min(avail);
-                    ui.vertical_centered(|ui| {
-                        ui.set_max_width(max_w);
-                        egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.add_space(6.0);
-                                match self.screen {
-                                    Screen::Dungeon => {
-                                        crate::ui::screens::dungeon::show_dungeon(self, ui)
+                    let max_w = theme::CONTENT_MAX_WIDTH.min((avail - 20.0).max(280.0));
+                    let gutter = ((avail - max_w) * 0.5).max(10.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("screen_scroll", self.screen.as_music_view()))
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            with_horizontal_gutter(ui, gutter, |ui| {
+                                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                                    let inner_w = max_w.min(ui.available_width());
+                                    ui.set_min_width(inner_w);
+                                    ui.set_max_width(inner_w);
+                                    ui.add_space(8.0);
+                                    match self.screen {
+                                        Screen::Dungeon => {
+                                            crate::ui::screens::dungeon::show_dungeon(self, ui)
+                                        }
+                                        Screen::Grimoire => {
+                                            crate::ui::screens::grimoire::show_grimoire(self, ui)
+                                        }
+                                        Screen::Review => {
+                                            crate::ui::screens::review::show_review(self, ui)
+                                        }
+                                        Screen::Camp => {
+                                            crate::ui::screens::camp::show_camp(self, ui)
+                                        }
+                                        Screen::Dashboard => {
+                                            crate::ui::screens::dashboard::show_dashboard(self, ui)
+                                        }
+                                        Screen::Inventory => {
+                                            crate::ui::screens::inventory::show_inventory(self, ui)
+                                        }
+                                        Screen::Tower => {
+                                            crate::ui::screens::tower::show_tower(self, ui)
+                                        }
+                                        Screen::Settings => {
+                                            crate::ui::screens::settings::show_settings(self, ui)
+                                        }
+                                        Screen::Title => unreachable!(),
                                     }
-                                    Screen::Grimoire => {
-                                        crate::ui::screens::grimoire::show_grimoire(self, ui)
-                                    }
-                                    Screen::Review => {
-                                        crate::ui::screens::review::show_review(self, ui)
-                                    }
-                                    Screen::Camp => {
-                                        crate::ui::screens::camp::show_camp(self, ui)
-                                    }
-                                    Screen::Dashboard => {
-                                        crate::ui::screens::dashboard::show_dashboard(self, ui)
-                                    }
-                                    Screen::Inventory => {
-                                        crate::ui::screens::inventory::show_inventory(self, ui)
-                                    }
-                                    Screen::Tower => {
-                                        crate::ui::screens::tower::show_tower(self, ui)
-                                    }
-                                    Screen::Settings => {
-                                        crate::ui::screens::settings::show_settings(self, ui)
-                                    }
-                                    Screen::Title => unreachable!(),
-                                }
-                                let extra_bottom = if self.toast.is_some() { 64.0 } else { 14.0 };
-                                ui.add_space(extra_bottom);
+                                    let extra_bottom =
+                                        if self.toast.is_some() { 68.0 } else { 12.0 };
+                                    ui.add_space(extra_bottom);
+                                });
                             });
-                    });
+                        });
                 });
         }
 
@@ -884,7 +960,7 @@ impl App {
             self.show_nav_drawer(ui);
         }
 
-        // Toast mengambang yang selalu terlihat tanpa harus menggulir ke bawah.
+        // Toast mengambang yang otomatis hilang setelah 3.5 dtk (Order::Foreground).
         self.show_toast_banner(ui);
 
         // Dialog & modal naik level di atas layar.
@@ -905,7 +981,8 @@ impl App {
     // ========================================================================
 
     /// Bilah atas ringkas (`≤ 56 dp` + `safe_top_dp`):
-    /// Avatar 24px + Nama & `Lv.X` + Streak + mini Pomodoro + slim XP bar + tombol `☰` 48×48 dp.
+    /// Avatar 30px + Baris 1 (18 dp: Nama + `Lv.X` + Streak + pil Pomodoro 16 dp)
+    /// + celah 4 dp + Baris 2 (15 dp slim XP bar berbayang) + tombol `☰` 48×48 dp.
     fn show_top_bar(&mut self, ui: &mut Ui) {
         let level = get_level_progress(self.state.xp);
         let streak = get_display_streak(
@@ -921,44 +998,49 @@ impl App {
         } else {
             None
         };
-        let short_name = truncate_with_ellipsis(&self.state.player_name, 14);
+        let max_name_chars = if pomodoro_pill.is_some() { 8 } else { 12 };
+        let short_name = truncate_with_ellipsis(&self.state.player_name, max_name_chars);
         let xp_frac = (level.progress_percent as f32 / 100.0).clamp(0.0, 1.0);
         let xp_label = format!(
             "{}/{} XP",
             level.xp_in_current_level, level.xp_needed_for_next_level
         );
 
+        let safe_top = self.effective_safe_top_dp();
         let mut open_camp = false;
         let mut toggle_menu = false;
 
-        egui::Panel::top("top_chrome")
+        let panel_resp = egui::Panel::top("top_chrome")
+            .show_separator_line(false)
             .frame(
                 egui::Frame::default()
                     .fill(color::DUNGEON)
                     .inner_margin(egui::Margin {
-                        left: 6,
-                        right: 6,
+                        left: 8,
+                        right: 8,
                         top: 2,
-                        bottom: 4,
+                        bottom: 5,
                     }),
             )
             .show(ui, |ui| {
-                if self.safe_top_dp > 0.0 {
-                    ui.add_space(self.safe_top_dp);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if safe_top > 0.0 {
+                    ui.add_space(safe_top);
                 }
                 let avail = ui.available_width();
                 let bar_w = theme::CONTENT_MAX_WIDTH.min(avail);
-                ui.vertical_centered(|ui| {
-                    ui.set_max_width(bar_w);
+                let side_gutter = ((avail - bar_w) * 0.5).max(0.0);
+
+                with_horizontal_gutter(ui, side_gutter, |ui| {
                     ui.allocate_ui_with_layout(
                         egui::vec2(bar_w, TOP_BAR_HEIGHT),
                         Layout::left_to_right(Align::Center),
                         |ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 2.0);
+                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
 
-                            // Avatar ringkas 28×28 dp (sprite 24×24 di dalam bingkai emas).
+                            // Avatar ringkas 30×30 dp (sprite di dalam bingkai emas).
                             let (av_rect, _) = ui.allocate_exact_size(
-                                egui::vec2(28.0, 28.0),
+                                egui::vec2(30.0, 30.0),
                                 egui::Sense::hover(),
                             );
                             ui.painter().rect_filled(av_rect, 0.0, color::PANEL_DARK);
@@ -974,65 +1056,75 @@ impl App {
                                 &self.state.avatar_id,
                             );
 
-                            // Area tengah: baris info + slim XP bar (sisakan ruang tombol menu 48 dp).
-                            let mid_w = (ui.available_width() - theme::TOUCH_MIN - 8.0).max(120.0);
+                            // Area tengah: Baris 1 (18 dp) + celah 4 dp + Baris 2 XP bar (15 dp) = 37 dp.
+                            // Sisakan ruang tepat untuk tombol menu 48 dp + jarak 6 dp.
+                            let mid_w = (ui.available_width() - theme::TOUCH_MIN - 6.0).max(120.0);
                             ui.allocate_ui_with_layout(
-                                egui::vec2(mid_w, TOP_BAR_HEIGHT - 2.0),
+                                egui::vec2(mid_w, 37.0),
                                 Layout::top_down(Align::Min),
                                 |ui| {
-                                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 5.0;
-                                        ui.label(theme::pixel_text(
-                                            &short_name,
-                                            9.5,
-                                            color::CREAM,
-                                        ));
-                                        ui.label(theme::pixel_text(
-                                            &format!("Lv.{}", level.level),
-                                            9.0,
-                                            color::GOLD,
-                                        ));
-                                        sprites::paint_ui_icon(
-                                            ui,
-                                            UiIcon::Fire,
-                                            12.0,
-                                            if streak > 0 {
-                                                color::ORANGE
-                                            } else {
-                                                color::MUTED
-                                            },
-                                        );
-                                        ui.label(theme::readable_text(
-                                            &format!("{streak}"),
-                                            12.5,
-                                            if streak > 0 {
-                                                color::GREEN
-                                            } else {
-                                                color::MUTED
-                                            },
-                                        ));
-                                        if let Some(ref timer) = pomodoro_pill {
-                                            let pill = egui::Button::new(theme::mono_text(
-                                                timer,
-                                                11.0,
-                                                color::ABYSS,
-                                            ))
-                                            .fill(color::GOLD)
-                                            .stroke(Stroke::new(1.0, color::CREAM))
-                                            .min_size(egui::vec2(44.0, 18.0));
-                                            if ui.add(pill).clicked() {
-                                                open_camp = true;
-                                            }
-                                        }
-                                    });
+                                    ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-                                    // Bilah XP tipis inline (tinggi 13 dp).
-                                    draw_slim_xp_bar(ui, mid_w, 13.0, xp_frac, &xp_label);
+                                    // Baris 1 (tinggi ketat 18 dp): Nama + Lv.X + Api Streak + pil Pomodoro 16 dp.
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(mid_w, 18.0),
+                                        Layout::left_to_right(Align::Center),
+                                        |ui| {
+                                            ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
+                                            ui.label(theme::pixel_text(
+                                                &short_name,
+                                                9.0,
+                                                color::CREAM,
+                                            ));
+                                            ui.label(theme::pixel_text(
+                                                &format!("Lv.{}", level.level),
+                                                8.5,
+                                                color::GOLD,
+                                            ));
+                                            sprites::paint_ui_icon(
+                                                ui,
+                                                UiIcon::Fire,
+                                                12.0,
+                                                if streak > 0 {
+                                                    color::ORANGE
+                                                } else {
+                                                    color::MUTED
+                                                },
+                                            );
+                                            ui.label(theme::readable_text(
+                                                &format!("{streak}"),
+                                                12.0,
+                                                if streak > 0 {
+                                                    color::GREEN
+                                                } else {
+                                                    color::MUTED
+                                                },
+                                            ));
+
+                                            if let Some(ref timer) = pomodoro_pill {
+                                                ui.with_layout(
+                                                    Layout::right_to_left(Align::Center),
+                                                    |ui| {
+                                                        if draw_top_pomodoro_pill(ui, timer)
+                                                            .clicked()
+                                                        {
+                                                            open_camp = true;
+                                                        }
+                                                    },
+                                                );
+                                            }
+                                        },
+                                    );
+
+                                    // Celah vertikal bersih 4 dp.
+                                    ui.add_space(4.0);
+
+                                    // Baris 2 (tinggi ketat 15 dp): Slim XP bar berbayang tajam.
+                                    draw_slim_xp_bar(ui, mid_w, 15.0, xp_frac, &xp_label);
                                 },
                             );
 
-                            // Tombol menu ☰ 48×48 dp.
+                            // Tombol menu ☰ 48×48 dp sejajar tengah vertikal.
                             let menu_bg = if self.menu_open {
                                 color::GREEN_DARK
                             } else {
@@ -1057,17 +1149,17 @@ impl App {
                         },
                     );
                 });
-
-                // Garis tepi piksel bawah bilah atas.
-                let rect = ui.max_rect();
-                ui.painter().line_segment(
-                    [
-                        Pos2::new(rect.left() - 6.0, rect.bottom() + 3.0),
-                        Pos2::new(rect.right() + 6.0, rect.bottom() + 3.0),
-                    ],
-                    Stroke::new(2.0, color::BORDER_LIGHT),
-                );
             });
+
+        // Satu garis pemisah piksel 2 dp tepat di tepi bawah bilah atas (tanpa duplikat).
+        let bar_rect = panel_resp.response.rect;
+        ui.painter().line_segment(
+            [
+                Pos2::new(bar_rect.left(), bar_rect.bottom() - 1.0),
+                Pos2::new(bar_rect.right(), bar_rect.bottom() - 1.0),
+            ],
+            Stroke::new(2.0, color::BORDER_LIGHT),
+        );
 
         if open_camp {
             self.menu_open = false;
@@ -1090,11 +1182,13 @@ impl App {
             screen,
             Screen::Dashboard | Screen::Inventory | Screen::Tower | Screen::Settings
         );
+        let safe_bottom = self.effective_safe_bottom_dp();
 
         let mut next_screen: Option<Screen> = None;
         let mut toggle_drawer = false;
 
-        egui::Panel::bottom("bottom_nav")
+        let nav_resp = egui::Panel::bottom("bottom_nav")
+            .show_separator_line(false)
             .frame(
                 egui::Frame::default()
                     .fill(color::DUNGEON)
@@ -1106,115 +1200,120 @@ impl App {
                     }),
             )
             .show(ui, |ui| {
-                // Garis batas atas bilah bawah.
-                let outer = ui.max_rect();
-                ui.painter().line_segment(
-                    [
-                        Pos2::new(outer.left() - 4.0, outer.top() - 1.0),
-                        Pos2::new(outer.right() + 4.0, outer.top() - 1.0),
-                    ],
-                    Stroke::new(2.0, color::BORDER_LIGHT),
-                );
-
+                ui.spacing_mut().item_spacing.y = 0.0;
                 let avail = ui.available_width();
                 let bar_w = theme::CONTENT_MAX_WIDTH.min(avail);
+                let side_gutter = ((avail - bar_w) * 0.5).max(0.0);
                 let tab_w = (bar_w / 5.0).max(theme::TOUCH_MIN);
 
-                ui.vertical_centered(|ui| {
-                    ui.set_max_width(bar_w);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::ZERO;
+                with_horizontal_gutter(ui, side_gutter, |ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(bar_w, BOTTOM_NAV_HEIGHT),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-                        if draw_bottom_tab(
-                            ui,
-                            tab_w,
-                            BOTTOM_NAV_HEIGHT,
-                            UiIcon::Sword,
-                            "Dungeon",
-                            !menu_open && screen == Screen::Dungeon,
-                            None,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            next_screen = Some(Screen::Dungeon);
-                        }
+                            if draw_bottom_tab(
+                                ui,
+                                tab_w,
+                                BOTTOM_NAV_HEIGHT,
+                                UiIcon::Sword,
+                                "Dungeon",
+                                !menu_open && screen == Screen::Dungeon,
+                                None,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                next_screen = Some(Screen::Dungeon);
+                            }
 
-                        if draw_bottom_tab(
-                            ui,
-                            tab_w,
-                            BOTTOM_NAV_HEIGHT,
-                            UiIcon::Book,
-                            "Grimoire",
-                            !menu_open && screen == Screen::Grimoire,
-                            None,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            next_screen = Some(Screen::Grimoire);
-                        }
+                            if draw_bottom_tab(
+                                ui,
+                                tab_w,
+                                BOTTOM_NAV_HEIGHT,
+                                UiIcon::Book,
+                                "Grimoire",
+                                !menu_open && screen == Screen::Grimoire,
+                                None,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                next_screen = Some(Screen::Grimoire);
+                            }
 
-                        let due_badge = if due > 0 {
-                            Some(if due > 99 {
-                                "99+".to_string()
+                            let due_badge = if due > 0 {
+                                Some(if due > 99 {
+                                    "99+".to_string()
+                                } else {
+                                    due.to_string()
+                                })
                             } else {
-                                due.to_string()
-                            })
-                        } else {
-                            None
-                        };
-                        if draw_bottom_tab(
-                            ui,
-                            tab_w,
-                            BOTTOM_NAV_HEIGHT,
-                            UiIcon::Refresh,
-                            "Ulasan",
-                            !menu_open && screen == Screen::Review,
-                            due_badge.as_deref(),
-                            false,
-                        )
-                        .clicked()
-                        {
-                            next_screen = Some(Screen::Review);
-                        }
+                                None
+                            };
+                            if draw_bottom_tab(
+                                ui,
+                                tab_w,
+                                BOTTOM_NAV_HEIGHT,
+                                UiIcon::Refresh,
+                                "Ulasan",
+                                !menu_open && screen == Screen::Review,
+                                due_badge.as_deref(),
+                                false,
+                            )
+                            .clicked()
+                            {
+                                next_screen = Some(Screen::Review);
+                            }
 
-                        if draw_bottom_tab(
-                            ui,
-                            tab_w,
-                            BOTTOM_NAV_HEIGHT,
-                            UiIcon::Campfire,
-                            "Camp",
-                            !menu_open && screen == Screen::Camp,
-                            None,
-                            pomodoro_active,
-                        )
-                        .clicked()
-                        {
-                            next_screen = Some(Screen::Camp);
-                        }
+                            if draw_bottom_tab(
+                                ui,
+                                tab_w,
+                                BOTTOM_NAV_HEIGHT,
+                                UiIcon::Campfire,
+                                "Camp",
+                                !menu_open && screen == Screen::Camp,
+                                None,
+                                pomodoro_active,
+                            )
+                            .clicked()
+                            {
+                                next_screen = Some(Screen::Camp);
+                            }
 
-                        if draw_bottom_tab(
-                            ui,
-                            tab_w,
-                            BOTTOM_NAV_HEIGHT,
-                            UiIcon::Menu,
-                            "Lainnya",
-                            menu_open || in_more_screen,
-                            None,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            toggle_drawer = true;
-                        }
-                    });
+                            if draw_bottom_tab(
+                                ui,
+                                tab_w,
+                                BOTTOM_NAV_HEIGHT,
+                                UiIcon::Menu,
+                                "Lainnya",
+                                menu_open || in_more_screen,
+                                None,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                toggle_drawer = true;
+                            }
+                        },
+                    );
                 });
 
-                if self.safe_bottom_dp > 0.0 {
-                    ui.add_space(self.safe_bottom_dp);
+                if safe_bottom > 0.0 {
+                    ui.add_space(safe_bottom);
                 }
             });
+
+        // Satu garis pemisah piksel 2 dp tepat di tepi atas bilah navigasi bawah.
+        let nav_rect = nav_resp.response.rect;
+        ui.painter().line_segment(
+            [
+                Pos2::new(nav_rect.left(), nav_rect.top() + 1.0),
+                Pos2::new(nav_rect.right(), nav_rect.top() + 1.0),
+            ],
+            Stroke::new(2.0, color::BORDER_LIGHT),
+        );
 
         if let Some(target) = next_screen {
             self.menu_open = false;
@@ -1228,27 +1327,32 @@ impl App {
     }
 
     /// Laci navigasi 2-kolom piksel (`Dashboard`, `Inventory`, `Menara`, `Settings`,
-    /// `Portal 3D`, `Aula Guild (L5)`, toggle cepat Font Baca `Aa`, dan toggle cepat Suara).
+    /// `Portal 3D`, `Aula Guild`, toggle cepat Font Baca `Aa`, dan toggle cepat Suara).
     fn show_nav_drawer(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let viewport = ctx.viewport_rect();
         let mut close = false;
 
-        // Lapisan latar redup: ketuk di luar laci untuk menutup.
+        // Lapisan latar redup di Order::Foreground (sama dengan laci) + Sense::click_and_drag
+        // agar seretan maupun ketukan di latar tidak pernah menggulir atau menembus layar belakang.
         egui::Area::new(egui::Id::unique("nav_drawer_backdrop"))
-            .order(egui::Order::Middle)
+            .order(egui::Order::Foreground)
+            .fade_in(false)
             .fixed_pos(viewport.min)
             .show(&ctx, |ui| {
-                let (rect, resp) = ui.allocate_exact_size(viewport.size(), egui::Sense::click());
+                let (rect, resp) =
+                    ui.allocate_exact_size(viewport.size(), egui::Sense::click_and_drag());
                 ui.painter()
-                    .rect_filled(rect, 0.0, Color32::from_black_alpha(150));
+                    .rect_filled(rect, 0.0, Color32::from_black_alpha(180));
                 if resp.clicked() {
                     close = true;
                 }
             });
 
         let drawer_w = self.dialog_max_width(ui);
-        let bottom_offset = -(BOTTOM_NAV_HEIGHT + self.safe_bottom_dp + 10.0);
+        let safe_top = self.effective_safe_top_dp();
+        let safe_bottom = self.effective_safe_bottom_dp();
+        let bottom_offset = -(BOTTOM_NAV_HEIGHT + safe_bottom + 10.0);
         let tower_unlocked = is_floor_unlocked(6, &self.state.defeated_bosses);
         let guild_unlocked = is_floor_unlocked(5, &self.state.defeated_bosses);
         let cur_screen = self.screen;
@@ -1261,201 +1365,284 @@ impl App {
         let mut toggle_font = false;
         let mut toggle_sound = false;
 
-        egui::Area::new(egui::Id::unique("nav_drawer_sheet"))
+        let sheet_resp = egui::Area::new(egui::Id::unique("nav_drawer_sheet"))
             .order(egui::Order::Foreground)
+            .fade_in(false)
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, bottom_offset])
             .show(&ctx, |ui| {
                 ui.set_width(drawer_w);
                 theme::pixel_box(ui, PixelBox::Gold, |ui| {
-                    // Header laci.
-                    ui.horizontal(|ui| {
-                        sprites::icon_pixel_label(
-                            ui,
-                            UiIcon::Menu,
-                            "MENU PETUALANG",
-                            11.5,
-                            color::GOLD,
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if theme::pixel_icon_only_button(
-                                ui,
-                                UiIcon::Cross,
-                                "Tutup Menu",
-                                color::DUNGEON,
-                                color::CREAM,
-                            )
-                            .clicked()
-                            {
-                                close = true;
-                            }
-                        });
-                    });
+                    // Baris header: `MENU PETUALANG` dan tombol `×` 48×48 dp sejajar satu baris.
+                    let header_w = ui.available_width();
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(header_w, theme::TOUCH_MIN),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            let title_w = (header_w - theme::TOUCH_MIN - 8.0).max(100.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(title_w, theme::TOUCH_MIN),
+                                Layout::left_to_right(Align::Center),
+                                |ui| {
+                                    sprites::paint_ui_icon(ui, UiIcon::Menu, 14.0, color::GOLD);
+                                    ui.add_space(4.0);
+                                    ui.add(
+                                        egui::Label::new(theme::pixel_text(
+                                            "MENU PETUALANG",
+                                            11.0,
+                                            color::GOLD,
+                                        ))
+                                        .wrap(),
+                                    );
+                                },
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if theme::pixel_icon_only_button(
+                                    ui,
+                                    UiIcon::Cross,
+                                    "Tutup Menu",
+                                    color::DUNGEON,
+                                    color::CREAM,
+                                )
+                                .clicked()
+                                {
+                                    close = true;
+                                }
+                            });
+                        },
+                    );
                     ui.add_space(6.0);
 
-                    let max_drawer_h = (viewport.height() - 180.0).max(200.0);
+                    let max_drawer_h = (viewport.height()
+                        - TOP_BAR_HEIGHT
+                        - BOTTOM_NAV_HEIGHT
+                        - safe_top
+                        - safe_bottom
+                        - 120.0)
+                        .max(180.0);
                     egui::ScrollArea::vertical()
                         .max_height(max_drawer_h)
                         .show(ui, |ui| {
-                            let col_w = ((ui.available_width() - 8.0) * 0.5).max(110.0);
+                            let col_w = ((ui.available_width() - 8.0) * 0.5).floor().max(110.0);
                             egui::Grid::new("nav_drawer_grid")
                                 .num_columns(2)
                                 .spacing([8.0, 8.0])
                                 .min_col_width(col_w)
                                 .show(ui, |ui| {
-                            // Baris 1: Dashboard | Inventory
-                            ui.allocate_ui(egui::vec2(col_w, theme::TOUCH_MIN), |ui| {
-                                let (bg, fg) = drawer_btn_colors(cur_screen == Screen::Dashboard);
-                                if theme::pixel_icon_button_full_width(
-                                    ui,
-                                    UiIcon::Trophy,
-                                    "Statistik",
-                                    bg,
-                                    fg,
-                                )
-                                .clicked()
-                                {
-                                    nav_target = Some(Screen::Dashboard);
-                                }
-                            });
-                            ui.allocate_ui(egui::vec2(col_w, theme::TOUCH_MIN), |ui| {
-                                let (bg, fg) = drawer_btn_colors(cur_screen == Screen::Inventory);
-                                if theme::pixel_icon_button_full_width(
-                                    ui,
-                                    UiIcon::Shield,
-                                    "Inventori",
-                                    bg,
-                                    fg,
-                                )
-                                .clicked()
-                                {
-                                    nav_target = Some(Screen::Inventory);
-                                }
-                            });
-                            ui.end_row();
+                                    // Baris 1: Statistik | Inventori
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(col_w, theme::TOUCH_MIN),
+                                        Layout::top_down(Align::Min),
+                                        |ui| {
+                                            ui.set_width(col_w);
+                                            let (bg, fg) =
+                                                drawer_btn_colors(cur_screen == Screen::Dashboard);
+                                            if theme::pixel_icon_button_full_width(
+                                                ui,
+                                                UiIcon::Trophy,
+                                                "Statistik",
+                                                bg,
+                                                fg,
+                                            )
+                                            .clicked()
+                                            {
+                                                nav_target = Some(Screen::Dashboard);
+                                            }
+                                        },
+                                    );
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(col_w, theme::TOUCH_MIN),
+                                        Layout::top_down(Align::Min),
+                                        |ui| {
+                                            ui.set_width(col_w);
+                                            let (bg, fg) =
+                                                drawer_btn_colors(cur_screen == Screen::Inventory);
+                                            if theme::pixel_icon_button_full_width(
+                                                ui,
+                                                UiIcon::Shield,
+                                                "Inventori",
+                                                bg,
+                                                fg,
+                                            )
+                                            .clicked()
+                                            {
+                                                nav_target = Some(Screen::Inventory);
+                                            }
+                                        },
+                                    );
+                                    ui.end_row();
 
-                            // Baris 2: Menara Master | Pengaturan
-                            ui.allocate_ui(egui::vec2(col_w, theme::TOUCH_MIN), |ui| {
-                                let (bg, fg) = drawer_btn_colors(cur_screen == Screen::Tower);
-                                let label = if tower_unlocked {
-                                    "Menara L6"
-                                } else {
-                                    "Menara (L6)"
-                                };
-                                if theme::pixel_icon_button_full_width(
-                                    ui,
-                                    UiIcon::Crown,
-                                    label,
-                                    bg,
-                                    fg,
-                                )
-                                .clicked()
-                                {
-                                    nav_target = Some(Screen::Tower);
-                                }
-                            });
-                            ui.allocate_ui(egui::vec2(col_w, theme::TOUCH_MIN), |ui| {
-                                let (bg, fg) = drawer_btn_colors(cur_screen == Screen::Settings);
-                                if theme::pixel_icon_button_full_width(
-                                    ui,
-                                    UiIcon::Scroll,
-                                    "Pengaturan",
-                                    bg,
-                                    fg,
-                                )
-                                .clicked()
-                                {
-                                    nav_target = Some(Screen::Settings);
-                                }
-                            });
-                            ui.end_row();
+                                    // Baris 2: Menara Master (dengan lencana gembok saat terkunci) | Pengaturan
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(col_w, theme::TOUCH_MIN),
+                                        Layout::top_down(Align::Min),
+                                        |ui| {
+                                            ui.set_width(col_w);
+                                            let (icon, label, bg, fg) = if tower_unlocked {
+                                                let (bg, fg) =
+                                                    drawer_btn_colors(cur_screen == Screen::Tower);
+                                                (UiIcon::Crown, "Menara L6", bg, fg)
+                                            } else if cur_screen == Screen::Tower {
+                                                (
+                                                    UiIcon::Lock,
+                                                    "Menara (L6)",
+                                                    color::PANEL,
+                                                    color::MUTED,
+                                                )
+                                            } else {
+                                                (
+                                                    UiIcon::Lock,
+                                                    "Menara (L6)",
+                                                    color::DUNGEON,
+                                                    color::MUTED,
+                                                )
+                                            };
+                                            if theme::pixel_icon_button_full_width(
+                                                ui, icon, label, bg, fg,
+                                            )
+                                            .clicked()
+                                            {
+                                                nav_target = Some(Screen::Tower);
+                                            }
+                                        },
+                                    );
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(col_w, theme::TOUCH_MIN),
+                                        Layout::top_down(Align::Min),
+                                        |ui| {
+                                            ui.set_width(col_w);
+                                            let (bg, fg) =
+                                                drawer_btn_colors(cur_screen == Screen::Settings);
+                                            if theme::pixel_icon_button_full_width(
+                                                ui,
+                                                UiIcon::Scroll,
+                                                "Pengaturan",
+                                                bg,
+                                                fg,
+                                            )
+                                            .clicked()
+                                            {
+                                                nav_target = Some(Screen::Settings);
+                                            }
+                                        },
+                                    );
+                                    ui.end_row();
 
-                            // Baris 3: Portal 3D | Aula Guild (L5)
-                            ui.allocate_ui(egui::vec2(col_w, theme::TOUCH_MIN), |ui| {
-                                if theme::pixel_icon_button_full_width(
-                                    ui,
-                                    UiIcon::Portal3D,
-                                    "Portal 3D",
-                                    color::DUNGEON,
-                                    color::CYAN,
-                                )
-                                .clicked()
-                                {
-                                    launch_3d = true;
-                                }
-                            });
-                            ui.allocate_ui(egui::vec2(col_w, theme::TOUCH_MIN), |ui| {
-                                let icon = if guild_unlocked {
-                                    UiIcon::Sword
-                                } else {
-                                    UiIcon::Lock
-                                };
-                                if theme::pixel_icon_button_full_width(
-                                    ui,
-                                    icon,
-                                    "Aula Guild L5",
-                                    color::RED_BOX_BG,
-                                    color::GOLD,
-                                )
-                                .clicked()
-                                {
-                                    open_guild = true;
-                                }
-                            });
-                            ui.end_row();
+                                    // Baris 3: Portal 3D | Aula Guild (1 baris seragam 48 dp)
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(col_w, theme::TOUCH_MIN),
+                                        Layout::top_down(Align::Min),
+                                        |ui| {
+                                            ui.set_width(col_w);
+                                            if theme::pixel_icon_button_full_width(
+                                                ui,
+                                                UiIcon::Portal3D,
+                                                "Portal 3D",
+                                                color::DUNGEON,
+                                                color::CYAN,
+                                            )
+                                            .clicked()
+                                            {
+                                                launch_3d = true;
+                                            }
+                                        },
+                                    );
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(col_w, theme::TOUCH_MIN),
+                                        Layout::top_down(Align::Min),
+                                        |ui| {
+                                            ui.set_width(col_w);
+                                            let icon = if guild_unlocked {
+                                                UiIcon::Sword
+                                            } else {
+                                                UiIcon::Lock
+                                            };
+                                            if theme::pixel_icon_button_full_width(
+                                                ui,
+                                                icon,
+                                                "Aula Guild",
+                                                color::RED_BOX_BG,
+                                                color::GOLD,
+                                            )
+                                            .clicked()
+                                            {
+                                                open_guild = true;
+                                            }
+                                        },
+                                    );
+                                    ui.end_row();
 
-                            // Baris 4: Toggle cepat Reading Font (Aa) | Toggle cepat Audio
-                            ui.allocate_ui(egui::vec2(col_w, theme::TOUCH_MIN), |ui| {
-                                let font_label = match cur_font {
-                                    ReadingFont::Comfortable => "Aa: Nyaman",
-                                    ReadingFont::Retro => "Aa: Retro",
-                                };
-                                if theme::pixel_icon_button_full_width(
-                                    ui,
-                                    UiIcon::Eye,
-                                    font_label,
-                                    color::PANEL_INNER,
-                                    color::CREAM,
-                                )
-                                .clicked()
-                                {
-                                    toggle_font = true;
-                                }
-                            });
-                            ui.allocate_ui(egui::vec2(col_w, theme::TOUCH_MIN), |ui| {
-                                let (icon, label, bg) = if sound_on {
-                                    (UiIcon::SoundOn, "Suara: ON", color::GREEN_DARK)
-                                } else {
-                                    (UiIcon::SoundOff, "Suara: OFF", color::DUNGEON)
-                                };
-                                if theme::pixel_icon_button_full_width(
-                                    ui,
-                                    icon,
-                                    label,
-                                    bg,
-                                    color::CREAM,
-                                )
-                                .clicked()
-                                {
-                                    toggle_sound = true;
-                                }
-                            });
-                            ui.end_row();
+                                    // Baris 4: Toggle cepat Reading Font (Aa) | Toggle cepat Audio
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(col_w, theme::TOUCH_MIN),
+                                        Layout::top_down(Align::Min),
+                                        |ui| {
+                                            ui.set_width(col_w);
+                                            let font_label = match cur_font {
+                                                ReadingFont::Comfortable => "Aa: Nyaman",
+                                                ReadingFont::Retro => "Aa: Retro",
+                                            };
+                                            if theme::pixel_icon_button_full_width(
+                                                ui,
+                                                UiIcon::Eye,
+                                                font_label,
+                                                color::PANEL_INNER,
+                                                color::CREAM,
+                                            )
+                                            .clicked()
+                                            {
+                                                toggle_font = true;
+                                            }
+                                        },
+                                    );
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(col_w, theme::TOUCH_MIN),
+                                        Layout::top_down(Align::Min),
+                                        |ui| {
+                                            ui.set_width(col_w);
+                                            let (icon, label, bg) = if sound_on {
+                                                (UiIcon::SoundOn, "Suara: ON", color::GREEN_DARK)
+                                            } else {
+                                                (UiIcon::SoundOff, "Suara: OFF", color::DUNGEON)
+                                            };
+                                            if theme::pixel_icon_button_full_width(
+                                                ui,
+                                                icon,
+                                                label,
+                                                bg,
+                                                color::CREAM,
+                                            )
+                                            .clicked()
+                                            {
+                                                toggle_sound = true;
+                                            }
+                                        },
+                                    );
+                                    ui.end_row();
                                 });
                         });
 
-                    ui.add_space(6.0);
-                    ui.label(theme::readable_text(
-                        &format!(
-                            "Progres: {}/28 Ruangan · {}/5 Boss · {}/20 Relik",
-                            self.state.completed_rooms.len(),
-                            self.state.defeated_bosses.len(),
-                            self.state.relics.len(),
-                        ),
-                        12.5,
-                        color::MUTED,
-                    ));
+                    ui.add_space(8.0);
+                    ui.add(
+                        egui::Label::new(theme::readable_text(
+                            &format!(
+                                "Progres: {}/28 Ruangan · {}/5 Boss · {}/20 Relik",
+                                self.state.completed_rooms.len(),
+                                self.state.defeated_bosses.len(),
+                                self.state.relics.len(),
+                            ),
+                            12.5,
+                            color::MUTED,
+                        ))
+                        .wrap(),
+                    );
+                    ui.add_space(8.0);
                 });
             });
+
+        // Jaga lembar laci tetap di atas scrim meski pengguna menyeret backdrop.
+        if self.dialog.is_none() && self.level_up.is_none() {
+            ctx.move_to_top(sheet_resp.response.layer_id);
+        }
 
         if close {
             self.menu_open = false;
@@ -1476,8 +1663,8 @@ impl App {
                 self.screen = Screen::Dungeon;
                 self.audio.play_sfx(SfxKind::Click);
             } else {
-                self.toast = Some(
-                    "Aula Guild (Lantai 5) terbuka setelah mengalahkan Boss Lantai 4.".to_string(),
+                self.show_toast(
+                    "Aula Guild (Lantai 5) terbuka setelah mengalahkan Boss Lantai 4.",
                 );
                 self.audio.play_sfx(SfxKind::Fizzle);
             }
@@ -1496,22 +1683,51 @@ impl App {
         }
     }
 
-    /// Banner toast mengambang yang dapat ditutup dengan satu ketukan.
+    /// Banner toast mengambang yang otomatis hilang setelah ~3.5 detik (atau satu ketukan).
     fn show_toast_banner(&mut self, ui: &mut Ui) {
         let Some(msg) = self.toast.clone() else {
+            self.toast_shown_at = None;
+            self.toast_last_text = None;
             return;
         };
+
+        let now = Instant::now();
+        let is_new_message = self.toast_last_text.as_deref() != Some(msg.as_str());
+        if self.toast_shown_at.is_none() || is_new_message {
+            self.toast_shown_at = Some(now);
+            self.toast_last_text = Some(msg.clone());
+        }
+
+        if let Some(shown_at) = self.toast_shown_at {
+            let elapsed = now.saturating_duration_since(shown_at);
+            if elapsed >= TOAST_DURATION {
+                self.toast = None;
+                self.toast_shown_at = None;
+                self.toast_last_text = None;
+                return;
+            }
+            let remaining = TOAST_DURATION - elapsed;
+            ui.ctx().request_repaint_after(remaining);
+        }
+
+        // Jangan tutupi footer modal/dialog atau laci navigasi yang sedang terbuka.
+        if self.dialog.is_some() || self.level_up.is_some() || self.menu_open {
+            return;
+        }
+
         let ctx = ui.ctx().clone();
         let max_w = self.dialog_max_width(ui);
+        let safe_bottom = self.effective_safe_bottom_dp();
         let bottom_offset = if self.screen == Screen::Title {
-            -(self.safe_bottom_dp + 12.0)
+            -(safe_bottom + 12.0)
         } else {
-            -(BOTTOM_NAV_HEIGHT + self.safe_bottom_dp + 8.0)
+            -(BOTTOM_NAV_HEIGHT + safe_bottom + 10.0)
         };
         let mut dismiss = false;
 
         egui::Area::new(egui::Id::unique("app_toast_banner"))
-            .order(egui::Order::Tooltip)
+            .order(egui::Order::Foreground)
+            .fade_in(false)
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, bottom_offset])
             .show(&ctx, |ui| {
                 ui.set_max_width(max_w);
@@ -1520,9 +1736,9 @@ impl App {
                     .stroke(Stroke::new(2.0, color::GOLD))
                     .inner_margin(egui::Margin::symmetric(10, 6))
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                             sprites::paint_ui_icon(ui, UiIcon::Sparkle, 16.0, color::GOLD);
-                            let label_w = (max_w - 96.0).max(120.0);
+                            let label_w = (max_w - 104.0).max(120.0);
                             ui.allocate_ui(egui::vec2(label_w, 0.0), |ui| {
                                 ui.add(
                                     egui::Label::new(theme::readable_text(
@@ -1550,6 +1766,8 @@ impl App {
 
         if dismiss {
             self.toast = None;
+            self.toast_shown_at = None;
+            self.toast_last_text = None;
         }
     }
 
@@ -1563,7 +1781,6 @@ impl App {
             return;
         };
         let ctx = ui.ctx().clone();
-        let max_w = self.dialog_max_width(ui);
 
         match dialog {
             Dialog::Battle => {
@@ -1603,27 +1820,27 @@ impl App {
                 }
             }
             Dialog::ImportConfirm => {
-                self.show_import_confirm_dialog(&ctx, max_w);
+                self.show_import_confirm_dialog(&ctx);
             }
             Dialog::Notice { title, body } => {
                 let mut open = true;
                 let mut close = false;
-                egui::Window::new(theme::pixel_text(&title, 13.0, color::GOLD))
-                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                    .collapsible(false)
-                    .resizable(false)
-                    .open(&mut open)
-                    .show(&ctx, |ui| {
-                        ui.set_max_width(max_w);
-                        egui::ScrollArea::vertical()
-                            .max_height(360.0)
-                            .show(ui, |ui| {
-                                ui.add(
-                                    egui::Label::new(theme::vt_text(&body, 20.0, color::CREAM))
-                                        .wrap(),
-                                );
-                            });
-                        ui.add_space(10.0);
+                theme::show_compact_mobile_modal_with_footer(
+                    &ctx,
+                    "modal_notice",
+                    &title,
+                    self.effective_safe_top_dp(),
+                    self.effective_safe_bottom_dp(),
+                    340.0,
+                    &mut open,
+                    |ui| {
+                        theme::pixel_box(ui, PixelBox::Normal, |ui| {
+                            ui.add(
+                                egui::Label::new(theme::vt_text(&body, 20.0, color::CREAM)).wrap(),
+                            );
+                        });
+                    },
+                    |ui| {
                         if theme::pixel_icon_button_full_width(
                             ui,
                             UiIcon::Check,
@@ -1635,7 +1852,8 @@ impl App {
                         {
                             close = true;
                         }
-                    });
+                    },
+                );
                 if close || !open {
                     self.dialog = None;
                     self.audio.play_sfx(SfxKind::Click);
@@ -1645,7 +1863,7 @@ impl App {
     }
 
     /// Dialog pratinjau & konfirmasi sebelum menimpa progres lokal dengan file save impor (M4).
-    fn show_import_confirm_dialog(&mut self, ctx: &egui::Context, max_w: f32) {
+    fn show_import_confirm_dialog(&mut self, ctx: &egui::Context) {
         let Some((_, preview)) = self.pending_import.clone() else {
             self.dialog = None;
             return;
@@ -1655,58 +1873,68 @@ impl App {
         let mut confirm = false;
         let mut cancel = false;
 
-        egui::Window::new(theme::pixel_text("KONFIRMASI IMPOR SAVE", 12.0, color::GOLD))
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .collapsible(false)
-            .resizable(false)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.set_max_width(max_w);
-                egui::ScrollArea::vertical()
-                    .max_height(360.0)
-                    .show(ui, |ui| {
-                        theme::pixel_box(ui, PixelBox::Gold, |ui| {
-                            sprites::icon_pixel_label(
-                                ui,
-                                UiIcon::Scroll,
-                                &preview.player_name,
-                                12.0,
-                                color::CREAM,
-                            );
-                            ui.add_space(4.0);
-                            ui.label(theme::vt_text(
-                                &format!("Level {} · {} XP", preview.level, preview.xp),
-                                20.0,
-                                color::GOLD,
-                            ));
-                            ui.label(theme::vt_text(
-                                &format!(
-                                    "Ruangan selesai: {}/28 · Boss dikalahkan: {}/5",
-                                    preview.completed_rooms, preview.defeated_bosses
-                                ),
-                                19.0,
-                                color::GREEN,
-                            ));
-                            ui.label(theme::vt_text(
-                                &format!(
-                                    "Quest Menara: {}/7 · Kartu ulasan: {}",
-                                    preview.completed_tower_quests, preview.review_items
-                                ),
-                                19.0,
-                                color::CYAN,
-                            ));
-                        });
-                        ui.add_space(8.0);
-                        ui.add(
-                            egui::Label::new(theme::vt_text(
-                                "Menerapkan save ini akan menggantikan progres lokal saat ini. Lanjutkan?",
-                                19.0,
-                                color::RED,
-                            ))
-                            .wrap(),
-                        );
-                    });
+        theme::show_compact_mobile_modal_with_footer(
+            ctx,
+            "modal_import_confirm",
+            "KONFIRMASI IMPOR SAVE",
+            self.effective_safe_top_dp(),
+            self.effective_safe_bottom_dp(),
+            460.0,
+            &mut open,
+            |ui| {
+                theme::pixel_box(ui, PixelBox::Gold, |ui| {
+                    sprites::icon_pixel_label(
+                        ui,
+                        UiIcon::Scroll,
+                        &preview.player_name,
+                        12.0,
+                        color::CREAM,
+                    );
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::Label::new(theme::vt_text(
+                            &format!("Level {} · {} XP", preview.level, preview.xp),
+                            20.0,
+                            color::GOLD,
+                        ))
+                        .wrap(),
+                    );
+                    ui.add(
+                        egui::Label::new(theme::vt_text(
+                            &format!(
+                                "Ruangan selesai: {}/28 · Boss dikalahkan: {}/5",
+                                preview.completed_rooms, preview.defeated_bosses
+                            ),
+                            19.0,
+                            color::GREEN,
+                        ))
+                        .wrap(),
+                    );
+                    ui.add(
+                        egui::Label::new(theme::vt_text(
+                            &format!(
+                                "Quest Menara: {}/7 · Kartu ulasan: {}",
+                                preview.completed_tower_quests, preview.review_items
+                            ),
+                            19.0,
+                            color::CYAN,
+                        ))
+                        .wrap(),
+                    );
+                });
                 ui.add_space(10.0);
+                theme::pixel_box(ui, PixelBox::Red, |ui| {
+                    ui.add(
+                        egui::Label::new(theme::vt_text(
+                            "Menerapkan save ini akan menggantikan progres lokal saat ini. Lanjutkan?",
+                            19.0,
+                            Color32::from_rgb(255, 130, 140),
+                        ))
+                        .wrap(),
+                    );
+                });
+            },
+            |ui| {
                 if theme::pixel_icon_button_full_width(
                     ui,
                     UiIcon::Check,
@@ -1730,7 +1958,8 @@ impl App {
                 {
                     cancel = true;
                 }
-            });
+            },
+        );
 
         if confirm {
             self.confirm_pending_import();
@@ -1754,7 +1983,7 @@ impl App {
             None => match parsed.and_then(|(st, _)| storage::export_for_user(&st).ok()) {
                 Some(serialized) => serialized,
                 None => {
-                    self.toast = Some("Tidak ada data impor yang siap diterapkan.".to_string());
+                    self.show_toast("Tidak ada data impor yang siap diterapkan.");
                     return;
                 }
             },
@@ -1774,45 +2003,55 @@ impl App {
             return;
         };
         let ctx = ui.ctx().clone();
-        let max_w = self.dialog_max_width(ui);
         let mut open = true;
         let mut close = false;
 
-        egui::Window::new(theme::pixel_text("NAIK LEVEL!", 13.0, color::GOLD))
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .collapsible(false)
-            .resizable(false)
-            .open(&mut open)
-            .show(&ctx, |ui| {
-                ui.set_max_width(max_w);
-                ui.vertical_centered(|ui| {
-                    sprites::paint_ui_icon(ui, UiIcon::Trophy, 36.0, color::GOLD);
-                    ui.add_space(6.0);
-                    ui.label(theme::pixel_text(
-                        &format!("Lv.{old_level} → Lv.{new_level}"),
-                        15.0,
-                        color::GREEN,
-                    ));
-                    ui.add_space(4.0);
-                    ui.label(theme::vt_text(
-                        &format!("Gelar baru: {title}"),
-                        22.0,
-                        color::GOLD,
-                    ));
-                    ui.add_space(10.0);
-                    if theme::pixel_icon_button_full_width(
-                        ui,
-                        UiIcon::Check,
-                        "Lanjutkan Petualangan",
-                        color::GREEN_DARK,
-                        color::CREAM,
-                    )
-                    .clicked()
-                    {
-                        close = true;
-                    }
+        theme::show_compact_mobile_modal_with_footer(
+            &ctx,
+            "modal_level_up",
+            "NAIK LEVEL!",
+            self.effective_safe_top_dp(),
+            self.effective_safe_bottom_dp(),
+            380.0,
+            &mut open,
+            |ui| {
+                theme::pixel_box(ui, PixelBox::Gold, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(8.0);
+                        sprites::paint_ui_icon(ui, UiIcon::Trophy, 44.0, color::GOLD);
+                        ui.add_space(10.0);
+                        ui.label(theme::pixel_text(
+                            &format!("Lv.{old_level} → Lv.{new_level}"),
+                            16.0,
+                            color::GREEN,
+                        ));
+                        ui.add_space(8.0);
+                        ui.add(
+                            egui::Label::new(theme::vt_text(
+                                &format!("Gelar baru: {title}"),
+                                22.0,
+                                color::GOLD,
+                            ))
+                            .wrap(),
+                        );
+                        ui.add_space(8.0);
+                    });
                 });
-            });
+            },
+            |ui| {
+                if theme::pixel_icon_button_full_width(
+                    ui,
+                    UiIcon::Check,
+                    "Lanjutkan Petualangan",
+                    color::GREEN_DARK,
+                    color::CREAM,
+                )
+                .clicked()
+                {
+                    close = true;
+                }
+            },
+        );
 
         if close || !open {
             self.level_up = None;
@@ -1921,6 +2160,53 @@ fn build_crt_scanline_mesh(screen: Rect) -> egui::Mesh {
     mesh
 }
 
+/// Terapkan margin kiri-kanan simetris tanpa `vertical_centered` (aman untuk layar
+/// lebar > 684 dp karena `egui::Margin` memakai `i8` maks 127 dp).
+fn with_horizontal_gutter(ui: &mut Ui, total_gutter: f32, add_contents: impl FnOnce(&mut Ui)) {
+    let rem = total_gutter.round().max(0.0);
+    if rem <= 0.0 {
+        add_contents(ui);
+    } else if rem <= 127.0 {
+        egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(rem as i8, 0))
+            .show(ui, add_contents);
+    } else {
+        egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(127, 0))
+            .show(ui, |ui| {
+                with_horizontal_gutter(ui, rem - 127.0, add_contents);
+            });
+    }
+}
+
+/// Pil Pomodoro ringkas 16 dp di Baris 1 bilah atas (tidak pernah menabrak XP bar di Baris 2).
+fn draw_top_pomodoro_pill(ui: &mut Ui, timer: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(44.0, 16.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let fill = if resp.hovered() {
+            Color32::from_rgb(0xff, 0xd1, 0x66)
+        } else {
+            color::GOLD
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, 0.0, fill);
+        painter.rect_stroke(
+            rect,
+            0.0,
+            Stroke::new(1.0, color::CREAM),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            timer,
+            egui::FontId::new(10.5, egui::FontFamily::Monospace),
+            color::ABYSS,
+        );
+    }
+    resp.on_hover_text("Pomodoro berjalan — ketuk untuk membuka Camp")
+}
+
 fn drawer_btn_colors(active: bool) -> (Color32, Color32) {
     if active {
         (color::GREEN, color::ABYSS)
@@ -1944,7 +2230,7 @@ fn truncate_with_ellipsis(text: &str, max_chars: usize) -> String {
     }
 }
 
-/// Bilah XP tipis inline untuk bilah atas ringkas (tinggi ~13 dp).
+/// Bilah XP tipis inline untuk bilah atas ringkas (tinggi 15 dp) dengan teks berbayang tajam.
 fn draw_slim_xp_bar(ui: &mut Ui, width: f32, height: f32, fraction: f32, label: &str) {
     let frac = fraction.clamp(0.0, 1.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
@@ -1968,13 +2254,19 @@ fn draw_slim_xp_bar(ui: &mut Ui, width: f32, height: f32, fraction: f32, label: 
         Stroke::new(1.5, color::BORDER_LIGHT),
         egui::StrokeKind::Inside,
     );
-    painter.text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        label,
-        egui::FontId::new(10.0, egui::FontFamily::Name(theme::FONT_READABLE.into())),
-        color::CREAM,
-    );
+    let font = egui::FontId::new(10.0, egui::FontFamily::Name(theme::FONT_READABLE.into()));
+    let center = rect.center();
+    let shadow_col = Color32::from_rgba_unmultiplied(0x08, 0x06, 0x12, 235);
+    for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (1.0, 1.0)] {
+        painter.text(
+            center + Vec2::new(dx, dy),
+            egui::Align2::CENTER_CENTER,
+            label,
+            font.clone(),
+            shadow_col,
+        );
+    }
+    painter.text(center, egui::Align2::CENTER_CENTER, label, font, color::CREAM);
 }
 
 /// Gambar 1 tab navigasi bawah (`≥ 48×52 dp`) dengan ikon piksel 8×8, label ringkas,
@@ -2312,27 +2604,132 @@ mod tests {
     }
 
     #[test]
+    fn reset_all_progress_clears_all_screen_ui_state_and_overlays() {
+        let (store, dir) = temp_storage("reset_all_ui");
+        let mut app = App::new_with_storage(store);
+        app.apply(Action::StartAdventure {
+            name: "Alif".to_string(),
+            avatar_id: "mage".to_string(),
+        });
+        app.screen = Screen::Camp;
+        app.menu_open = true;
+        app.level_up = Some((1, 2, "Pemula".to_string()));
+        app.room_reward = Some(RoomReward {
+            total_xp: 120,
+            ..Default::default()
+        });
+        app.boss_reward = Some(300);
+        app.camp.pomodoro_running = true;
+        app.camp.pomodoro_left = Some(Duration::from_secs(600));
+        let sample = app.export_json_string().expect("export json");
+        app.prepare_import_from_text(&sample);
+        app.menu_open = true;
+
+        app.reset_all_progress();
+
+        assert_eq!(app.screen, Screen::Title);
+        assert!(!app.state.has_started);
+        assert!(!app.menu_open);
+        assert!(app.dialog.is_none());
+        assert!(app.level_up.is_none());
+        assert!(app.room_reward.is_none());
+        assert!(app.boss_reward.is_none());
+        assert!(app.pending_import.is_none());
+        assert!(!app.camp.pomodoro_running);
+        assert!(app.camp.pomodoro_left.is_none());
+        assert!(app.toast.as_deref().unwrap_or("").contains("direset"));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn toast_auto_dismisses_and_tracks_direct_assignments() {
+        let (store, dir) = temp_storage("toast_auto_dismiss");
+        let mut app = App::new_with_storage(store);
+        app.screen = Screen::Dungeon;
+
+        let ctx = egui::Context::default();
+        theme::install_theme(&ctx);
+        let make_input = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 780.0))),
+            ..Default::default()
+        };
+
+        // Direct assignment by a screen starts the auto-dismiss timer on render.
+        app.toast = Some("Pesan langsung dari layar".to_string());
+        assert!(app.toast_shown_at.is_none());
+        let mut out1 = ctx.run_ui(make_input(), |ui| app.show(ui));
+        out1.textures_delta.clear();
+        assert!(app.toast.is_some());
+        assert!(app.toast_shown_at.is_some());
+
+        // Simulating elapsed > 3.5 s clears the toast automatically on next frame.
+        app.toast_shown_at = Some(Instant::now() - (TOAST_DURATION + Duration::from_millis(50)));
+        let mut out2 = ctx.run_ui(make_input(), |ui| app.show(ui));
+        out2.textures_delta.clear();
+        assert!(app.toast.is_none());
+        assert!(app.toast_shown_at.is_none());
+
+        // show_toast sets message and timestamp immediately.
+        app.show_toast("Notifikasi via helper");
+        assert_eq!(app.toast.as_deref(), Some("Notifikasi via helper"));
+        assert!(app.toast_shown_at.is_some());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn clipboard_reader_returns_none_on_host() {
+        let (store, dir) = temp_storage("clipboard_host");
+        let app = App::new_with_storage(store);
+        assert_eq!(app.read_text_from_clipboard(), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn headless_portrait_chrome_and_overlays_render_without_panic() {
         let (store, dir) = temp_storage("headless_ui");
         let mut app = App::new_with_storage(store);
         app.set_safe_insets(28.0, 20.0);
         app.screen = Screen::Dungeon;
-        app.menu_open = true;
+        app.camp.pomodoro_running = true;
+        app.camp.pomodoro_left = Some(Duration::from_secs(18 * 60 + 41));
         app.crt_enabled = true;
-        app.toast = Some("Progres tersimpan lokal dengan aman.".to_string());
-        let sample = app.export_json_string().expect("export json");
-        app.prepare_import_from_text(&sample);
-        app.menu_open = true;
+        app.show_toast("Progres tersimpan lokal dengan aman.");
 
         let ctx = egui::Context::default();
         theme::install_theme(&ctx);
-        let input = egui::RawInput {
+        let make_input = || egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 780.0))),
             ..Default::default()
         };
-        let mut output = ctx.run_ui(input, |ui| {
-            app.show(ui);
+
+        // 1. Top bar (with running Pomodoro pill) + bottom nav + toast banner
+        let mut output = ctx.run_ui(make_input(), |ui| app.show(ui));
+        assert!(!output.shapes.is_empty());
+        output.textures_delta.clear();
+
+        // 2. Nav drawer (locked Tower state)
+        app.menu_open = true;
+        let mut output = ctx.run_ui(make_input(), |ui| app.show(ui));
+        assert!(!output.shapes.is_empty());
+        output.textures_delta.clear();
+        app.menu_open = false;
+
+        // 3. ImportConfirm mobile modal
+        let sample = app.export_json_string().expect("export json");
+        app.prepare_import_from_text(&sample);
+        let mut output = ctx.run_ui(make_input(), |ui| app.show(ui));
+        assert!(!output.shapes.is_empty());
+        output.textures_delta.clear();
+
+        // 4. Notice mobile modal + LevelUp mobile modal
+        app.dialog = Some(Dialog::Notice {
+            title: "Portal Dimensi 3D".to_string(),
+            body: "Info portal 3D offline.".to_string(),
         });
+        app.level_up = Some((4, 5, "Pengukir Matriks".to_string()));
+        let mut output = ctx.run_ui(make_input(), |ui| app.show(ui));
         assert!(!output.shapes.is_empty());
         output.textures_delta.clear();
 

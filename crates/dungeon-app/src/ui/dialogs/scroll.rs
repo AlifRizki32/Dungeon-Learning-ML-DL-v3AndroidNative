@@ -79,40 +79,36 @@ pub fn show_scroll(app: &mut App, ctx: &Context, topic_id: &str) -> bool {
         .map(|t| t.name.clone())
         .unwrap_or_else(|| topic_id.to_string());
     let mut close_after = false;
-    let vp_rect = ctx.viewport_rect();
-    let vp_max_w = (vp_rect.width() - 16.0).clamp(260.0, 420.0);
-    let scroll_max_h = (vp_rect.height() * 0.72).clamp(220.0, 580.0);
+    let safe_top = app.safe_top_dp();
+    let safe_bottom = app.safe_bottom_dp();
 
-    egui::Window::new(theme::pixel_text(&topic_name, 12.0, color::CREAM))
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .collapsible(false)
-        .resizable(false)
-        .max_width(vp_max_w)
-        .open(&mut open)
-        .show(ctx, |ui| {
-            let max_w = app.dialog_max_width(ui).min(vp_max_w);
-            ui.set_max_width(max_w);
-            egui::ScrollArea::vertical()
-                .id_salt(("scroll_dialog_body", topic_id))
-                .auto_shrink([false, false])
-                .max_height(scroll_max_h)
-                .show(ui, |ui| {
-                    show_scroll_body(app, ui, topic_id);
-                });
-            ui.add_space(8.0);
+    let mut modal_state = (app, &mut close_after);
+    theme::show_mobile_modal_with_footer_ctx(
+        ctx,
+        "modal_scroll",
+        &topic_name,
+        safe_top,
+        safe_bottom,
+        &mut open,
+        &mut modal_state,
+        |ui, (app, _)| {
+            show_scroll_body(app, ui, topic_id);
+        },
+        |ui, (app, close_after)| {
             if theme::pixel_icon_button_full_width(
                 ui,
                 UiIcon::Check,
-                "Tutup",
+                "Tutup Scroll",
                 color::GREEN_DARK,
                 color::CREAM,
             )
             .clicked()
             {
                 app.play_sfx(SfxKind::Click);
-                close_after = true;
+                **close_after = true;
             }
-        });
+        },
+    );
 
     if close_after {
         open = false;
@@ -135,36 +131,58 @@ fn show_scroll_body(app: &mut App, ui: &mut Ui, topic_id: &str) {
         ui,
         UiIcon::Scroll,
         &format!("MANTRA: {}", tc.topic.spell.name),
-        11.0,
+        10.5,
         color::GOLD,
     );
-    ui.add_space(2.0);
-    for formula in &tc.topic.spell.formulas {
-        ui.label(theme::mono_text(&format!("• {formula}"), 14.0, color::CREAM));
+    ui.add_space(4.0);
+    if !tc.topic.spell.formulas.is_empty() {
+        egui::Frame::default()
+            .fill(color::ABYSS)
+            .stroke(egui::Stroke::new(2.0, color::BORDER_LIGHT))
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                for formula in &tc.topic.spell.formulas {
+                    ui.add(
+                        egui::Label::new(theme::mono_text(
+                            &format!("• {formula}"),
+                            13.5,
+                            color::CREAM,
+                        ))
+                        .wrap(),
+                    );
+                }
+            });
+        ui.add_space(6.0);
     }
-    ui.add_space(6.0);
     for para in &tc.topic.scroll.paragraphs {
-        ui.label(theme::vt_text(para, 21.0, color::CREAM));
+        ui.add(egui::Label::new(theme::vt_text(para, 20.5, color::CREAM)).wrap());
         ui.add_space(4.0);
     }
     theme::pixel_box(ui, PixelBox::Normal, |ui| {
         sprites::icon_pixel_label(ui, UiIcon::Book, "CONTOH PENGERJAAN", 10.0, color::CYAN);
         ui.add_space(2.0);
-        ui.label(theme::vt_text(
-            &tc.topic.scroll.worked_example,
-            20.0,
-            color::CREAM,
-        ));
+        ui.add(
+            egui::Label::new(theme::vt_text(
+                &tc.topic.scroll.worked_example,
+                19.5,
+                color::CREAM,
+            ))
+            .wrap(),
+        );
     });
     ui.add_space(4.0);
     theme::pixel_box(ui, PixelBox::Red, |ui| {
         sprites::icon_pixel_label(ui, UiIcon::Cross, "KESALAHAN UMUM", 10.0, color::RED);
         ui.add_space(2.0);
-        ui.label(theme::vt_text(
-            &tc.topic.scroll.common_mistake,
-            20.0,
-            color::CREAM,
-        ));
+        ui.add(
+            egui::Label::new(theme::vt_text(
+                &tc.topic.scroll.common_mistake,
+                19.5,
+                color::CREAM,
+            ))
+            .wrap(),
+        );
     });
     ui.add_space(4.0);
     if !tc.topic.references.is_empty() {
@@ -174,7 +192,7 @@ fn show_scroll_body(app: &mut App, ui: &mut Ui, topic_id: &str) {
                 Some(url) => format!("• {} ({url})", r.label),
                 None => format!("• {}", r.label),
             };
-            ui.label(theme::vt_text(&text, 18.0, color::CYAN));
+            ui.add(egui::Label::new(theme::vt_text(&text, 18.0, color::CYAN)).wrap());
         }
         ui.add_space(4.0);
     }
@@ -198,17 +216,21 @@ pub fn show_mini_lab_inline(kind: &str, scroll: &mut ScrollUi, ui: &mut Ui) {
 }
 
 fn lab_header(ui: &mut Ui, title: &str) {
-    ui.add_space(6.0);
-    sprites::icon_pixel_label(ui, UiIcon::Flask, title, 11.0, color::GOLD);
-    ui.label(theme::vt_text(
-        "Eksperimen bebas (Tanpa XP · Tidak menghalangi progres)",
-        18.0,
-        color::MUTED,
-    ));
+    ui.add_space(4.0);
+    sprites::icon_pixel_label(ui, UiIcon::Flask, title, 10.5, color::GOLD);
+    ui.add(
+        egui::Label::new(theme::vt_text(
+            "Eksperimen bebas (Tanpa XP · Tidak menghalangi progres)",
+            17.5,
+            color::MUTED,
+        ))
+        .wrap(),
+    );
 }
 
-/// Slider ramah sentuh seluler (target sentuh tinggi ≥ 48 dp, lebar penuh
-/// agar nyaman digeser dengan ibu jari di layar potret 360 dp).
+/// Slider piksel ringkas ramah sentuh seluler: label + nilai aktif pada satu baris
+/// diikuti `theme::pixel_slider` agar formula & output mini-lab tetap terlihat
+/// di layar potret 360×780 tanpa tertimbun kontrol tebal.
 fn touch_slider(
     ui: &mut Ui,
     label: &str,
@@ -217,22 +239,34 @@ fn touch_slider(
     step: f64,
     value_text: &str,
 ) {
-    ui.horizontal(|ui| {
-        ui.label(theme::vt_text(label, 19.0, color::CREAM));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(theme::mono_text(value_text, 14.0, color::GOLD));
-        });
-    });
-    let track_w = (ui.available_width() - 8.0).max(140.0);
     ui.scope(|ui| {
-        ui.spacing_mut().interact_size.y = theme::TOUCH_MIN;
-        ui.spacing_mut().slider_width = track_w;
-        ui.add(
-            egui::Slider::new(val, range)
-                .step_by(step)
-                .show_value(false),
-        );
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.horizontal(|ui| {
+            ui.label(theme::vt_text(label, 18.0, color::CREAM));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(theme::mono_text(value_text, 13.5, color::GOLD));
+            });
+        });
+        theme::pixel_slider(ui, val, range, Some(step));
     });
+    ui.add_space(2.0);
+}
+
+/// Warna & teks bar kapasitas (hijau saat muat, merah tegas saat melebihi batas).
+fn capacity_bar_style(used: f64, limit: f64, fits: bool, overflow_prefix: &str) -> (f32, egui::Color32, String) {
+    let pct = if limit > 0.0 {
+        (used / limit) * 100.0
+    } else {
+        100.0
+    };
+    let ratio = (pct / 100.0).clamp(0.0, 1.0) as f32;
+    let fill = if fits { color::GREEN } else { color::RED };
+    let label = if fits {
+        format!("{pct:.0}%")
+    } else {
+        format!("{overflow_prefix} {pct:.0}%")
+    };
+    (ratio, fill, label)
 }
 
 fn show_lab_neuron(scroll: &mut ScrollUi, ui: &mut Ui) {
@@ -251,26 +285,41 @@ fn show_lab_neuron(scroll: &mut ScrollUi, ui: &mut Ui) {
         }
         let res = compute_neuron_mini_lab(scroll.x1, scroll.x2, scroll.w1, scroll.w2, scroll.b);
         ui.add_space(4.0);
-        ui.label(theme::mono_text(
-            &format!("z = w1·x1 + w2·x2 + b = {:.3}", res.z),
-            14.0,
-            color::GOLD,
-        ));
-        ui.label(theme::mono_text(
-            &format!("ReLU(z) = {:.3}", res.relu),
-            14.0,
-            color::GREEN,
-        ));
-        ui.label(theme::mono_text(
-            &format!("sigmoid(z) = {:.3}", res.sigmoid),
-            14.0,
-            color::CYAN,
-        ));
-        theme::xp_bar(
-            ui,
-            res.sigmoid as f32,
-            &format!("sig {:.0}%", res.sigmoid * 100.0),
-        );
+        egui::Frame::default()
+            .fill(color::ABYSS)
+            .stroke(egui::Stroke::new(1.5, color::BORDER_LIGHT))
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.add(
+                    egui::Label::new(theme::mono_text(
+                        &format!("z = w1·x1 + w2·x2 + b = {:.3}", res.z),
+                        13.5,
+                        color::GOLD,
+                    ))
+                    .wrap(),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(theme::mono_text(
+                        &format!("ReLU(z) = {:.3}", res.relu),
+                        13.5,
+                        color::GREEN,
+                    ));
+                    ui.label(theme::mono_text("·", 13.5, color::MUTED));
+                    ui.label(theme::mono_text(
+                        &format!("sig(z) = {:.3}", res.sigmoid),
+                        13.5,
+                        color::CYAN,
+                    ));
+                });
+                ui.add_space(4.0);
+                theme::colored_bar(
+                    ui,
+                    res.sigmoid as f32,
+                    color::CYAN,
+                    &format!("sigmoid {:.0}%", res.sigmoid * 100.0),
+                );
+            });
     });
 }
 
@@ -288,26 +337,44 @@ fn show_lab_softmax(scroll: &mut ScrollUi, ui: &mut Ui) {
         }
         let res = compute_softmax_mini_lab(scroll.s1, scroll.s2, scroll.s3);
         ui.add_space(4.0);
-        ui.label(theme::mono_text(
-            "softmax(s_i) = e^s_i / Σ e^s_j",
-            14.0,
-            color::GOLD,
-        ));
-        for (i, p) in res.probabilities.iter().enumerate() {
-            ui.label(theme::mono_text(
-                &format!("p{} = {:.3} ({:.1}%)", i + 1, p, p * 100.0),
-                14.0,
-                color::CREAM,
-            ));
-            theme::xp_bar(ui, *p as f32, &format!("{:.1}%", p * 100.0));
-        }
-        sprites::icon_label(
-            ui,
-            UiIcon::Check,
-            &format!("Jumlah bobot = {:.3}", res.sum),
-            19.0,
-            color::GREEN,
-        );
+        egui::Frame::default()
+            .fill(color::ABYSS)
+            .stroke(egui::Stroke::new(1.5, color::BORDER_LIGHT))
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.add(
+                    egui::Label::new(theme::mono_text(
+                        "softmax(s_i) = e^s_i / Σ e^s_j",
+                        13.5,
+                        color::GOLD,
+                    ))
+                    .wrap(),
+                );
+                ui.add_space(3.0);
+                let bar_colors = [color::CYAN, color::GOLD, color::GREEN];
+                for (i, p) in res.probabilities.iter().enumerate() {
+                    ui.label(theme::mono_text(
+                        &format!("p{} = {:.3} ({:.1}%)", i + 1, p, p * 100.0),
+                        13.0,
+                        color::CREAM,
+                    ));
+                    theme::colored_bar(
+                        ui,
+                        *p as f32,
+                        bar_colors[i % bar_colors.len()],
+                        &format!("{:.1}%", p * 100.0),
+                    );
+                    ui.add_space(2.0);
+                }
+                sprites::icon_label(
+                    ui,
+                    UiIcon::Check,
+                    &format!("Jumlah bobot = {:.3}", res.sum),
+                    18.5,
+                    color::GREEN,
+                );
+            });
     });
 }
 
@@ -324,7 +391,7 @@ fn show_lab_quant(scroll: &mut ScrollUi, ui: &mut Ui) {
             &params_text,
         );
 
-        ui.label(theme::vt_text("Tipe bobot (dtype):", 19.0, color::CREAM));
+        ui.label(theme::vt_text("Tipe bobot (dtype):", 18.0, color::CREAM));
         ui.horizontal_wrapped(|ui| {
             let f32_on = !scroll.quant_int8;
             if theme::pixel_icon_chip(
@@ -352,6 +419,7 @@ fn show_lab_quant(scroll: &mut ScrollUi, ui: &mut Ui) {
                 scroll.quant_int8 = true;
             }
         });
+        ui.add_space(4.0);
 
         let arena_text = format!("{:.0} KB", scroll.quant_arena_kb);
         touch_slider(
@@ -396,64 +464,78 @@ fn show_lab_quant(scroll: &mut ScrollUi, ui: &mut Ui) {
         );
 
         ui.add_space(4.0);
-        ui.label(theme::mono_text(
-            &format!(
-                "Ukuran model: {:.0} KB ({} B/param, 1 KB = 1000 B)",
-                res.model_size_kb, res.bytes_per_parameter
-            ),
-            13.5,
-            color::CYAN,
-        ));
+        egui::Frame::default()
+            .fill(color::ABYSS)
+            .stroke(egui::Stroke::new(1.5, color::BORDER_LIGHT))
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.add(
+                    egui::Label::new(theme::mono_text(
+                        &format!(
+                            "Ukuran model: {:.0} KB ({} B/param, 1 KB = 1000 B)",
+                            res.model_size_kb, res.bytes_per_parameter
+                        ),
+                        13.0,
+                        color::CYAN,
+                    ))
+                    .wrap(),
+                );
+                ui.add_space(4.0);
 
-        let flash_ratio = if scroll.quant_flash_kb > 0.0 {
-            (res.model_size_kb / scroll.quant_flash_kb).clamp(0.0, 1.0) as f32
-        } else {
-            1.0
-        };
-        sprites::icon_label(
-            ui,
-            if res.fits_in_flash {
-                UiIcon::Check
-            } else {
-                UiIcon::Cross
-            },
-            &format!(
-                "FLASH: {:.0} / {:.0} KB — {}",
-                res.model_size_kb, scroll.quant_flash_kb, res.flash_status
-            ),
-            19.0,
-            if res.fits_in_flash {
-                color::GREEN
-            } else {
-                color::RED
-            },
-        );
-        theme::xp_bar(ui, flash_ratio, &format!("{:.0}%", flash_ratio * 100.0));
+                let (flash_ratio, flash_bar_col, flash_bar_label) = capacity_bar_style(
+                    res.model_size_kb,
+                    scroll.quant_flash_kb,
+                    res.fits_in_flash,
+                    "PENUH",
+                );
+                sprites::icon_label(
+                    ui,
+                    if res.fits_in_flash {
+                        UiIcon::Check
+                    } else {
+                        UiIcon::Cross
+                    },
+                    &format!(
+                        "FLASH: {:.0} / {:.0} KB — {}",
+                        res.model_size_kb, scroll.quant_flash_kb, res.flash_status
+                    ),
+                    18.5,
+                    if res.fits_in_flash {
+                        color::GREEN
+                    } else {
+                        color::RED
+                    },
+                );
+                theme::colored_bar(ui, flash_ratio, flash_bar_col, &flash_bar_label);
+                ui.add_space(4.0);
 
-        let ram_ratio = if scroll.quant_ram_kb > 0.0 {
-            (scroll.quant_arena_kb / scroll.quant_ram_kb).clamp(0.0, 1.0) as f32
-        } else {
-            1.0
-        };
-        sprites::icon_label(
-            ui,
-            if res.fits_in_ram {
-                UiIcon::Check
-            } else {
-                UiIcon::Cross
-            },
-            &format!(
-                "RAM: {:.0} / {:.0} KB — {}",
-                scroll.quant_arena_kb, scroll.quant_ram_kb, res.ram_status
-            ),
-            19.0,
-            if res.fits_in_ram {
-                color::GREEN
-            } else {
-                color::RED
-            },
-        );
-        theme::xp_bar(ui, ram_ratio, &format!("{:.0}%", ram_ratio * 100.0));
+                let (ram_ratio, ram_bar_col, ram_bar_label) = capacity_bar_style(
+                    scroll.quant_arena_kb,
+                    scroll.quant_ram_kb,
+                    res.fits_in_ram,
+                    "PENUH",
+                );
+                sprites::icon_label(
+                    ui,
+                    if res.fits_in_ram {
+                        UiIcon::Check
+                    } else {
+                        UiIcon::Cross
+                    },
+                    &format!(
+                        "RAM: {:.0} / {:.0} KB — {}",
+                        scroll.quant_arena_kb, scroll.quant_ram_kb, res.ram_status
+                    ),
+                    18.5,
+                    if res.fits_in_ram {
+                        color::GREEN
+                    } else {
+                        color::RED
+                    },
+                );
+                theme::colored_bar(ui, ram_ratio, ram_bar_col, &ram_bar_label);
+            });
     });
 }
 
@@ -487,31 +569,35 @@ fn show_lab_latency(scroll: &mut ScrollUi, ui: &mut Ui) {
             scroll.lat_kirim,
             scroll.lat_limit,
         );
-        let ratio = if res.limit_ms > 0.0 {
-            (res.total_ms / res.limit_ms).clamp(0.0, 1.0) as f32
-        } else {
-            1.0
-        };
+        let (ratio, bar_col, bar_label) =
+            capacity_bar_style(res.total_ms, res.limit_ms, res.within_budget, "LEWAT");
         ui.add_space(4.0);
-        sprites::icon_label(
-            ui,
-            if res.within_budget {
-                UiIcon::Check
-            } else {
-                UiIcon::Cross
-            },
-            &format!(
-                "Total: {:.0} ms / batas {:.0} ms ({})",
-                res.total_ms, res.limit_ms, res.status_text
-            ),
-            20.0,
-            if res.within_budget {
-                color::GREEN
-            } else {
-                color::RED
-            },
-        );
-        theme::xp_bar(ui, ratio, &format!("{:.0}%", ratio * 100.0));
+        egui::Frame::default()
+            .fill(color::ABYSS)
+            .stroke(egui::Stroke::new(1.5, color::BORDER_LIGHT))
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                sprites::icon_label(
+                    ui,
+                    if res.within_budget {
+                        UiIcon::Check
+                    } else {
+                        UiIcon::Cross
+                    },
+                    &format!(
+                        "Total: {:.0} ms / batas {:.0} ms ({})",
+                        res.total_ms, res.limit_ms, res.status_text
+                    ),
+                    19.0,
+                    if res.within_budget {
+                        color::GREEN
+                    } else {
+                        color::RED
+                    },
+                );
+                theme::colored_bar(ui, ratio, bar_col, &bar_label);
+            });
     });
 }
 
@@ -533,6 +619,14 @@ mod tests {
         assert!((res.model_size_kb - 4000.0).abs() < 1e-6);
         assert!(!res.fits_in_flash);
         assert!(res.fits_in_ram);
+        let (flash_ratio, flash_col, flash_lbl) =
+            capacity_bar_style(res.model_size_kb, s.quant_flash_kb, res.fits_in_flash, "PENUH");
+        assert!((flash_ratio - 1.0).abs() < 1e-6);
+        assert_eq!(flash_col, color::RED, "overflowing flash must use RED bar");
+        assert!(flash_lbl.contains("PENUH"));
+        let (_, ram_col, _) =
+            capacity_bar_style(s.quant_arena_kb, s.quant_ram_kb, res.fits_in_ram, "PENUH");
+        assert_eq!(ram_col, color::GREEN, "fitting RAM must use GREEN bar");
     }
 
     #[test]
@@ -547,6 +641,7 @@ mod tests {
             ..Default::default()
         };
         let mut app = App::new();
+        app.set_safe_insets(32.0, 24.0);
         for topic_id in ["topic-1", "topic-12", "topic-16", "topic-19", "topic-20"] {
             let mut out = ctx.run_ui(input.clone(), |ui| {
                 assert!(show_scroll(&mut app, ui.ctx(), topic_id));

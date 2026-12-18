@@ -95,6 +95,13 @@ pub struct LessonUi {
     active_step: usize,
     /// Istilah glosarium yang sedang dibuka definisinya lewat ketukan layar sentuh.
     active_glossary: Option<LessonTerm>,
+    /// Menandai apakah `summary_text` sudah pernah diinisialisasi dari state tersimpan
+    /// agar penghapusan teks oleh pengguna tidak mental balik di frame berikutnya.
+    summary_loaded: bool,
+    /// Halaman terakhir yang dirender (untuk menggulir balik ke atas saat berpindah halaman).
+    last_rendered_page: usize,
+    /// Hitungan mundur frame gulir-ke-atas.
+    scroll_to_top_frames: u8,
 }
 
 impl LessonUi {
@@ -176,6 +183,9 @@ impl LessonUi {
             completed: false,
             active_step: 0,
             active_glossary: None,
+            summary_loaded: false,
+            last_rendered_page: 0,
+            scroll_to_top_frames: 2,
         }
     }
 
@@ -248,12 +258,12 @@ fn find_sibling_chunks(chunk_id: &str) -> Option<SiblingChunks> {
     None
 }
 
-/// Simpan ringkasan yang sedang diketik sebelum berpindah chunk / menutup dialog.
+/// Simpan ringkasan yang sedang diketik (atau dikosongkan) sebelum berpindah chunk / menutup dialog.
 fn flush_summary_if_needed(app: &mut App, lesson: &LessonUi) {
-    let trimmed = lesson.summary_text.trim();
-    if trimmed.is_empty() {
+    if !lesson.summary_loaded {
         return;
     }
+    let trimmed = lesson.summary_text.trim();
     let already_saved = app
         .state
         .summaries
@@ -277,36 +287,43 @@ pub fn show_lesson(app: &mut App, ctx: &Context, lesson: &mut LessonUi) -> bool 
         .unwrap_or_else(|| "Pelajaran".to_string());
     let mut close_after = false;
     let mut switch_to_chunk: Option<String> = None;
+    let safe_top = app.safe_top_dp();
+    let safe_bottom = app.safe_bottom_dp();
 
-    let vp_rect = ctx.viewport_rect();
-    let vp_max_w = (vp_rect.width() - 16.0).clamp(260.0, 420.0);
-    let scroll_max_h = (vp_rect.height() * 0.60).clamp(200.0, 520.0);
+    if lesson.page != lesson.last_rendered_page {
+        lesson.last_rendered_page = lesson.page;
+        lesson.scroll_to_top_frames = 2;
+    }
 
-    egui::Window::new(theme::pixel_text(&title, 11.5, color::CREAM))
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .collapsible(false)
-        .resizable(false)
-        .max_width(vp_max_w)
-        .open(&mut open)
-        .show(ctx, |ui| {
-            let max_w = app.dialog_max_width(ui).min(vp_max_w);
-            ui.set_max_width(max_w);
+    let mut modal_state = (app, lesson, &mut close_after, &mut switch_to_chunk);
+    theme::show_mobile_modal_with_footer_ctx(
+        ctx,
+        "modal_lesson",
+        &title,
+        safe_top,
+        safe_bottom,
+        &mut open,
+        &mut modal_state,
+        |ui, (app, lesson, _close_after, switch_to_chunk)| {
+            let top_anchor = ui
+                .allocate_exact_size(Vec2::new(1.0, 0.0), egui::Sense::hover())
+                .1;
+            if lesson.scroll_to_top_frames > 0 {
+                top_anchor.scroll_to_me(Some(egui::Align::TOP));
+                lesson.scroll_to_top_frames -= 1;
+            }
 
-            // Bilah stepper chunk ringkas di bagian atas modal ("Chunk X/N").
-            show_chunk_stepper_bar(app, ui, lesson, &mut switch_to_chunk);
-            ui.add_space(4.0);
-
-            egui::ScrollArea::vertical()
-                .id_salt(("lesson_body_scroll", lesson.chunk_id.as_str(), lesson.page))
-                .auto_shrink([false, false])
-                .max_height(scroll_max_h)
-                .show(ui, |ui| {
-                    show_lesson_body(app, ui, lesson, &mut switch_to_chunk);
-                });
-
+            // Bilah stepper chunk penuh-lebar di bagian atas isi ("CHUNK X/N").
+            show_chunk_stepper_bar(app, ui, lesson, switch_to_chunk);
             ui.add_space(6.0);
-            show_lesson_nav(app, ui, lesson, &mut close_after);
-        });
+
+            show_lesson_body(app, ui, lesson, switch_to_chunk);
+        },
+        |ui, (app, lesson, close_after, switch_to_chunk)| {
+            show_lesson_nav(app, ui, lesson, close_after, switch_to_chunk);
+        },
+    );
+    let (app, lesson, _, _) = modal_state;
 
     if let Some(next_id) = switch_to_chunk {
         flush_summary_if_needed(app, lesson);
@@ -345,68 +362,86 @@ fn show_chunk_stepper_bar(
         .map(|c| is_chunk_complete(c, &app.state.lesson_progress))
         .unwrap_or(false);
 
-    egui::Frame::default()
-        .fill(color::DUNGEON)
-        .stroke(Stroke::new(2.0, color::BORDER_LIGHT))
-        .inner_margin(egui::Margin::symmetric(6, 4))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if idx > 0 {
-                    if let Some(prev) = siblings.chunks.get(idx - 1) {
-                        if theme::pixel_icon_only_button(
-                            ui,
-                            UiIcon::Back,
-                            &format!("Chunk sebelumnya: {}", prev.title),
-                            color::PANEL,
-                            color::CREAM,
-                        )
-                        .clicked()
-                        {
-                            *switch_to_chunk = Some(prev.chunk_id.clone());
-                        }
+    theme::pixel_box(ui, PixelBox::Normal, |ui| {
+        let avail_w = ui.available_width();
+        let has_prev = idx > 0;
+        let has_next = idx + 1 < total;
+        let btn_w = theme::TOUCH_MIN;
+        let side_used = (if has_prev { btn_w + 8.0 } else { 0.0 })
+            + (if has_next { btn_w + 8.0 } else { 0.0 });
+        let mid_w = (avail_w - side_used).max(110.0);
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if has_prev {
+                if let Some(prev) = siblings.chunks.get(idx - 1) {
+                    if theme::pixel_icon_only_button(
+                        ui,
+                        UiIcon::Back,
+                        &format!("Chunk sebelumnya: {}", prev.title),
+                        color::DUNGEON,
+                        color::CREAM,
+                    )
+                    .clicked()
+                    {
+                        *switch_to_chunk = Some(prev.chunk_id.clone());
                     }
                 }
-                ui.vertical(|ui| {
+            }
+            ui.allocate_ui_with_layout(
+                Vec2::new(mid_w, theme::TOUCH_MIN),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_min_width(mid_w);
+                    ui.set_max_width(mid_w);
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
                         if cur_done {
                             sprites::paint_ui_icon(ui, UiIcon::Check, 14.0, color::GREEN);
                         } else {
                             sprites::paint_ui_icon(ui, UiIcon::Book, 14.0, color::GOLD);
                         }
-                        ui.label(theme::pixel_text(
-                            &format!("CHUNK {}/{}", idx + 1, total),
-                            10.0,
-                            color::GOLD,
-                        ));
-                    });
-                    ui.label(theme::vt_text(
-                        &format!(
-                            "{} · {}/{} selesai",
-                            siblings.context_label, done_count, total
-                        ),
-                        17.5,
-                        color::MUTED,
-                    ));
-                });
-                if idx + 1 < total {
-                    if let Some(next) = siblings.chunks.get(idx + 1) {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if theme::pixel_icon_only_button(
-                                ui,
-                                UiIcon::Play,
-                                &format!("Chunk berikutnya: {}", next.title),
-                                color::PANEL,
+                        ui.add(
+                            egui::Label::new(theme::pixel_text(
+                                &format!("CHUNK {}/{}", idx + 1, total),
+                                10.0,
                                 color::GOLD,
-                            )
-                            .clicked()
-                            {
-                                *switch_to_chunk = Some(next.chunk_id.clone());
-                            }
-                        });
-                    }
+                            ))
+                            .wrap(),
+                        );
+                    });
+                    ui.add(
+                        egui::Label::new(theme::vt_text(
+                            &format!(
+                                "{} · {}/{} selesai",
+                                siblings.context_label, done_count, total
+                            ),
+                            17.5,
+                            color::MUTED,
+                        ))
+                        .wrap(),
+                    );
+                },
+            );
+            if has_next {
+                if let Some(next) = siblings.chunks.get(idx + 1) {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::pixel_icon_only_button(
+                            ui,
+                            UiIcon::Play,
+                            &format!("Chunk berikutnya: {}", next.title),
+                            color::DUNGEON,
+                            color::GOLD,
+                        )
+                        .clicked()
+                        {
+                            *switch_to_chunk = Some(next.chunk_id.clone());
+                        }
+                    });
                 }
-            });
+            }
         });
+    });
 }
 
 fn show_lesson_body(
@@ -433,64 +468,79 @@ fn show_lesson_body(
 
     match page {
         0 => {
-            sprites::icon_pixel_label(ui, UiIcon::Sparkle, "TUJUAN BELAJAR", 11.0, color::GOLD);
+            sprites::icon_pixel_label(ui, UiIcon::Sparkle, "TUJUAN BELAJAR", 10.5, color::GOLD);
             ui.add_space(4.0);
-            render_glossary_text(
-                ui,
-                &chunk.goal,
-                &chunk.terms,
-                &mut matched_terms,
-                21.0,
-                color::CREAM,
-            );
+            theme::pixel_box(ui, PixelBox::Gold, |ui| {
+                render_glossary_text(
+                    ui,
+                    &chunk.goal,
+                    &chunk.terms,
+                    &mut matched_terms,
+                    20.5,
+                    color::CREAM,
+                );
+            });
             if let Some(ml) = &chunk.mini_lab {
                 ui.add_space(6.0);
-                theme::pixel_box(ui, PixelBox::Gold, |ui| {
+                theme::pixel_box(ui, PixelBox::Normal, |ui| {
                     sprites::icon_label(
                         ui,
                         UiIcon::Flask,
-                        &format!(
-                            "Dilengkapi Mini-Lab interaktif ({ml}) di halaman Rumus!"
-                        ),
-                        19.0,
+                        &format!("Dilengkapi Mini-Lab interaktif ({ml}) di halaman Rumus!"),
+                        18.5,
                         color::GOLD,
                     );
                 });
             }
         }
         1 => {
-            sprites::icon_pixel_label(ui, UiIcon::Book, "ISTILAH KUNCI", 11.0, color::GOLD);
+            sprites::icon_pixel_label(ui, UiIcon::Book, "ISTILAH KUNCI", 10.5, color::GOLD);
             ui.add_space(4.0);
             if chunk.terms.is_empty() {
-                ui.label(theme::vt_text(
-                    "Tidak ada istilah baru pada chunk ini.",
-                    20.0,
-                    color::MUTED,
-                ));
+                ui.add(
+                    egui::Label::new(theme::vt_text(
+                        "Tidak ada istilah baru pada chunk ini.",
+                        19.5,
+                        color::MUTED,
+                    ))
+                    .wrap(),
+                );
             } else {
                 for term in &chunk.terms {
                     theme::pixel_box(ui, PixelBox::Normal, |ui| {
-                        ui.label(theme::pixel_text(&term.term, 10.5, color::CYAN));
+                        ui.add(
+                            egui::Label::new(theme::pixel_text(&term.term, 10.5, color::CYAN))
+                                .wrap(),
+                        );
                         ui.add_space(2.0);
-                        ui.label(theme::vt_text(&term.plain, 20.0, color::CREAM));
+                        ui.add(
+                            egui::Label::new(theme::vt_text(&term.plain, 19.5, color::CREAM))
+                                .wrap(),
+                        );
                     });
                     ui.add_space(4.0);
                 }
             }
         }
         2 => {
-            sprites::icon_pixel_label(ui, UiIcon::Scroll, "ADEGAN", 11.0, color::GOLD);
+            sprites::icon_pixel_label(ui, UiIcon::Scroll, "ADEGAN", 10.5, color::GOLD);
             ui.add_space(4.0);
             for line in &chunk.scene {
-                theme::pixel_box(ui, PixelBox::Normal, |ui| {
-                    ui.label(theme::pixel_text(&line.who, 10.0, color::GOLD));
+                let is_mentor = line.who.eq_ignore_ascii_case("rune");
+                let (box_style, name_col) = if is_mentor {
+                    (PixelBox::Gold, color::GOLD)
+                } else {
+                    (PixelBox::Normal, color::CYAN)
+                };
+                theme::pixel_box(ui, box_style, |ui| {
+                    ui.add(egui::Label::new(theme::pixel_text(&line.who, 10.0, name_col)).wrap());
                     ui.add_space(2.0);
                     render_glossary_text(
                         ui,
                         &line.text,
                         &chunk.terms,
                         &mut matched_terms,
-                        20.5,
+                        20.0,
                         color::CREAM,
                     );
                 });
@@ -503,7 +553,7 @@ fn show_lesson_body(
             if has_visual {
                 if p == 0 {
                     if let Some(visual) = &chunk.visual {
-                        sprites::icon_pixel_label(ui, UiIcon::Eye, "VISUAL", 11.0, color::GOLD);
+                        sprites::icon_pixel_label(ui, UiIcon::Eye, "VISUAL", 10.5, color::GOLD);
                         ui.add_space(4.0);
                         show_visual_with_highlights(ui, visual, &[]);
                     }
@@ -520,7 +570,7 @@ fn show_lesson_body(
                         ui,
                         UiIcon::Cross,
                         "KESALAHAN UMUM",
-                        11.0,
+                        10.5,
                         color::RED,
                     );
                     ui.add_space(4.0);
@@ -530,7 +580,7 @@ fn show_lesson_body(
                             &chunk.common_mistake,
                             &chunk.terms,
                             &mut matched_terms,
-                            20.5,
+                            20.0,
                             color::CREAM,
                         );
                     });
@@ -568,7 +618,7 @@ fn show_steps_page(
     chunk: &LessonChunk,
     matched_terms: &mut Vec<LessonTerm>,
 ) {
-    sprites::icon_pixel_label(ui, UiIcon::Book, "LANGKAH DEMI LANGKAH", 11.0, color::GOLD);
+    sprites::icon_pixel_label(ui, UiIcon::Book, "LANGKAH DEMI LANGKAH", 10.5, color::GOLD);
     ui.add_space(4.0);
 
     if chunk.steps.is_empty() {
@@ -587,14 +637,18 @@ fn show_steps_page(
         let active_hl = &chunk.steps[lesson.active_step].highlight;
         show_visual_with_highlights(ui, visual, active_hl);
         ui.add_space(6.0);
-        ui.label(theme::vt_text(
-            "Ketuk langkah di bawah untuk menyorot bagian visualnya:",
-            18.5,
-            color::MUTED,
-        ));
+        ui.add(
+            egui::Label::new(theme::vt_text(
+                "Ketuk langkah di bawah untuk menyorot bagian visualnya:",
+                18.0,
+                color::MUTED,
+            ))
+            .wrap(),
+        );
         ui.add_space(4.0);
     }
 
+    let total_steps = chunk.steps.len();
     for (i, step) in chunk.steps.iter().enumerate() {
         let is_active = chunk.visual.is_some() && i == lesson.active_step;
         let box_style = if is_active {
@@ -603,40 +657,80 @@ fn show_steps_page(
             PixelBox::Normal
         };
         theme::pixel_box(ui, box_style, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(theme::pixel_text(
-                    &format!("LANGKAH {}", i + 1),
-                    9.5,
-                    if is_active { color::GOLD } else { color::CYAN },
-                ));
-                if chunk.visual.is_some() && !step.highlight.is_empty() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let btn_label = if is_active {
-                            "Disorot"
-                        } else {
-                            "Sorot Visual"
-                        };
-                        if theme::pixel_icon_chip(
-                            ui,
-                            if is_active { UiIcon::Check } else { UiIcon::Eye },
-                            btn_label,
-                            is_active,
-                        )
-                        .clicked()
-                        {
-                            lesson.active_step = i;
-                            app.play_sfx(SfxKind::Click);
-                        }
+            let step_label = format!("LANGKAH {}/{}", i + 1, total_steps);
+            let step_col = if is_active { color::GOLD } else { color::CYAN };
+            let has_hl_btn = chunk.visual.is_some() && !step.highlight.is_empty();
+            if has_hl_btn {
+                let btn_label = if is_active {
+                    "Disorot"
+                } else {
+                    "Sorot Visual"
+                };
+                let label_w = ui
+                    .painter()
+                    .layout_no_wrap(
+                        step_label.clone(),
+                        FontId::new(9.5, FontFamily::Name(theme::FONT_PIXEL.into())),
+                        step_col,
+                    )
+                    .size()
+                    .x;
+                let btn_font = match theme::current_reading_font() {
+                    ReadingFont::Comfortable => {
+                        FontId::new(15.5, FontFamily::Name(theme::FONT_READABLE.into()))
+                    }
+                    ReadingFont::Retro => FontId::new(20.0, FontFamily::Name(theme::FONT_VT.into())),
+                };
+                let btn_text_w = ui
+                    .painter()
+                    .layout_no_wrap(btn_label.to_owned(), btn_font, color::CREAM)
+                    .size()
+                    .x;
+                // Lebar chip: 2×12 padding + 16 ikon + 8 gap + teks + 4 buffer.
+                let chip_est_w = (48.0 + btn_text_w + 4.0).max(theme::TOUCH_MIN);
+
+                if label_w + 8.0 + chip_est_w <= ui.available_width() {
+                    ui.horizontal(|ui| {
+                        ui.label(theme::pixel_text(&step_label, 9.5, step_col));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if theme::pixel_icon_chip(
+                                ui,
+                                if is_active { UiIcon::Check } else { UiIcon::Eye },
+                                btn_label,
+                                is_active,
+                            )
+                            .clicked()
+                            {
+                                lesson.active_step = i;
+                                app.play_sfx(SfxKind::Click);
+                            }
+                        });
                     });
+                } else {
+                    ui.label(theme::pixel_text(&step_label, 9.5, step_col));
+                    ui.add_space(4.0);
+                    if theme::pixel_icon_chip(
+                        ui,
+                        if is_active { UiIcon::Check } else { UiIcon::Eye },
+                        btn_label,
+                        is_active,
+                    )
+                    .clicked()
+                    {
+                        lesson.active_step = i;
+                        app.play_sfx(SfxKind::Click);
+                    }
                 }
-            });
-            ui.add_space(2.0);
+            } else {
+                ui.label(theme::pixel_text(&step_label, 9.5, step_col));
+            }
+            ui.add_space(3.0);
             render_glossary_text(
                 ui,
                 &step.text,
                 &chunk.terms,
                 matched_terms,
-                20.0,
+                19.5,
                 color::CREAM,
             );
         });
@@ -650,10 +744,10 @@ fn show_formula_page(
     chunk: &LessonChunk,
     matched_terms: &mut Vec<LessonTerm>,
 ) {
-    sprites::icon_pixel_label(ui, UiIcon::Sparkle, "RUMUS & INTISARI", 11.0, color::GOLD);
+    sprites::icon_pixel_label(ui, UiIcon::Sparkle, "RUMUS & INTISARI", 10.5, color::GOLD);
     ui.add_space(4.0);
     if let Some(ft) = &chunk.formula_title {
-        ui.label(theme::vt_text(ft, 20.0, color::GOLD));
+        ui.add(egui::Label::new(theme::vt_text(ft, 19.5, color::GOLD)).wrap());
         ui.add_space(2.0);
     }
     egui::Frame::default()
@@ -661,9 +755,9 @@ fn show_formula_page(
         .stroke(Stroke::new(2.0, color::GOLD))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
-            ui.set_min_width((ui.available_width() - 4.0).max(120.0));
+            ui.set_min_width(ui.available_width());
             for line in &chunk.formula.lines {
-                ui.label(theme::mono_text(line, 15.0, color::CREAM));
+                ui.add(egui::Label::new(theme::mono_text(line, 14.0, color::CREAM)).wrap());
             }
         });
     ui.add_space(6.0);
@@ -673,13 +767,13 @@ fn show_formula_page(
         &chunk.formula.read_aloud,
         &chunk.terms,
         matched_terms,
-        19.5,
+        19.0,
         color::MUTED,
     );
 
     // Tanamkan mini-lab interaktif langsung di halaman Rumus bila chunk memilikinya!
     if let Some(kind) = chunk.mini_lab.as_deref() {
-        ui.add_space(8.0);
+        ui.add_space(6.0);
         scroll::show_mini_lab_inline(kind, &mut app.scroll, ui);
     }
 }
@@ -940,7 +1034,8 @@ fn paint_bars_visual(ui: &mut Ui, items: &[BarsItem], highlights: &[String]) {
         .stroke(Stroke::new(2.0, color::BORDER_LIGHT))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
-            let track_w = (ui.available_width() - 4.0).max(160.0);
+            let track_w = ui.available_width().max(120.0);
+            ui.set_min_width(track_w);
             for (idx, item) in items.iter().enumerate() {
                 let is_hl = highlights.iter().any(|h| h == &item.id);
                 let base_col = VISUAL_PALETTE[idx % VISUAL_PALETTE.len()];
@@ -950,19 +1045,21 @@ fn paint_bars_visual(ui: &mut Ui, items: &[BarsItem], highlights: &[String]) {
                     base_col
                 };
 
-                ui.horizontal(|ui| {
-                    ui.label(theme::vt_text(
-                        &item.label,
-                        19.0,
-                        if is_hl { color::GOLD } else { color::CREAM },
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 2.0);
+                    ui.add(
+                        egui::Label::new(theme::vt_text(
+                            &item.label,
+                            18.5,
+                            if is_hl { color::GOLD } else { color::CREAM },
+                        ))
+                        .wrap(),
+                    );
+                    ui.label(theme::mono_text(
+                        &format!("[{}]", format_bar_value(item.value)),
+                        13.0,
+                        if is_hl { color::GOLD } else { base_col },
                     ));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(theme::mono_text(
-                            &format_bar_value(item.value),
-                            13.5,
-                            if is_hl { color::GOLD } else { base_col },
-                        ));
-                    });
                 });
 
                 let (rect, _) =
@@ -1103,15 +1200,14 @@ fn paint_dot_grid_visual(
         .stroke(Stroke::new(2.0, color::BORDER_LIGHT))
         .inner_margin(egui::Margin::same(8))
         .show(ui, |ui| {
-            let avail_w = (ui.available_width() - 8.0).max(160.0);
+            let avail_w = ui.available_width().max(140.0);
+            ui.set_min_width(avail_w);
             let cell = (avail_w / cols as f32).clamp(4.0, 24.0);
-            let grid_w = cell * cols as f32;
+            let grid_w = (cell * cols as f32).min(avail_w);
             let grid_h = cell * rows as f32;
 
-            let (canvas, _) = ui.allocate_exact_size(
-                Vec2::new(avail_w.max(grid_w), grid_h + 6.0),
-                egui::Sense::hover(),
-            );
+            let (canvas, _) =
+                ui.allocate_exact_size(Vec2::new(avail_w, grid_h + 6.0), egui::Sense::hover());
             let origin_x = canvas.left() + ((canvas.width() - grid_w) * 0.5).max(0.0);
             let origin_y = canvas.top() + 3.0;
             let painter = ui.painter();
@@ -1162,38 +1258,39 @@ fn paint_dot_grid_visual(
                             rect,
                             0.0,
                             Stroke::new(1.0, color::GOLD),
-                            StrokeKind::Outside,
+                            StrokeKind::Inside,
                         );
                     }
                 }
             }
 
             ui.add_space(6.0);
-            // Legenda warna + bentuk
-            ui.horizontal_wrapped(|ui| {
-                for (gi, g) in groups.iter().enumerate() {
-                    let col = VISUAL_PALETTE[gi % VISUAL_PALETTE.len()];
-                    let is_hl = highlights.iter().any(|h| h == &g.id);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 5.0;
-                        let (swatch, _) =
-                            ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
-                        paint_group_marker(
-                            ui.painter(),
-                            swatch.center(),
-                            6.0,
-                            gi,
-                            col,
-                            is_hl,
-                        );
-                        ui.label(theme::vt_text(
+            // Legenda warna + bentuk (bungkus otomatis agar tidak pernah meluber)
+            for (gi, g) in groups.iter().enumerate() {
+                let col = VISUAL_PALETTE[gi % VISUAL_PALETTE.len()];
+                let is_hl = highlights.iter().any(|h| h == &g.id);
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let (swatch, _) =
+                        ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
+                    paint_group_marker(
+                        ui.painter(),
+                        swatch.center(),
+                        5.5,
+                        gi,
+                        col,
+                        is_hl,
+                    );
+                    ui.add(
+                        egui::Label::new(theme::vt_text(
                             &format!("{} ({})", g.label, g.count),
                             18.0,
                             if is_hl { color::GOLD } else { color::CREAM },
-                        ));
-                    });
-                }
-            });
+                        ))
+                        .wrap(),
+                    );
+                });
+            }
         });
 }
 
@@ -1261,23 +1358,27 @@ fn paint_line_plot_visual(
         .stroke(Stroke::new(2.0, color::BORDER_LIGHT))
         .inner_margin(egui::Margin::same(8))
         .show(ui, |ui| {
+            let canvas_w = ui.available_width().clamp(160.0, 380.0);
+            ui.set_min_width(canvas_w);
             if let Some(l) = line {
                 let sign = if l.c >= 0.0 { "+" } else { "-" };
-                ui.label(theme::mono_text(
-                    &format!(
-                        "Garis: y = {}x {} {}",
-                        format_matrix_cell(l.m),
-                        sign,
-                        format_matrix_cell(l.c.abs())
-                    ),
-                    13.5,
-                    if line_hl { color::GOLD } else { color::CYAN },
-                ));
+                ui.add(
+                    egui::Label::new(theme::mono_text(
+                        &format!(
+                            "Garis: y = {}x {} {}",
+                            format_matrix_cell(l.m),
+                            sign,
+                            format_matrix_cell(l.c.abs())
+                        ),
+                        13.5,
+                        if line_hl { color::GOLD } else { color::CYAN },
+                    ))
+                    .wrap(),
+                );
                 ui.add_space(2.0);
             }
 
-            let canvas_w = (ui.available_width() - 4.0).max(200.0);
-            let canvas_h = 200.0;
+            let canvas_h = 190.0;
             let (rect, _) =
                 ui.allocate_exact_size(Vec2::new(canvas_w, canvas_h), egui::Sense::hover());
             let painter = ui.painter();
@@ -1440,191 +1541,403 @@ fn is_matrix_cell_highlighted(
     false
 }
 
-/// 4. Grid Matriks (`MatrixGrid`): sel berbingkai tajam dengan header baris/kolom
-///    opsional, kurung matriks, dan sorotan sel/baris/kolom aktif.
-fn paint_matrix_grid_visual(ui: &mut Ui, matrices: &[MatrixDef], highlights: &[String]) {
-    for (mi, m) in matrices.iter().enumerate() {
-        let n_rows = m.rows.len();
-        let n_cols = m.rows.iter().map(|r| r.len()).max().unwrap_or(0);
-        if n_rows == 0 || n_cols == 0 {
-            continue;
-        }
-        let has_row_labels = m.row_labels.as_ref().map(|v| !v.is_empty()).unwrap_or(false);
-        let has_col_labels = m.col_labels.as_ref().map(|v| !v.is_empty()).unwrap_or(false);
+/// Apakah matriks merupakan matriks angka murni tanpa header baris/kolom.
+fn is_pure_matrix(m: &MatrixDef) -> bool {
+    let has_row = m.row_labels.as_ref().map(|v| !v.is_empty()).unwrap_or(false);
+    let has_col = m.col_labels.as_ref().map(|v| !v.is_empty()).unwrap_or(false);
+    !has_row && !has_col
+}
 
-        egui::Frame::default()
-            .fill(color::ABYSS)
-            .stroke(Stroke::new(2.0, color::BORDER_LIGHT))
-            .inner_margin(egui::Margin::same(8))
-            .show(ui, |ui| {
+/// Hitung dimensi bersih satu matriks murni sebelum digambar agar baris bisa dibungkus
+/// secara deterministik (karena `egui::Frame` di dalam `horizontal_wrapped` tidak tahu
+/// lebar akhirnya sebelum selesai digambar).
+struct PureMatrixMetrics {
+    n_rows: usize,
+    n_cols: usize,
+    col_w: f32,
+    cell_h: f32,
+    grid_w: f32,
+    total_h: f32,
+    box_w: f32,
+}
+
+fn measure_pure_matrix(ui: &Ui, m: &MatrixDef, outer_avail_w: f32) -> Option<PureMatrixMetrics> {
+    let n_rows = m.rows.len();
+    let n_cols = m.rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    if n_rows == 0 || n_cols == 0 {
+        return None;
+    }
+    let max_val_chars = m
+        .rows
+        .iter()
+        .flat_map(|r| r.iter())
+        .map(|v| format_matrix_cell(*v).chars().count())
+        .max()
+        .unwrap_or(2);
+    let bracket_pad = 8.0;
+    let max_inner_w = (outer_avail_w - 22.0).max(96.0);
+    let natural_col_w = (max_val_chars as f32 * 8.5 + 18.0).clamp(40.0, 64.0);
+    let col_w = natural_col_w.min(((max_inner_w - bracket_pad * 2.0) / n_cols as f32).max(28.0));
+    let cell_h = 28.0;
+    let grid_w = (n_cols as f32 * col_w) + bracket_pad * 2.0;
+    let total_h = (n_rows as f32 * cell_h) + 4.0;
+    let title_w = ui
+        .painter()
+        .layout_no_wrap(
+            format!("MATRIKS {}", m.id),
+            FontId::new(9.5, FontFamily::Name(theme::FONT_PIXEL.into())),
+            color::GOLD,
+        )
+        .size()
+        .x;
+    // Frame padding (2×8) + stroke (2×2) + kecil buffer 2 dp.
+    let box_w = grid_w.max(title_w) + 22.0;
+    Some(PureMatrixMetrics {
+        n_rows,
+        n_cols,
+        col_w,
+        cell_h,
+        grid_w,
+        total_h,
+        box_w,
+    })
+}
+
+/// 4. Grid Matriks (`MatrixGrid`): sel berbingkai tajam tanpa `ScrollArea::horizontal`
+///    bersarang (menghilangkan perangkap gulir sentuh). Matriks angka murni 1–4 kolom
+///    diringkas rapat sesuai jumlah kolomnya dan dibagi ke baris-baris yang dijamin muat
+///    di dalam lebar layar 320–360 dp; matriks berlabel membungkus teks header dinamis.
+fn paint_matrix_grid_visual(ui: &mut Ui, matrices: &[MatrixDef], highlights: &[String]) {
+    let outer_avail_w = ui.available_width().max(160.0);
+    let gap = 6.0_f32;
+    let mut i = 0usize;
+    while i < matrices.len() {
+        if is_pure_matrix(&matrices[i]) {
+            let start = i;
+            while i < matrices.len() && is_pure_matrix(&matrices[i]) {
+                i += 1;
+            }
+            // Bagi matriks murni ke dalam baris-baris deterministik yang pasti ≤ outer_avail_w.
+            let mut rows: Vec<Vec<(&MatrixDef, PureMatrixMetrics)>> = Vec::new();
+            let mut cur_row: Vec<(&MatrixDef, PureMatrixMetrics)> = Vec::new();
+            let mut cur_w = 0.0_f32;
+            for m in &matrices[start..i] {
+                let Some(metrics) = measure_pure_matrix(ui, m, outer_avail_w) else {
+                    continue;
+                };
+                let needed = if cur_row.is_empty() {
+                    metrics.box_w
+                } else {
+                    gap + metrics.box_w
+                };
+                if !cur_row.is_empty() && cur_w + needed > outer_avail_w {
+                    rows.push(std::mem::take(&mut cur_row));
+                    cur_w = 0.0;
+                }
+                cur_w += if cur_row.is_empty() {
+                    metrics.box_w
+                } else {
+                    gap + metrics.box_w
+                };
+                cur_row.push((m, metrics));
+            }
+            if !cur_row.is_empty() {
+                rows.push(cur_row);
+            }
+            for row in rows {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for (m, metrics) in row {
+                        paint_single_pure_matrix(ui, m, &metrics, highlights);
+                    }
+                });
+                ui.add_space(4.0);
+            }
+        } else {
+            paint_single_labeled_matrix(ui, i, &matrices[i], highlights, outer_avail_w);
+            ui.add_space(4.0);
+            i += 1;
+        }
+    }
+}
+
+fn paint_single_pure_matrix(
+    ui: &mut Ui,
+    m: &MatrixDef,
+    metrics: &PureMatrixMetrics,
+    highlights: &[String],
+) {
+    let cell_font = FontId::new(13.0, FontFamily::Monospace);
+    let bracket_pad = 8.0;
+    let col_w = metrics.col_w;
+    let cell_h = metrics.cell_h;
+    let n_rows = metrics.n_rows;
+    let n_cols = metrics.n_cols;
+
+    egui::Frame::default()
+        .fill(color::ABYSS)
+        .stroke(Stroke::new(2.0, color::BORDER_LIGHT))
+        .inner_margin(egui::Margin::same(8))
+        .show(ui, |ui| {
+            ui.vertical(|ui| {
                 ui.label(theme::pixel_text(
                     &format!("MATRIKS {}", m.id),
-                    10.0,
+                    9.5,
                     color::GOLD,
                 ));
                 ui.add_space(4.0);
+                let (rect, _) = ui.allocate_exact_size(
+                    Vec2::new(metrics.grid_w, metrics.total_h),
+                    egui::Sense::hover(),
+                );
+                let painter = ui.painter();
+                let grid_left = rect.left() + bracket_pad;
+                let grid_top = rect.top() + 2.0;
 
-                egui::ScrollArea::horizontal()
-                    .id_salt(("matrix_grid_h", m.id.as_str(), mi))
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        let cell_font = FontId::new(13.5, FontFamily::Monospace);
-                        let header_font = FontId::new(12.0, FontFamily::Proportional);
-
-                        let row_hdr_w = if has_row_labels {
-                            let max_chars = m
-                                .row_labels
-                                .as_ref()
-                                .map(|v| v.iter().map(|s| s.chars().count()).max().unwrap_or(0))
-                                .unwrap_or(0);
-                            (max_chars as f32 * 7.2 + 16.0).clamp(72.0, 140.0)
-                        } else {
-                            0.0
-                        };
-
-                        let col_w = if has_col_labels {
-                            let max_col_chars = m
-                                .col_labels
-                                .as_ref()
-                                .map(|v| v.iter().map(|s| s.chars().count()).max().unwrap_or(0))
-                                .unwrap_or(0);
-                            (max_col_chars as f32 * 6.8 + 16.0).clamp(64.0, 128.0)
-                        } else {
-                            let max_val_chars = m
-                                .rows
-                                .iter()
-                                .flat_map(|r| r.iter())
-                                .map(|v| format_matrix_cell(*v).chars().count())
-                                .max()
-                                .unwrap_or(2);
-                            (max_val_chars as f32 * 9.0 + 20.0).clamp(48.0, 88.0)
-                        };
-
-                        let hdr_h = if has_col_labels { 30.0 } else { 0.0 };
-                        let cell_h = 30.0;
-                        let bracket_pad = if !has_row_labels && !has_col_labels {
-                            8.0
-                        } else {
-                            0.0
-                        };
-                        let total_w = row_hdr_w + (n_cols as f32 * col_w) + bracket_pad * 2.0;
-                        let total_h = hdr_h + (n_rows as f32 * cell_h) + 4.0;
-
-                        let (rect, _) = ui.allocate_exact_size(
-                            Vec2::new(total_w, total_h),
-                            egui::Sense::hover(),
+                for (ri, row) in m.rows.iter().enumerate() {
+                    let y = grid_top + ri as f32 * cell_h;
+                    for (ci, &val) in row.iter().enumerate() {
+                        let cr = Rect::from_min_size(
+                            Pos2::new(grid_left + ci as f32 * col_w, y),
+                            Vec2::new(col_w, cell_h),
                         );
-                        let painter = ui.painter();
-                        let grid_left = rect.left() + row_hdr_w + bracket_pad;
-                        let grid_top = rect.top() + hdr_h + 2.0;
+                        let is_hl = is_matrix_cell_highlighted(&m.id, ri, ci, highlights);
+                        let fill = if is_hl {
+                            color::GOLD_BOX_BG
+                        } else {
+                            color::PANEL_DARK
+                        };
+                        let stroke = if is_hl {
+                            Stroke::new(2.0, color::GOLD)
+                        } else {
+                            Stroke::new(1.0, color::BORDER_LIGHT)
+                        };
+                        painter.rect_filled(cr, 0.0, fill);
+                        painter.rect_stroke(cr, 0.0, stroke, StrokeKind::Inside);
+                        painter.text(
+                            cr.center(),
+                            Align2::CENTER_CENTER,
+                            format_matrix_cell(val),
+                            cell_font.clone(),
+                            if is_hl { color::GOLD } else { color::CREAM },
+                        );
+                    }
+                }
 
-                        // Header kolom (bila ada)
-                        if let Some(col_labels) = &m.col_labels {
-                            for (ci, label) in col_labels.iter().take(n_cols).enumerate() {
-                                let hr = Rect::from_min_size(
-                                    Pos2::new(grid_left + ci as f32 * col_w, rect.top() + 2.0),
-                                    Vec2::new(col_w, hdr_h),
-                                );
-                                painter.rect_filled(hr, 0.0, color::DUNGEON);
-                                painter.rect_stroke(
-                                    hr,
-                                    0.0,
-                                    Stroke::new(1.0, color::BORDER_LIGHT),
-                                    StrokeKind::Inside,
-                                );
-                                painter.text(
-                                    hr.center(),
-                                    Align2::CENTER_CENTER,
-                                    label,
-                                    header_font.clone(),
-                                    color::CYAN,
-                                );
-                            }
-                        }
-
-                        // Baris data + header baris (bila ada)
-                        for (ri, row) in m.rows.iter().enumerate() {
-                            let y = grid_top + ri as f32 * cell_h;
-                            if let Some(row_labels) = &m.row_labels {
-                                let label = row_labels.get(ri).map(|s| s.as_str()).unwrap_or("");
-                                let rr = Rect::from_min_size(
-                                    Pos2::new(rect.left(), y),
-                                    Vec2::new(row_hdr_w, cell_h),
-                                );
-                                painter.rect_filled(rr, 0.0, color::DUNGEON);
-                                painter.rect_stroke(
-                                    rr,
-                                    0.0,
-                                    Stroke::new(1.0, color::BORDER_LIGHT),
-                                    StrokeKind::Inside,
-                                );
-                                painter.text(
-                                    Pos2::new(rr.left() + 6.0, rr.center().y),
-                                    Align2::LEFT_CENTER,
-                                    label,
-                                    header_font.clone(),
-                                    color::CYAN,
-                                );
-                            }
-                            for (ci, &val) in row.iter().enumerate() {
-                                let cr = Rect::from_min_size(
-                                    Pos2::new(grid_left + ci as f32 * col_w, y),
-                                    Vec2::new(col_w, cell_h),
-                                );
-                                let is_hl =
-                                    is_matrix_cell_highlighted(&m.id, ri, ci, highlights);
-                                let fill = if is_hl {
-                                    color::GOLD_BOX_BG
-                                } else {
-                                    color::PANEL_DARK
-                                };
-                                let stroke = if is_hl {
-                                    Stroke::new(2.0, color::GOLD)
-                                } else {
-                                    Stroke::new(1.0, color::BORDER_LIGHT)
-                                };
-                                painter.rect_filled(cr, 0.0, fill);
-                                painter.rect_stroke(cr, 0.0, stroke, StrokeKind::Inside);
-                                painter.text(
-                                    cr.center(),
-                                    Align2::CENTER_CENTER,
-                                    format_matrix_cell(val),
-                                    cell_font.clone(),
-                                    if is_hl { color::GOLD } else { color::CREAM },
-                                );
-                            }
-                        }
-
-                        // Kurung siku matriks untuk matriks murni tanpa header tabel
-                        if bracket_pad > 0.0 {
-                            let b_top = grid_top;
-                            let b_bot = grid_top + n_rows as f32 * cell_h;
-                            let lx = grid_left - 4.0;
-                            let rx = grid_left + n_cols as f32 * col_w + 4.0;
-                            let st = Stroke::new(2.0, color::GOLD);
-                            painter.line_segment([Pos2::new(lx, b_top), Pos2::new(lx, b_bot)], st);
-                            painter.line_segment(
-                                [Pos2::new(lx, b_top), Pos2::new(lx + 5.0, b_top)],
-                                st,
-                            );
-                            painter.line_segment(
-                                [Pos2::new(lx, b_bot), Pos2::new(lx + 5.0, b_bot)],
-                                st,
-                            );
-                            painter.line_segment([Pos2::new(rx, b_top), Pos2::new(rx, b_bot)], st);
-                            painter.line_segment(
-                                [Pos2::new(rx, b_top), Pos2::new(rx - 5.0, b_top)],
-                                st,
-                            );
-                            painter.line_segment(
-                                [Pos2::new(rx, b_bot), Pos2::new(rx - 5.0, b_bot)],
-                                st,
-                            );
-                        }
-                    });
+                // Kurung siku matriks
+                let b_top = grid_top;
+                let b_bot = grid_top + n_rows as f32 * cell_h;
+                let lx = grid_left - 4.0;
+                let rx = grid_left + n_cols as f32 * col_w + 4.0;
+                let st = Stroke::new(2.0, color::GOLD);
+                painter.line_segment([Pos2::new(lx, b_top), Pos2::new(lx, b_bot)], st);
+                painter.line_segment([Pos2::new(lx, b_top), Pos2::new(lx + 5.0, b_top)], st);
+                painter.line_segment([Pos2::new(lx, b_bot), Pos2::new(lx + 5.0, b_bot)], st);
+                painter.line_segment([Pos2::new(rx, b_top), Pos2::new(rx, b_bot)], st);
+                painter.line_segment([Pos2::new(rx, b_top), Pos2::new(rx - 5.0, b_top)], st);
+                painter.line_segment([Pos2::new(rx, b_bot), Pos2::new(rx - 5.0, b_bot)], st);
             });
-        ui.add_space(4.0);
+        });
+}
+
+fn paint_single_labeled_matrix(
+    ui: &mut Ui,
+    mi: usize,
+    m: &MatrixDef,
+    highlights: &[String],
+    outer_avail_w: f32,
+) {
+    let n_rows = m.rows.len();
+    let n_cols = m.rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    if n_rows == 0 || n_cols == 0 {
+        return;
     }
+    let has_row_labels = m.row_labels.as_ref().map(|v| !v.is_empty()).unwrap_or(false);
+    let has_col_labels = m.col_labels.as_ref().map(|v| !v.is_empty()).unwrap_or(false);
+
+    egui::Frame::default()
+        .fill(color::ABYSS)
+        .stroke(Stroke::new(2.0, color::BORDER_LIGHT))
+        .inner_margin(egui::Margin::same(8))
+        .show(ui, |ui| {
+            let inner_w = (outer_avail_w - 20.0).max(160.0);
+            ui.set_min_width(inner_w);
+
+            let row_hdr_w = if has_row_labels {
+                (inner_w * 0.30).clamp(66.0, 96.0)
+            } else {
+                0.0
+            };
+            let data_avail = (inner_w - row_hdr_w).max(110.0);
+            const MIN_COL_W: f32 = 52.0;
+            let visible_cols = ((data_avail / MIN_COL_W).floor() as usize).clamp(1, n_cols);
+            let needs_pan = visible_cols < n_cols;
+
+            let pan_id = ui.scope_id().with(("matrix_col_pan", m.id.as_str(), mi));
+            let mut col_offset = if needs_pan {
+                ui.ctx()
+                    .data(|d| d.get_temp::<usize>(pan_id))
+                    .unwrap_or(0)
+                    .min(n_cols.saturating_sub(visible_cols))
+            } else {
+                0
+            };
+
+            ui.horizontal_wrapped(|ui| {
+                ui.label(theme::pixel_text(
+                    &format!("MATRIKS {}", m.id),
+                    9.5,
+                    color::GOLD,
+                ));
+                if needs_pan {
+                    let end_col = (col_offset + visible_cols).min(n_cols);
+                    ui.label(theme::vt_text(
+                        &format!("Kolom {}–{}/{}", col_offset + 1, end_col, n_cols),
+                        16.5,
+                        color::MUTED,
+                    ));
+                    if col_offset > 0
+                        && theme::pixel_icon_chip(ui, UiIcon::Back, "Kiri", false).clicked()
+                    {
+                        col_offset = col_offset.saturating_sub(1);
+                    }
+                    if col_offset + visible_cols < n_cols
+                        && theme::pixel_icon_chip(ui, UiIcon::Play, "Kanan", false).clicked()
+                    {
+                        col_offset = (col_offset + 1).min(n_cols - visible_cols);
+                    }
+                    ui.ctx().data_mut(|d| d.insert_temp(pan_id, col_offset));
+                }
+            });
+            ui.add_space(4.0);
+
+            let cell_font = FontId::new(13.0, FontFamily::Monospace);
+            let header_font = FontId::new(11.0, FontFamily::Proportional);
+            let col_w = (data_avail / visible_cols as f32).min(120.0);
+            let vis_range = col_offset..(col_offset + visible_cols).min(n_cols);
+
+            // Ukur tinggi header kolom terbungkus agar label panjang (mis. m6c1) tidak pernah terpotong.
+            let col_galleys: Vec<std::sync::Arc<egui::Galley>> = if let Some(labels) = &m.col_labels
+            {
+                vis_range
+                    .clone()
+                    .map(|ci| {
+                        let txt = labels.get(ci).map(|s| s.as_str()).unwrap_or("");
+                        ui.painter().layout(
+                            txt.to_owned(),
+                            header_font.clone(),
+                            color::CYAN,
+                            (col_w - 8.0).max(28.0),
+                        )
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let hdr_h = if has_col_labels {
+                col_galleys
+                    .iter()
+                    .map(|g| g.size().y)
+                    .fold(18.0_f32, f32::max)
+                    + 10.0
+            } else {
+                0.0
+            };
+
+            let row_galleys: Vec<Option<std::sync::Arc<egui::Galley>>> = (0..n_rows)
+                .map(|ri| {
+                    m.row_labels.as_ref().map(|labels| {
+                        let txt = labels.get(ri).map(|s| s.as_str()).unwrap_or("");
+                        ui.painter().layout(
+                            txt.to_owned(),
+                            header_font.clone(),
+                            color::CYAN,
+                            (row_hdr_w - 10.0).max(36.0),
+                        )
+                    })
+                })
+                .collect();
+            let row_heights: Vec<f32> = row_galleys
+                .iter()
+                .map(|g| g.as_ref().map(|gl| gl.size().y + 10.0).unwrap_or(28.0).max(28.0))
+                .collect();
+
+            let total_w = row_hdr_w + (vis_range.len() as f32 * col_w);
+            let total_h = hdr_h + row_heights.iter().sum::<f32>() + 4.0;
+            let (rect, _) =
+                ui.allocate_exact_size(Vec2::new(total_w, total_h), egui::Sense::hover());
+            let painter = ui.painter();
+            let grid_left = rect.left() + row_hdr_w;
+            let grid_top = rect.top() + hdr_h + 2.0;
+
+            // Header kolom
+            if has_col_labels {
+                for (vis_idx, galley) in col_galleys.into_iter().enumerate() {
+                    let hr = Rect::from_min_size(
+                        Pos2::new(grid_left + vis_idx as f32 * col_w, rect.top() + 2.0),
+                        Vec2::new(col_w, hdr_h),
+                    );
+                    painter.rect_filled(hr, 0.0, color::DUNGEON);
+                    painter.rect_stroke(
+                        hr,
+                        0.0,
+                        Stroke::new(1.0, color::BORDER_LIGHT),
+                        StrokeKind::Inside,
+                    );
+                    let pos = Pos2::new(
+                        (hr.center().x - galley.size().x * 0.5).max(hr.left() + 4.0),
+                        hr.center().y - galley.size().y * 0.5,
+                    );
+                    painter.galley(pos, galley, color::CYAN);
+                }
+            }
+
+            // Baris data + header baris
+            let mut y = grid_top;
+            for (ri, row) in m.rows.iter().enumerate() {
+                let rh = row_heights[ri];
+                if let Some(galley) = &row_galleys[ri] {
+                    let rr = Rect::from_min_size(Pos2::new(rect.left(), y), Vec2::new(row_hdr_w, rh));
+                    painter.rect_filled(rr, 0.0, color::DUNGEON);
+                    painter.rect_stroke(
+                        rr,
+                        0.0,
+                        Stroke::new(1.0, color::BORDER_LIGHT),
+                        StrokeKind::Inside,
+                    );
+                    let pos = Pos2::new(rr.left() + 5.0, rr.center().y - galley.size().y * 0.5);
+                    painter.galley(pos, galley.clone(), color::CYAN);
+                }
+                for (vis_idx, ci) in vis_range.clone().enumerate() {
+                    let val = row.get(ci).copied().unwrap_or(0.0);
+                    let cr = Rect::from_min_size(
+                        Pos2::new(grid_left + vis_idx as f32 * col_w, y),
+                        Vec2::new(col_w, rh),
+                    );
+                    let is_hl = is_matrix_cell_highlighted(&m.id, ri, ci, highlights);
+                    let fill = if is_hl {
+                        color::GOLD_BOX_BG
+                    } else {
+                        color::PANEL_DARK
+                    };
+                    let stroke = if is_hl {
+                        Stroke::new(2.0, color::GOLD)
+                    } else {
+                        Stroke::new(1.0, color::BORDER_LIGHT)
+                    };
+                    painter.rect_filled(cr, 0.0, fill);
+                    painter.rect_stroke(cr, 0.0, stroke, StrokeKind::Inside);
+                    painter.text(
+                        cr.center(),
+                        Align2::CENTER_CENTER,
+                        format_matrix_cell(val),
+                        cell_font.clone(),
+                        if is_hl { color::GOLD } else { color::CREAM },
+                    );
+                }
+                y += rh;
+            }
+        });
 }
 
 fn is_code_line_highlighted(line_num_1based: usize, highlights: &[String]) -> bool {
@@ -1635,65 +1948,150 @@ fn is_code_line_highlighted(line_num_1based: usize, highlights: &[String]) -> bo
     })
 }
 
+/// Pecah baris kode panjang menjadi beberapa segmen visual (maks `max_chars`
+/// karakter) agar blok kode membungkus rapi tanpa `ScrollArea::horizontal` bersarang.
+fn wrap_code_line(line: &str, max_chars: usize) -> Vec<String> {
+    let cap = max_chars.max(16);
+    if line.chars().count() <= cap {
+        return vec![line.to_string()];
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    while start < chars.len() {
+        let is_cont = !out.is_empty();
+        // Sisakan 2 karakter di baris lanjutan untuk prefiks "↪ ".
+        let budget = if is_cont {
+            cap.saturating_sub(2).max(12)
+        } else {
+            cap
+        };
+        if chars.len() - start <= budget {
+            let seg: String = chars[start..].iter().collect();
+            out.push(seg);
+            break;
+        }
+        let min_break = start + (budget / 2);
+        let max_end = start + budget;
+        let mut break_at = None;
+        for i in (min_break..max_end).rev() {
+            if matches!(
+                chars[i],
+                ' ' | ',' | '(' | '[' | '{' | '=' | '+' | '-' | '*' | '/' | ':'
+            ) {
+                break_at = Some(i + 1);
+                break;
+            }
+        }
+        let end = break_at.unwrap_or(max_end);
+        let seg: String = chars[start..end].iter().collect();
+        out.push(seg);
+        start = end;
+        while start < chars.len() && chars[start] == ' ' {
+            start += 1;
+        }
+    }
+    out
+}
+
 /// 5. Blok Kode (`CodeBlock`): latar `#0d0a1a`, `DejaVuSansMono` (`theme::mono_text`),
-///    nomor baris, dan sorotan baris fokus (`l1`, `l2`, ...).
+///    nomor baris, pembungkusan baris otomatis dengan penanda lanjutan `↪`, dan
+///    sorotan baris fokus (`l1`, `l2`, ...) — bebas perangkap gulir horizontal!
 fn paint_code_block_visual(ui: &mut Ui, lines: &[String], highlights: &[String]) {
     egui::Frame::default()
         .fill(color::ABYSS)
         .stroke(Stroke::new(2.0, color::BORDER_LIGHT))
         .inner_margin(egui::Margin::same(8))
         .show(ui, |ui| {
-            egui::ScrollArea::horizontal()
-                .id_salt(("code_block_h", lines.len(), lines.first().map(|s| s.as_str()).unwrap_or("")))
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    let min_w = (ui.available_width() - 4.0).max(200.0);
-                    ui.set_min_width(min_w);
-                    for (idx, line) in lines.iter().enumerate() {
-                        let line_num = idx + 1;
-                        let is_hl = is_code_line_highlighted(line_num, highlights);
-                        let trimmed = line.trim_start();
-                        let code_color = if trimmed.starts_with('#') {
-                            color::MUTED
-                        } else if is_hl {
-                            color::GOLD
-                        } else {
-                            color::CYAN
-                        };
+            let full_w = ui.available_width().max(160.0);
+            ui.set_min_width(full_w);
 
-                        let row_bg = if is_hl {
-                            Color32::from_rgba_unmultiplied(0xf5, 0xb9, 0x35, 34)
-                        } else {
-                            Color32::TRANSPARENT
-                        };
-                        let resp = egui::Frame::default()
-                            .fill(row_bg)
-                            .inner_margin(egui::Margin::symmetric(4, 2))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 8.0;
-                                    ui.label(theme::mono_text(
-                                        &format!("{line_num:>2}"),
-                                        13.0,
-                                        if is_hl { color::GOLD } else { color::BORDER_LIGHT },
-                                    ));
-                                    ui.label(theme::mono_text(
-                                        if line.is_empty() { " " } else { line },
-                                        13.5,
+            let code_font_size = 12.5;
+            let sample_w = ui
+                .painter()
+                .layout_no_wrap(
+                    "0000000000".to_owned(),
+                    FontId::new(code_font_size, FontFamily::Monospace),
+                    color::CREAM,
+                )
+                .size()
+                .x;
+            let char_w = (sample_w / 10.0).max(6.5);
+            // Ruang kolom: gutter nomor baris (~24 dp) + jarak (6 dp) + margin frame baris (8 dp).
+            let code_avail_w = (full_w - 40.0).max(120.0);
+            let max_chars = ((code_avail_w / char_w).floor() as usize).clamp(24, 60);
+
+            for (idx, line) in lines.iter().enumerate() {
+                let line_num = idx + 1;
+                let is_hl = is_code_line_highlighted(line_num, highlights);
+                let trimmed = line.trim_start();
+                let code_color = if trimmed.starts_with('#') {
+                    color::MUTED
+                } else if is_hl {
+                    color::GOLD
+                } else {
+                    color::CYAN
+                };
+
+                let row_bg = if is_hl {
+                    Color32::from_rgba_unmultiplied(0xf5, 0xb9, 0x35, 34)
+                } else {
+                    Color32::TRANSPARENT
+                };
+                let wrapped = if line.is_empty() {
+                    vec![" ".to_string()]
+                } else {
+                    wrap_code_line(line, max_chars)
+                };
+
+                let resp = egui::Frame::default()
+                    .fill(row_bg)
+                    .inner_margin(egui::Margin::symmetric(4, 2))
+                    .show(ui, |ui| {
+                        ui.set_min_width((full_w - 8.0).max(120.0));
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        for (sub_idx, seg) in wrapped.iter().enumerate() {
+                            ui.horizontal_top(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                let gutter = if sub_idx == 0 {
+                                    format!("{line_num:>2}")
+                                } else {
+                                    "  ".to_string()
+                                };
+                                ui.label(theme::mono_text(
+                                    &gutter,
+                                    12.0,
+                                    if is_hl {
+                                        color::GOLD
+                                    } else {
+                                        color::BORDER_LIGHT
+                                    },
+                                ));
+                                let display = if sub_idx == 0 {
+                                    seg.clone()
+                                } else {
+                                    format!("↪ {seg}")
+                                };
+                                ui.add(
+                                    egui::Label::new(theme::mono_text(
+                                        &display,
+                                        code_font_size,
                                         code_color,
-                                    ));
-                                });
+                                    ))
+                                    .wrap(),
+                                );
                             });
-                        if is_hl {
-                            let r = resp.response.rect;
-                            ui.painter().rect_filled(
-                                Rect::from_min_size(r.left_top(), Vec2::new(3.0, r.height())),
-                                0.0,
-                                color::GOLD,
-                            );
                         }
-                    }
-                });
+                    });
+                if is_hl {
+                    let r = resp.response.rect;
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(r.left_top(), Vec2::new(3.0, r.height())),
+                        0.0,
+                        color::GOLD,
+                    );
+                }
+            }
         });
 }
 
@@ -1849,14 +2247,20 @@ fn show_practice(
                     _ => (String::new(), None, false),
                 };
 
-                ui.horizontal(|ui| {
-                    let edit_w = (ui.available_width() - 90.0).clamp(110.0, 220.0);
+                ui.horizontal_wrapped(|ui| {
+                    let edit_w = if unit.is_empty() {
+                        ui.available_width().clamp(140.0, 260.0)
+                    } else {
+                        (ui.available_width() - 90.0).clamp(110.0, 210.0)
+                    };
                     ui.add_sized(
                         Vec2::new(edit_w, theme::TOUCH_MIN),
-                        egui::TextEdit::singleline(&mut input).hint_text("Jawaban angka"),
+                        egui::TextEdit::singleline(&mut input)
+                            .id_salt(format!("lesson_fill_{}_{}", lesson.chunk_id, act_idx))
+                            .hint_text("Jawaban angka"),
                     );
                     if !unit.is_empty() {
-                        ui.label(theme::vt_text(unit, 19.5, color::MUTED));
+                        ui.add(egui::Label::new(theme::vt_text(unit, 19.0, color::MUTED)).wrap());
                     }
                 });
                 ui.add_space(4.0);
@@ -2323,10 +2727,10 @@ fn show_real_task(
     chunk: &LessonChunk,
     matched_terms: &mut Vec<LessonTerm>,
 ) {
-    sprites::icon_pixel_label(ui, UiIcon::Sword, "TUGAS NYATA", 11.0, color::GOLD);
+    sprites::icon_pixel_label(ui, UiIcon::Sword, "TUGAS NYATA", 10.5, color::GOLD);
     ui.add_space(4.0);
     if let Some(task) = &chunk.real_task {
-        render_glossary_text(ui, task, &chunk.terms, matched_terms, 20.5, color::CREAM);
+        render_glossary_text(ui, task, &chunk.terms, matched_terms, 20.0, color::CREAM);
     }
     ui.add_space(6.0);
     let done = app
@@ -2359,28 +2763,26 @@ fn show_real_task(
     }
 
     ui.add_space(8.0);
-    sprites::icon_pixel_label(ui, UiIcon::Scroll, "RINGKASAN PRIBADI", 11.0, color::GOLD);
-    ui.label(theme::vt_text(&chunk.summary_prompt, 19.5, color::MUTED));
-    let saved = app
-        .state
-        .summaries
-        .get(&lesson.chunk_id)
-        .cloned()
-        .unwrap_or_default();
-    if lesson.summary_text.is_empty() && !saved.is_empty() {
-        lesson.summary_text = saved;
+    sprites::icon_pixel_label(ui, UiIcon::Scroll, "RINGKASAN PRIBADI", 10.5, color::GOLD);
+    ui.add(egui::Label::new(theme::vt_text(&chunk.summary_prompt, 19.0, color::MUTED)).wrap());
+
+    // Muat ringkasan tersimpan SEKALI saja saat chunk dibuka agar penghapusan
+    // oleh pengguna tetap kosong dan tidak mental balik di frame berikutnya.
+    if !lesson.summary_loaded {
+        lesson.summary_loaded = true;
+        if let Some(saved) = app.state.summaries.get(&lesson.chunk_id) {
+            lesson.summary_text = saved.clone();
+        }
     }
     let resp = ui.add(
         egui::TextEdit::multiline(&mut lesson.summary_text)
+            .id_salt(format!("lesson_summary_{}", lesson.chunk_id))
             .desired_width(ui.available_width())
             .desired_rows(3)
             .hint_text("Tulis ringkasanmu dengan kata-katamu sendiri..."),
     );
-    if resp.lost_focus() && !lesson.summary_text.trim().is_empty() {
-        app.apply(Action::SetChunkSummary {
-            chunk_id: lesson.chunk_id.clone(),
-            summary: lesson.summary_text.trim().to_string(),
-        });
+    if resp.lost_focus() {
+        flush_summary_if_needed(app, lesson);
     }
 }
 
@@ -2399,7 +2801,7 @@ fn show_finish(
         .unwrap_or(false);
     let ready_to_complete = is_chunk_complete(chunk, &app.state.lesson_progress);
 
-    sprites::icon_pixel_label(ui, UiIcon::Trophy, "SELESAI", 11.0, color::GOLD);
+    sprites::icon_pixel_label(ui, UiIcon::Trophy, "SELESAI", 10.5, color::GOLD);
     ui.add_space(4.0);
 
     if lesson.completed || already_done_saved {
@@ -2408,7 +2810,7 @@ fn show_finish(
                 ui,
                 UiIcon::Check,
                 "Chunk selesai! Kartu review sudah dijadwalkan ke Ulasan Harian.",
-                20.5,
+                20.0,
                 color::GREEN,
             );
         });
@@ -2418,7 +2820,7 @@ fn show_finish(
                 ui,
                 UiIcon::Sparkle,
                 "Semua latihan sudah dicoba — chunk siap diselesaikan.",
-                20.0,
+                19.5,
                 color::GOLD,
             );
             ui.add_space(6.0);
@@ -2455,7 +2857,7 @@ fn show_finish(
                     attempted,
                     chunk.practice.len()
                 ),
-                19.5,
+                19.0,
                 color::MUTED,
             );
             ui.add_space(6.0);
@@ -2469,6 +2871,7 @@ fn show_finish(
             .clicked()
             {
                 lesson.page = LessonUi::practice_page_index(chunk);
+                lesson.scroll_to_top_frames = 2;
                 app.play_sfx(SfxKind::Click);
             }
         });
@@ -2511,15 +2914,82 @@ fn show_finish(
                     "Kamu telah mencapai chunk terakhir di {}!",
                     siblings.context_label
                 ),
-                19.0,
+                18.5,
                 color::GOLD,
             );
         }
     }
 }
 
-/// Navigasi halaman bawah: Balik / Hal. X/N / Lanjut / Tutup.
-fn show_lesson_nav(app: &mut App, ui: &mut Ui, lesson: &mut LessonUi, close: &mut bool) {
+/// Tombol footer piksel berlebar tetap (`width × 48 dp`) agar bar navigasi
+/// `[Balik]  Hal. X/Y  [Lanjut]` tidak pernah meluber di 320–360 dp maupun mode Retro.
+fn compact_footer_button(
+    ui: &mut Ui,
+    width: f32,
+    icon: UiIcon,
+    label: &str,
+    bg: Color32,
+    fg: Color32,
+) -> egui::Response {
+    let desired = Vec2::new(width.max(theme::TOUCH_MIN), theme::TOUCH_MIN);
+    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let fill = if resp.is_pointer_button_down_on() {
+            Color32::from_rgba_unmultiplied(
+                bg.r().saturating_sub(24),
+                bg.g().saturating_sub(24),
+                bg.b().saturating_sub(24),
+                bg.a(),
+            )
+        } else if resp.hovered() {
+            lighten_color(bg, 16)
+        } else {
+            bg
+        };
+        let border = if resp.hovered() || resp.has_focus() {
+            color::GOLD
+        } else {
+            color::CREAM
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, 0.0, fill);
+        painter.rect_stroke(rect, 0.0, Stroke::new(2.0, border), StrokeKind::Inside);
+
+        let icon_size = 14.0;
+        let gap = 5.0;
+        let font_id = match theme::current_reading_font() {
+            ReadingFont::Comfortable => {
+                FontId::new(14.0, FontFamily::Name(theme::FONT_READABLE.into()))
+            }
+            ReadingFont::Retro => FontId::new(18.0, FontFamily::Name(theme::FONT_VT.into())),
+        };
+        let max_text_w = (rect.width() - 12.0 - icon_size - gap).max(24.0);
+        let galley = painter.layout(label.to_owned(), font_id, fg, max_text_w);
+        let content_w = icon_size + gap + galley.size().x;
+        let start_x = (rect.center().x - content_w * 0.5).max(rect.left() + 6.0);
+        let icon_rect = Rect::from_center_size(
+            Pos2::new(start_x + icon_size * 0.5, rect.center().y),
+            Vec2::splat(icon_size),
+        );
+        sprites::draw_ui_icon(painter, icon_rect, icon, fg);
+        let text_pos = Pos2::new(
+            icon_rect.right() + gap,
+            rect.center().y - galley.size().y * 0.5,
+        );
+        painter.galley(text_pos, galley, fg);
+    }
+    resp
+}
+
+/// Navigasi halaman lengket di footer modal: `[Balik]  Hal. X/Y  [Lanjut/Selesai/Tutup]`,
+/// serta tombol `[Chunk Berikutnya]` saat berada di halaman Selesai.
+fn show_lesson_nav(
+    app: &mut App,
+    ui: &mut Ui,
+    lesson: &mut LessonUi,
+    close: &mut bool,
+    switch_to_chunk: &mut Option<String>,
+) {
     let Some(chunk) = get_lesson_chunk_by_id(&lesson.chunk_id) else {
         if theme::pixel_icon_button_full_width(
             ui,
@@ -2535,55 +3005,203 @@ fn show_lesson_nav(app: &mut App, ui: &mut Ui, lesson: &mut LessonUi, close: &mu
         }
         return;
     };
+
     let total = LessonUi::page_count(chunk);
-    ui.horizontal(|ui| {
-        if lesson.page > 0
-            && theme::pixel_icon_button(ui, UiIcon::Back, "Balik", color::DUNGEON, color::CREAM)
-                .clicked()
-        {
-            lesson.page -= 1;
-            lesson.active_glossary = None;
-            app.play_sfx(SfxKind::Click);
-        }
-        ui.label(theme::vt_text(
-            &format!("Hal. {}/{}", lesson.page + 1, total),
-            18.5,
-            color::MUTED,
-        ));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if lesson.page + 1 < total {
-                if theme::pixel_icon_button(
+    let on_last_page = lesson.page + 1 >= total;
+    let already_done = lesson.completed
+        || app
+            .state
+            .lesson_progress
+            .get(&lesson.chunk_id)
+            .map(|p| p.done)
+            .unwrap_or(false);
+    let ready_to_complete = is_chunk_complete(chunk, &app.state.lesson_progress);
+
+    // Pada halaman Selesai yang sudah tuntas, sematkan pintasan "Chunk Berikutnya" di footer.
+    if on_last_page && already_done {
+        if let Some(siblings) = find_sibling_chunks(&lesson.chunk_id) {
+            if let Some(next_chunk) = siblings.chunks.get(siblings.current_index + 1) {
+                if theme::pixel_icon_button_full_width(
                     ui,
                     UiIcon::Play,
-                    "Lanjut",
-                    color::GREEN_DARK,
+                    "Chunk Berikutnya",
+                    color::GOLD_DARK,
                     color::CREAM,
                 )
                 .clicked()
                 {
-                    lesson.page += 1;
-                    lesson.active_glossary = None;
-                    app.play_sfx(SfxKind::Click);
+                    *switch_to_chunk = Some(next_chunk.chunk_id.clone());
                 }
-            } else if theme::pixel_icon_button(
+                ui.add_space(6.0);
+            }
+        }
+    }
+
+    let avail_w = ui.available_width().max(220.0);
+    let gap = 6.0;
+    let side_w = (avail_w * 0.34).clamp(84.0, 114.0);
+    let mid_w = (avail_w - side_w * 2.0 - gap * 2.0).max(48.0);
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+
+        // Kiri: [Balik] atau placeholder sejajar
+        if lesson.page > 0 {
+            if compact_footer_button(
                 ui,
-                UiIcon::Check,
-                "Tutup",
+                side_w,
+                UiIcon::Back,
+                "Balik",
+                color::DUNGEON,
+                color::CREAM,
+            )
+            .clicked()
+            {
+                lesson.page -= 1;
+                lesson.active_glossary = None;
+                lesson.scroll_to_top_frames = 2;
+                app.play_sfx(SfxKind::Click);
+            }
+        } else {
+            ui.allocate_exact_size(Vec2::new(side_w, theme::TOUCH_MIN), egui::Sense::hover());
+        }
+
+        // Tengah: indikator halaman Hal. X/Y
+        let (mid_rect, _) =
+            ui.allocate_exact_size(Vec2::new(mid_w, theme::TOUCH_MIN), egui::Sense::hover());
+        let page_text = if mid_w >= 68.0 {
+            format!("Hal. {}/{}", lesson.page + 1, total)
+        } else {
+            format!("{}/{}", lesson.page + 1, total)
+        };
+        let mid_font = match theme::current_reading_font() {
+            ReadingFont::Comfortable => {
+                FontId::new(13.0, FontFamily::Name(theme::FONT_READABLE.into()))
+            }
+            ReadingFont::Retro => FontId::new(17.0, FontFamily::Name(theme::FONT_VT.into())),
+        };
+        ui.painter().text(
+            mid_rect.center(),
+            Align2::CENTER_CENTER,
+            page_text,
+            mid_font,
+            color::MUTED,
+        );
+
+        // Kanan: [Lanjut] / [Selesai] / [Tutup]
+        if !on_last_page {
+            if compact_footer_button(
+                ui,
+                side_w,
+                UiIcon::Play,
+                "Lanjut",
                 color::GREEN_DARK,
                 color::CREAM,
             )
             .clicked()
             {
+                lesson.page += 1;
+                lesson.active_glossary = None;
+                lesson.scroll_to_top_frames = 2;
                 app.play_sfx(SfxKind::Click);
-                *close = true;
             }
-        });
+        } else if !already_done && ready_to_complete {
+            if compact_footer_button(
+                ui,
+                side_w,
+                UiIcon::Check,
+                "Selesai",
+                color::GREEN_DARK,
+                color::CREAM,
+            )
+            .clicked()
+            {
+                app.apply(Action::CompleteLessonChunk {
+                    chunk_id: lesson.chunk_id.clone(),
+                    review_items: chunk.review_items.clone(),
+                });
+                app.play_sfx(SfxKind::Victory);
+                lesson.completed = true;
+            }
+        } else if compact_footer_button(
+            ui,
+            side_w,
+            UiIcon::Check,
+            "Tutup",
+            color::GREEN_DARK,
+            color::CREAM,
+        )
+        .clicked()
+        {
+            app.play_sfx(SfxKind::Click);
+            *close = true;
+        }
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrap_code_line_handles_long_pandas_lines_without_overflow() {
+        let long = "df = pd.DataFrame({'kota': ['Jakarta', 'Jakarta', 'Bandung', 'Bandung'], 'harga': [10, 20, 5, 15]})";
+        let wrapped = wrap_code_line(long, 36);
+        assert!(wrapped.len() >= 3, "99-char line must wrap cleanly into multiple lines");
+        for (idx, seg) in wrapped.iter().enumerate() {
+            let max_allowed = if idx == 0 { 36 } else { 34 };
+            assert!(
+                seg.chars().count() <= max_allowed,
+                "segment {idx} exceeded cap ({max_allowed}): {seg:?}"
+            );
+        }
+        assert_eq!(wrap_code_line("import numpy as np", 36), vec!["import numpy as np"]);
+    }
+
+    #[test]
+    fn clearing_summary_does_not_snap_back_on_next_frame() {
+        let ctx = Context::default();
+        theme::install_theme(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(360.0, 640.0),
+            )),
+            ..Default::default()
+        };
+
+        let mut app = App::new();
+        app.apply(Action::SetChunkSummary {
+            chunk_id: "t21c1".to_string(),
+            summary: "Ringkasan lama".to_string(),
+        });
+
+        let chunk = get_lesson_chunk_by_id("t21c1").expect("t21c1 exists");
+        let real_task_page = LessonUi::page_count(chunk) - 2;
+        let mut lesson = LessonUi::open_with_rng("t21c1", &mut app.rng);
+        lesson.page = real_task_page;
+
+        // Frame 1: loads saved summary once.
+        let mut out = ctx.run_ui(input.clone(), |ui| {
+            assert!(show_lesson(&mut app, ui.ctx(), &mut lesson));
+        });
+        out.textures_delta.clear();
+        assert_eq!(lesson.summary_text, "Ringkasan lama");
+        assert!(lesson.summary_loaded);
+
+        // User clears summary text.
+        lesson.summary_text.clear();
+
+        // Frame 2: must stay empty and NOT snap back to "Ringkasan lama".
+        let mut out = ctx.run_ui(input, |ui| {
+            assert!(show_lesson(&mut app, ui.ctx(), &mut lesson));
+        });
+        out.textures_delta.clear();
+        assert!(
+            lesson.summary_text.is_empty(),
+            "cleared summary must stay cleared instead of snapping back"
+        );
+    }
 
     #[test]
     fn open_with_rng_shuffles_all_128_chunks_and_siblings_resolve() {
@@ -2683,6 +3301,7 @@ mod tests {
             ..Default::default()
         };
         let mut app = App::new();
+        app.set_safe_insets(32.0, 24.0);
 
         // Sampel yang mencakup seluruh 5 visual (termasuk dotGrid 2000 titik & subsetOf),
         // 4 mini-lab tertanam, 4 tipe latihan, realTask Lantai 5, dan quest Menara Lantai 6.
@@ -2694,9 +3313,10 @@ mod tests {
             "t7c3",  // bars rasio ekstrem (5 vs 100.000)
             "t1c3",  // linePlot + fitted line + Match
             "t8c3",  // linePlot tanpa line (kurva sigmoid)
-            "t4c1",  // matrixGrid tanpa header
-            "m6c1",  // matrixGrid dengan row/colLabels (Lantai 6)
+            "t4c1",  // matrixGrid tanpa header (1-col & 1x1)
+            "m6c1",  // matrixGrid dengan row/colLabels panjang (Lantai 6)
             "t6c1",  // codeBlock + focus lines
+            "t6c2",  // codeBlock 99-char pandas line
             "t12c1", // miniLab: neuron
             "t16c1", // miniLab: softmax
             "t19c5", // miniLab: quant
@@ -2715,7 +3335,131 @@ mod tests {
                     assert!(show_lesson(&mut app, ui.ctx(), &mut lesson));
                 });
                 out.textures_delta.clear();
+                assert_no_horizontal_text_overflow(&out.shapes, 360.0, &format!("{cid} p{p}"));
             }
         }
+    }
+
+    fn collect_text_overflows(
+        shape: &Shape,
+        clip: Rect,
+        screen_w: f32,
+        out: &mut Vec<String>,
+    ) {
+        match shape {
+            Shape::Vec(v) => {
+                for s in v {
+                    collect_text_overflows(s, clip, screen_w, out);
+                }
+            }
+            Shape::Text(ts) => {
+                let r = ts.visual_bounding_rect();
+                if r.width() > 0.5 && (r.left() < -1.0 || r.right() > screen_w + 1.0) {
+                    out.push(format!(
+                        "{:?} rect=[{:.1}..{:.1}] clip=[{:.1}..{:.1}]",
+                        ts.galley.text(),
+                        r.left(),
+                        r.right(),
+                        clip.left(),
+                        clip.right()
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn assert_no_horizontal_text_overflow(
+        shapes: &[egui::epaint::ClippedShape],
+        screen_w: f32,
+        label: &str,
+    ) {
+        let mut errs = Vec::new();
+        for cs in shapes {
+            collect_text_overflows(&cs.shape, cs.clip_rect, screen_w, &mut errs);
+        }
+        assert!(
+            errs.is_empty(),
+            "{label} had horizontal text overflow at {screen_w}dp:\n{}",
+            errs.join("\n")
+        );
+    }
+
+    #[test]
+    fn all_four_dialogs_have_zero_horizontal_overflow_at_320dp_and_360dp_in_retro_and_comfortable() {
+        use crate::ui::dialogs::{battle, boss};
+
+        for mode in [ReadingFont::Comfortable, ReadingFont::Retro] {
+            for (w, h) in [(320.0_f32, 640.0_f32), (360.0_f32, 780.0_f32)] {
+                let ctx = Context::default();
+                theme::install_theme_with_font(&ctx, mode);
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h))),
+                    ..Default::default()
+                };
+                let mut app = App::new();
+                app.set_safe_insets(32.0, 24.0);
+
+                // 1. Battle (Scroll + Quiz + Feedback + Pending Faint)
+                let mut b = battle::BattleUi::open(&mut app, "topic-1");
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    assert!(battle::show_battle(&mut app, ui.ctx(), &mut b));
+                });
+                out.textures_delta.clear();
+                assert_no_horizontal_text_overflow(&out.shapes, w, &format!("battle scroll {mode:?} {w}"));
+
+                b.scroll_checked = true;
+                b.selected = Some(0);
+                b.hearts = 0;
+                // Run 2 frames to settle footer sizing
+                for _ in 0..2 {
+                    let mut out = ctx.run_ui(input.clone(), |ui| {
+                        assert!(battle::show_battle(&mut app, ui.ctx(), &mut b));
+                    });
+                    out.textures_delta.clear();
+                    assert_no_horizontal_text_overflow(&out.shapes, w, &format!("battle {mode:?} {w}"));
+                }
+
+                // 2. Boss Lantai 2 ("Golem Hutan Keputusan")
+                let mut bo = boss::BossUi::open(&mut app, 2);
+                for _ in 0..2 {
+                    let mut out = ctx.run_ui(input.clone(), |ui| {
+                        assert!(boss::show_boss(&mut app, ui.ctx(), &mut bo));
+                    });
+                    out.textures_delta.clear();
+                    assert_no_horizontal_text_overflow(&out.shapes, w, &format!("boss L2 {mode:?} {w}"));
+                }
+
+                // 3. Scroll + Quant Mini-Lab
+                for _ in 0..2 {
+                    let mut out = ctx.run_ui(input.clone(), |ui| {
+                        assert!(scroll::show_scroll(&mut app, ui.ctx(), "topic-19"));
+                    });
+                    out.textures_delta.clear();
+                    assert_no_horizontal_text_overflow(&out.shapes, w, &format!("scroll quant {mode:?} {w}"));
+                }
+
+                // 4. Lesson tricky chunks (matrix 1-col, matrix labeled, 99-char code, neuron lab)
+                for cid in ["t4c1", "m6c1", "t6c2", "t12c1", "t21c1"] {
+                    let chunk = get_lesson_chunk_by_id(cid).expect("chunk exists");
+                    let mut l = LessonUi::open_with_rng(cid, &mut app.rng);
+                    for p in 0..LessonUi::page_count(chunk) {
+                        l.page = p;
+                        let mut out = ctx.run_ui(input.clone(), |ui| {
+                            assert!(show_lesson(&mut app, ui.ctx(), &mut l));
+                        });
+                        out.textures_delta.clear();
+                        assert_no_horizontal_text_overflow(
+                            &out.shapes,
+                            w,
+                            &format!("lesson {cid} p{p} {mode:?} {w}"),
+                        );
+                    }
+                }
+            }
+        }
+        // Kembalikan default Comfortable agar tidak memengaruhi test paralel lain.
+        let reset_ctx = Context::default();
+        theme::install_theme_with_font(&reset_ctx, ReadingFont::Comfortable);
     }
 }

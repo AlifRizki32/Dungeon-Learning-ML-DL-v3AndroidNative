@@ -42,7 +42,14 @@ pub fn show_inventory(app: &mut App, ui: &mut Ui) {
             12.0,
             color::GOLD,
         );
-        ui.add_space(4.0);
+        ui.add_space(6.0);
+        theme::colored_bar(
+            ui,
+            app.state.relics.len() as f32 / total_relics.max(1) as f32,
+            color::GOLD,
+            &format!("{}/{total_relics}", app.state.relics.len()),
+        );
+        ui.add_space(6.0);
         if app.state.relics.is_empty() {
             ui.label(theme::vt_text(
                 "Belum ada relik — kalahkan boss lantai, selesaikan quest Aula Guild Lantai 5, atau taklukkan Menara Master.",
@@ -52,7 +59,9 @@ pub fn show_inventory(app: &mut App, ui: &mut Ui) {
         }
         for (idx, relic_id) in app.state.relics.iter().enumerate() {
             if idx > 0 {
+                ui.add_space(4.0);
                 ui.separator();
+                ui.add_space(4.0);
             }
             let meta = find_relic_meta(relic_id);
             let is_tower = meta.as_ref().map(|m| m.is_tower).unwrap_or(false);
@@ -101,7 +110,14 @@ pub fn show_inventory(app: &mut App, ui: &mut Ui) {
             12.0,
             color::GOLD,
         );
-        ui.add_space(4.0);
+        ui.add_space(6.0);
+        theme::colored_bar(
+            ui,
+            app.state.badges.len() as f32 / total_badges.max(1) as f32,
+            color::CYAN,
+            &format!("{}/{total_badges}", app.state.badges.len()),
+        );
+        ui.add_space(6.0);
         if app.state.badges.is_empty() {
             ui.label(theme::vt_text(
                 "Belum ada lencana — kalahkan boss tiap lantai.",
@@ -111,7 +127,9 @@ pub fn show_inventory(app: &mut App, ui: &mut Ui) {
         }
         for (idx, badge_id) in app.state.badges.iter().enumerate() {
             if idx > 0 {
+                ui.add_space(4.0);
                 ui.separator();
+                ui.add_space(4.0);
             }
             let badge = find_badge_meta(badge_id);
             ui.horizontal_top(|ui| {
@@ -145,7 +163,14 @@ pub fn show_inventory(app: &mut App, ui: &mut Ui) {
             12.0,
             color::GOLD,
         );
-        ui.add_space(4.0);
+        ui.add_space(6.0);
+        theme::colored_bar(
+            ui,
+            app.state.spells_unlocked.len() as f32 / 28.0,
+            color::PURPLE,
+            &format!("{}/28", app.state.spells_unlocked.len()),
+        );
+        ui.add_space(6.0);
         if app.state.spells_unlocked.is_empty() {
             ui.label(theme::vt_text(
                 "Belum ada mantra — kalahkan monster ruangan untuk membuka.",
@@ -153,11 +178,18 @@ pub fn show_inventory(app: &mut App, ui: &mut Ui) {
                 color::MUTED,
             ));
         }
-        for spell_id in &app.state.spells_unlocked {
+        for (idx, spell_id) in app.state.spells_unlocked.iter().enumerate() {
+            if idx > 0 {
+                ui.add_space(4.0);
+                ui.separator();
+                ui.add_space(4.0);
+            }
             let name = find_spell(spell_id).unwrap_or_else(|| spell_id.clone());
             ui.horizontal_top(|ui| {
                 sprites::show(ui, &sprites::BOOK, color::PURPLE, 28.0);
-                ui.add(egui::Label::new(theme::vt_text(&name, 20.0, color::CREAM)).wrap());
+                ui.vertical(|ui| {
+                    ui.add(egui::Label::new(theme::vt_text(&name, 20.0, color::CREAM)).wrap());
+                });
             });
         }
     });
